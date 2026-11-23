@@ -190,6 +190,10 @@ class TestConfig(Config):
         required_in_production=False,
     )
     RATELIMIT_STORAGE_URI = 'memory://'
+    # bcrypt's minimum cost: hashing at the production cost (12) took ~0.3 s per password.
+    BCRYPT_LOG_ROUNDS = 4
+    # The test database is thrown away: commits need not wait for the disk flush.
+    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off'}}
     # Tests set REMOTE_ADDR directly; tests/test_client_ip.py enables the headers itself.
     CLIENT_IP_HEADERS = ()
     WTF_CSRF_ENABLED = False

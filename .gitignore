@@ -47,3 +47,4 @@ Thumbs.db
 
 # Local audit reports (not committed)
 docs/audit-*.md
+docs/test-baseline-*.md

@@ -3,24 +3,22 @@ from datetime import date, time
 import pytest
 
 from app import create_app, db
-from app.models.farm import Farm
 from app.models.livestock import HerdsmanRoutineTemplate
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog
-from app.models.tenant import Tenant
-from app.models.user import User
 from config import TestConfig
+from tests import database
+from tests.factories import make_farm, make_tenant, make_user
 
 
 @pytest.fixture
 def app():
     app = create_app(TestConfig)
     with app.app_context():
-        db.session.remove()
-        db.drop_all()
-        db.create_all()
-        yield app
-        db.session.remove()
-        db.drop_all()
+        database.start_test()
+        try:
+            yield app
+        finally:
+            database.finish_test()
 
 
 @pytest.fixture
@@ -30,43 +28,17 @@ def client(app):
 
 @pytest.fixture
 def tenant_factory(app):
-    def _create(*, name='Tenant', tenant_type='single'):
-        tenant = Tenant(name=name, tenant_type=tenant_type)
-        db.session.add(tenant)
-        db.session.flush()
-        return tenant
-
-    return _create
+    return make_tenant
 
 
 @pytest.fixture
 def farm_factory(app):
-    def _create(*, tenant, name='Farm'):
-        farm = Farm(tenant_id=tenant.id, name=name)
-        db.session.add(farm)
-        db.session.flush()
-        return farm
-
-    return _create
+    return make_farm
 
 
 @pytest.fixture
 def user_factory(app):
-    def _create(*, tenant, username, password='password', role='FARMER', name=None, email=None, identifier=None):
-        user = User(
-            tenant_id=tenant.id,
-            identifier=identifier or f'{username}_id',
-            username=username,
-            name=name or username,
-            email=email or f'{username}@example.com',
-            role=role,
-        )
-        user.set_password(password)
-        db.session.add(user)
-        db.session.flush()
-        return user
-
-    return _create
+    return make_user
 
 
 @pytest.fixture
