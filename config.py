@@ -199,6 +199,13 @@ class TestConfig(Config):
     WTF_CSRF_ENABLED = False
     JWT_COOKIE_CSRF_PROTECT = False
     AUTH_CODE_PEPPER = 'test-auth-code-pepper-that-is-at-least-thirty-two-characters'
+    # External services are off in tests whatever the developer's .env holds; a test that needs
+    # one sets or mocks it explicitly.
+    GOOGLE_CLIENT_ID = None
+    GOOGLE_CLIENT_SECRET = None
+    GOOGLE_REDIRECT_URI = None
+    RESEND_API_KEY = None
+    SENTRY_DSN = None
     # Test-only key for TOTP secrets, generated per test process (never committed).
     MFA_ENCRYPTION_KEYS = Fernet.generate_key().decode('ascii')
     AUTH_EMAIL_ASYNC = False

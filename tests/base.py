@@ -6,7 +6,7 @@ from config import TestConfig
 from app.models.tenant import Tenant
 from app.models.user import Role
 from tests import database
-from tests.factories import make_farm, make_tenant, make_user
+from tests.factories import make_cow, make_farm, make_tenant, make_user
 
 
 class BaseTestCase(unittest.TestCase):
@@ -78,10 +78,20 @@ class BaseTestCase(unittest.TestCase):
         body = confirmed.get_json()
         return {'Authorization': f"Bearer {body['access_token']}"}, secret, body['recovery_codes']
 
+    def create_cow(self, *, tenant: Optional[Tenant] = None, tag_number: str = 'COW-001', **fields):
+        cow = make_cow(tenant=tenant or self.tenant, tag_number=tag_number, **fields)
+        db.session.commit()
+        return cow
+
+    def anonymous_client(self):
+        """A client with no session cookie: for checking that a route needs authentication."""
+        return self.app.test_client()
+
     def get_auth_headers(self, role: str = Role.FARMER):
+        """Creates a user with this role, signs in, and returns header auth; the user is self.auth_user."""
         username = f'test_{role.lower()}'
         password = 'password'
-        self.create_user(username=username, password=password, role=role)
+        self.auth_user = self.create_user(username=username, password=password, role=role)
         response = self.client.post(
             '/api/auth/login',
             json={'username': username, 'password': password},

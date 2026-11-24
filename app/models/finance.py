@@ -1,4 +1,5 @@
 import enum
+from decimal import Decimal
 from datetime import datetime, timezone
 
 from sqlalchemy import event, inspect
@@ -185,6 +186,28 @@ class SalesLedger(db.Model):
         db.UniqueConstraint('tenant_id', 'buyer_id', 'date', name='uq_sales_ledger_tenant_buyer_date'),
         db.CheckConstraint("payment_status IN ('PAID', 'UNPAID', 'PARTIALLY_PAID')", name='ck_sales_ledger_payment_status_valid'),
     )
+
+    # total_cost is what the buyer was charged for the sale; amount_paid is what has been paid
+    # against it. Rows written before 2026-11 had payments subtracted from total_cost instead
+    # (amount_paid stayed 0); the same formula gives their outstanding amount too.
+    def outstanding(self) -> Decimal:
+        if self.payment_status == PaymentStatus.PAID:
+            return Decimal('0')
+        return max(Decimal(self.total_cost or 0) - Decimal(self.amount_paid or 0), Decimal('0'))
+
+    @classmethod
+    def outstanding_sql(cls):
+        """SQL form of ``outstanding()`` for sums over many rows."""
+        return db.case(
+            (cls.payment_status == PaymentStatus.PAID, 0),
+            else_=cls.total_cost - cls.amount_paid,
+        )
+
+    def record_payment(self, amount: Decimal) -> None:
+        """Applies a payment to this sale; total_cost (the sale amount) is never changed."""
+        self.amount_paid = Decimal(self.amount_paid or 0) + amount
+        remaining = Decimal(self.total_cost or 0) - self.amount_paid
+        self.payment_status = PaymentStatus.PAID if remaining <= 0 else PaymentStatus.PARTIALLY_PAID
 
 
 class PaymentAllocation(db.Model):

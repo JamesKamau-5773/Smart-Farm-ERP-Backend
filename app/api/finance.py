@@ -17,7 +17,8 @@ from app.services.payment_service import PaymentService
 from app.services import ledger_category_policy
 from app.services.ledger_correction_service import LedgerCorrectionService
 from app.services.ledger_correction_policy import LedgerCorrectionPolicy
-from app.services.buyer_service import BuyerService
+from app.services.buyer_service import BuyerService, DuplicateBuyerError
+from app.services.customer_service import CustomerService
 from app.services.animal_cost_allocation_service import AnimalCostAllocationService
 from app.services.receipt_service import ReceiptService
 from app.services.transaction_attachment_serializer import TransactionAttachmentSerializer
@@ -308,24 +309,13 @@ def update_customer(customer_id):
     if not tenant_id:
         return jsonify({'error': 'Tenant context is missing.'}), 400
 
-    customer = db.session.query(Customer).filter_by(id=customer_id, tenant_id=tenant_id).first()
-    if not customer:
-        return jsonify({'error': 'Customer not found.'}), 404
+    customer = CustomerService.get_for_tenant(tenant_id, customer_id)
 
     data = request.get_json()
     if not data:
         return jsonify({'error': 'Invalid JSON payload.'}), 400
 
-    # Match frontend keys directly to model attributes
-    if 'daily_contract_liters' in data:
-        customer.daily_contract_liters = data['daily_contract_liters']
-    if 'agreed_rate_per_liter' in data:
-        customer.agreed_rate_per_liter = data['agreed_rate_per_liter']
-    if 'name' in data:
-        customer.name = data['name']
-    if 'phone_number' in data:
-        customer.phone_number = data['phone_number']
-
+    CustomerService.apply_update(customer, data)
     try:
         db.session.commit()
         return jsonify(_serialize_customer(customer)), 200
@@ -336,6 +326,49 @@ def update_customer(customer_id):
         db.session.rollback()
         current_app.logger.exception('An unexpected error occurred.')
         return jsonify({'code': 'INTERNAL_ERROR', 'error': 'An unexpected error occurred.'}), 500
+
+
+@finance_bp.route('/customers/<int:customer_id>', methods=['DELETE'])
+@jwt_required()
+@role_required(Role.FARMER)
+def delete_customer(customer_id):
+    """Deletes a customer with no history (BR-007); otherwise 409 CUSTOMER_HAS_HISTORY / CUSTOMER_HAS_BALANCE."""
+    tenant_id = get_tenant_id_from_context()
+    if not tenant_id:
+        return jsonify({'error': 'Tenant context is missing.'}), 400
+    return jsonify(CustomerService.delete(tenant_id, customer_id)), 200
+
+
+@finance_bp.route('/buyers', methods=['POST'])
+@jwt_required()
+@role_required(Role.FARMER)
+def create_buyer():
+    """Creates a buyer. Accepts the frontend aliases rate_per_liter and type."""
+    tenant_id = get_tenant_id_from_context()
+    if not tenant_id:
+        return jsonify({'error': 'Tenant context is missing.'}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        buyer = BuyerService.create_buyer(
+            tenant_id=tenant_id,
+            name=data.get('name'),
+            agreed_rate_per_liter=data.get('agreed_rate_per_liter', data.get('rate_per_liter')),
+            contact=data.get('contact') or data.get('phone_number'),
+            whatsapp=data.get('whatsapp'),
+            buyer_type=data.get('buyer_type') or data.get('type') or 'Individual',
+            farm_id=data.get('farm_id'),
+            opening_balance=data.get('opening_balance'),
+        )
+    except DuplicateBuyerError as error:
+        db.session.rollback()
+        return jsonify({'code': 'CONFLICT', 'error': str(error)}), 409
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'code': 'CONFLICT', 'error': 'A buyer with this name already exists.'}), 409
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(error)}), 400
+    return jsonify(BuyerService.serialize_buyer(buyer)), 201
 
 
 @finance_bp.route('/deliveries', methods=['GET'])
@@ -417,7 +450,7 @@ def get_ledger():
     customer_receivables, customer_credit = customer_balances.one()
 
     buyer_receivables = db.session.query(
-        func.coalesce(func.sum(case((SalesLedger.total_cost > 0, SalesLedger.total_cost), else_=0)), 0)
+        func.coalesce(func.sum(SalesLedger.outstanding_sql()), 0)
     ).join(Buyer, Buyer.id == SalesLedger.buyer_id).filter(
         SalesLedger.tenant_id == tenant_id,
         Buyer.tenant_id == tenant_id,

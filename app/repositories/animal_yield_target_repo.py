@@ -154,7 +154,7 @@ class AnimalYieldTargetRepository:
             if not target:
                 return False
 
-            target.status = 'Inactive'
+            target.deactivate()
             db.session.commit()
             return True
 

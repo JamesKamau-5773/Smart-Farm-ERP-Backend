@@ -93,6 +93,9 @@ class YieldTargetRepository:
             cow = Cow.query.filter_by(id=animal_id, tenant_id=tenant_id).first()
             if not cow:
                 raise ValueError(f"Cow {animal_id} not found for this tenant.")
+            # One target per cow (there is no unique constraint on animal_id to rely on).
+            if AnimalYieldTarget.query.filter_by(tenant_id=tenant_id, animal_id=animal_id).first():
+                raise ValueError(f"Yield target already exists for cow {animal_id}.")
 
             target = AnimalYieldTarget(
                 tenant_id=tenant_id,
@@ -144,8 +147,11 @@ class YieldTargetRepository:
 
     @staticmethod
     def deactivate(target_id: int, tenant_id: int | None = None) -> AnimalYieldTarget:
-        """Deactivate a yield target (mark as inactive)."""
-        return YieldTargetRepository.update(target_id, tenant_id=tenant_id, status='Inactive')
+        """Deactivate a yield target (soft delete; see AnimalYieldTarget.deactivate)."""
+        target = YieldTargetRepository.update(target_id, tenant_id=tenant_id)
+        target.deactivate()
+        db.session.commit()
+        return target
 
     @staticmethod
     def delete(target_id: int, tenant_id: int | None = None) -> bool:

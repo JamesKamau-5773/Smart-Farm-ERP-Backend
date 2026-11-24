@@ -40,6 +40,10 @@ def register_error_handlers(app):
     def not_found_error(error):
         return jsonify({"error": "Resource not found.", "code": 404}), 404
 
+    @app.errorhandler(405)
+    def method_not_allowed_error(error):
+        return jsonify({"error": "Method not allowed for this endpoint.", "code": 405}), 405
+
     @app.errorhandler(RequestEntityTooLarge)
     def request_too_large(_error):
         return jsonify({"error": "Upload exceeds the maximum allowed size.", "code": 413}), 413

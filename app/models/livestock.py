@@ -179,6 +179,18 @@ class AnimalYieldTarget(db.Model):
         db.CheckConstraint('times_to_feed_daily IN (2, 3, 4)', name='ck_animal_yield_targets_times_to_feed_daily_valid'),
     )
 
+    ACTIVE = 'Active'
+    INACTIVE = 'Inactive'
+
+    def apply_cow_status(self, cow_status) -> None:
+        """A target counts in the feeding plan only while its cow is lactating."""
+        self.is_active = cow_status == CowStatus.LACTATING
+
+    def deactivate(self) -> None:
+        """Soft delete: the target stays readable (the frontend greys it out) but no longer counts."""
+        self.status = self.INACTIVE
+        self.is_active = False
+
 
 class SemenInventory(db.Model):
     __tablename__ = 'semen_inventory'

@@ -3,6 +3,7 @@ Integration tests for Recipe Formulation API endpoints.
 Tests the complete HTTP flow for protein targeting and recipe auto-save.
 """
 from __future__ import annotations
+from datetime import date
 import pytest
 from decimal import Decimal
 from tests.base import BaseTestCase
@@ -393,6 +394,7 @@ class TestRecipeFormulationAPI(BaseTestCase):
             tag_number="COW-001",
             name="Bessie",
             status=CowStatus.LACTATING,
+            date_of_birth=date(2020, 1, 1),
         )
         db.session.add(cow)
         db.session.commit()
@@ -432,7 +434,9 @@ class TestRecipeFormulationAPI(BaseTestCase):
 
         assert response.status_code == 400
         data = response.get_json()
-        assert "No active yield targets" in data.get("message", data.get("error", ""))
+        # `error` carries the precise reason; `message` is the farmer-facing hint shown in the app.
+        assert "No active yield targets" in data["error"]
+        assert "Milk Lab" in data["message"]
 
     def test_complete_workflow_calculate_formulate_save(self):
         """Test complete workflow: calculate → formulate → save."""

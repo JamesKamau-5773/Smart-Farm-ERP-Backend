@@ -3,6 +3,7 @@ import json
 from app import db
 from datetime import datetime, timezone
 
+from app.models.finance import Transaction, TransactionCategory, TransactionType
 from app.models.livestock import DailyTaskLog, Cow
 from app.models.supply import MilkLog
 from app.models.user import Role
@@ -18,12 +19,22 @@ def _login(client, username, password='password'):
     return json.loads(response.data.decode())['access_token']
 
 
-def test_dashboard_summary_returns_data_for_tenant(client, tenant_factory, user_factory, inventory_item_factory, inventory_transaction_factory):
+def _expense_today(tenant, user, amount, category=TransactionCategory.FEED_PURCHASE):
+    db.session.add(Transaction(
+        tenant_id=tenant.id, transaction_type=TransactionType.EXPENSE, category=category,
+        amount=amount, recorded_by=user.id, timestamp=datetime.now(timezone.utc),
+    ))
+
+
+def test_dashboard_summary_returns_data_for_tenant(client, tenant_factory, user_factory):
+    # Today's feed cost is the day's FEED_PURCHASE ledger expenses (FinanceService, the same rule
+    # as the ledger cards), so the data is a feed purchase; Farm B's must not be counted.
     tenant = tenant_factory(name='Farm A')
-    _ = tenant_factory(name='Farm B')
+    other = tenant_factory(name='Farm B')
     user = user_factory(tenant=tenant, username='farmer_a', role=Role.FARMER)
-    item = inventory_item_factory(tenant=tenant, quantity=25, unit_cost=45)
-    inventory_transaction_factory(item=item, transaction_type='OUT', quantity=2, unit_cost=45, logged_by=user.id)
+    other_user = user_factory(tenant=other, username='farmer_b', role=Role.FARMER)
+    _expense_today(tenant, user, 90)
+    _expense_today(other, other_user, 5000)
     db.session.commit()
 
     token = _login(client, 'farmer_a')
@@ -35,7 +46,7 @@ def test_dashboard_summary_returns_data_for_tenant(client, tenant_factory, user_
 
     assert response.status_code == 200
     payload = json.loads(response.data.decode())
-    assert payload['today_feed_cost_kes'] > 0
+    assert payload['today_feed_cost_kes'] == 90
     assert payload['net_margin_kes'] <= payload['today_revenue_kes']
 
 
@@ -54,6 +65,11 @@ def test_production_summary_uses_jwt_scope_without_tenant_query(client, tenant_f
         timestamp=datetime.now(timezone.utc),
         is_saleable=True,
     ))
+    # profit_per_liter is the day's net margin per saleable litre, so it needs revenue to be positive.
+    db.session.add(Transaction(
+        tenant_id=tenant.id, transaction_type=TransactionType.REVENUE, category=TransactionCategory.MILK_SALE,
+        amount=900, recorded_by=user.id, timestamp=datetime.now(timezone.utc),
+    ))
     db.session.commit()
 
     token = _login(client, 'farmer_a')
@@ -71,7 +87,7 @@ def test_production_summary_uses_jwt_scope_without_tenant_query(client, tenant_f
     assert payload['production_total_liters'] == 9.0
     assert payload['cows_milked'] == 1
     assert payload['avg_per_cow'] == 9.0
-    assert payload['profit_per_liter'] > 0
+    assert payload['profit_per_liter'] == 100.0
     assert payload['total_liters'] == 9.0
     assert payload['cowsMilked'] == 1
 

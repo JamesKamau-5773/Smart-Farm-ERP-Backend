@@ -362,11 +362,10 @@ class BuyerService:
     def get_buyer_balance(buyer_id: int, tenant_id: int) -> float:
         """Calculate current balance from ledger (source of truth)."""
         result = db.session.query(
-            db.func.coalesce(db.func.sum(SalesLedger.total_cost - SalesLedger.amount_paid), 0)
+            db.func.coalesce(db.func.sum(SalesLedger.outstanding_sql()), 0)
         ).filter(
             SalesLedger.buyer_id == buyer_id,
             SalesLedger.tenant_id == tenant_id,
-            SalesLedger.payment_status != PaymentStatus.PAID,
         ).scalar()
         return float(result or 0)
 
@@ -450,7 +449,7 @@ class BuyerService:
             if amount_remaining_to_allocate <= 0:
                 break
 
-            owed_on_sale = Decimal(row.total_cost)
+            owed_on_sale = row.outstanding()
             if owed_on_sale <= 0:
                 continue
 
@@ -465,13 +464,8 @@ class BuyerService:
             )
             db.session.add(allocation)
 
-            # Update the sale's payment tracker and status.
-            row.total_cost -= apply_amount
-            if row.total_cost <= 0:
-                row.total_cost = Decimal('0')
-                row.payment_status = PaymentStatus.PAID
-            else:
-                row.payment_status = PaymentStatus.UNPAID
+            # Record the payment on the sale; the sale amount (total_cost) stays as charged.
+            row.record_payment(apply_amount)
 
             # Explicitly add the modified row to the session to ensure it's tracked for commit.
             db.session.add(row)
@@ -481,7 +475,7 @@ class BuyerService:
                     "sales_ledger_id": row.id,
                     "date": row.date.isoformat() if row.date else None,
                     "applied_amount": float(apply_amount),
-                    "remaining_on_entry": float(row.total_cost),
+                    "remaining_on_entry": float(row.outstanding()),
                     "payment_status": row.payment_status,
                 }
             )
