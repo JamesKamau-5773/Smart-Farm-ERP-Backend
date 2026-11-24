@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Test-only packages.
+time-machine==2.16.0
