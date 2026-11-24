@@ -15,6 +15,7 @@ from app.services.animal_economics_service import AnimalEconomicsService
 from app.utils import get_tenant_id_from_context
 from app.utils.decorators import require_tenant_context, role_required
 from app.utils.clock import farm_today, local_date_sql
+from app.utils.api_errors import ErrorCode, error_response
 
 reports_bp = Blueprint('reports', __name__)
 
@@ -308,7 +309,7 @@ def milk_inventory_report():
     """
     tenant_id = get_tenant_id_from_context()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=29))
@@ -384,12 +385,12 @@ def dairy_unit_economics_report():
     """Returns tenant-scoped dairy CAC/LTV/unit economics metrics for a date range."""
     tenant_id = get_tenant_id_from_context()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
     if end_date < start_date:
-        return jsonify({'error': 'end_date cannot be earlier than start_date.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'end_date cannot be earlier than start_date.', status=400)
 
     marketing_spend_override = request.args.get('marketing_spend_kes', type=float)
     new_customers_override = request.args.get('new_customers_acquired', type=int)
@@ -419,12 +420,12 @@ def dairy_unit_economics_by_farm_report():
     """
     tenant_id = get_tenant_id_from_context()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
     if end_date < start_date:
-        return jsonify({'error': 'end_date cannot be earlier than start_date.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'end_date cannot be earlier than start_date.', status=400)
 
     farms = db.session.query(Farm).filter(Farm.tenant_id == tenant_id).order_by(Farm.id.asc()).all()
     tenant_report = _build_dairy_unit_economics_for_tenant(
@@ -473,7 +474,7 @@ def dairy_unit_economics_calculator():
     ]
     missing = [field for field in required_fields if field not in payload]
     if missing:
-        return jsonify({'error': f"Missing required fields: {', '.join(missing)}"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, f"Missing required fields: {', '.join(missing)}", status=400)
 
     try:
         sales_marketing_spend = float(payload['sales_marketing_spend_kes'])
@@ -482,10 +483,10 @@ def dairy_unit_economics_calculator():
         gross_margin_per_liter = float(payload['gross_margin_per_liter_kes'])
         lifespan_months = float(payload['customer_lifespan_months'])
     except (TypeError, ValueError):
-        return jsonify({'error': 'All calculator inputs must be numeric.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'All calculator inputs must be numeric.', status=400)
 
     if sales_marketing_spend < 0 or new_customers < 0 or liters_per_month < 0 or lifespan_months < 0:
-        return jsonify({'error': 'Inputs cannot be negative.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Inputs cannot be negative.', status=400)
 
     cac = (sales_marketing_spend / new_customers) if new_customers > 0 else None
     ltv = liters_per_month * gross_margin_per_liter * lifespan_months
@@ -521,12 +522,12 @@ def animal_economics_report(cow_id: int):
     """Returns lifecycle economics for one animal without altering customer metrics."""
     tenant_id = get_tenant_id_from_context()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
 
     try:
         report = AnimalEconomicsService().get_animal_economics(tenant_id=tenant_id, cow_id=cow_id)
     except LookupError:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
     return jsonify(report), 200
 # Ensure these are imported at the top of reports.py if not already present:
 # from app.models.finance import Customer, Buyer, Delivery, SalesLedger, Transaction, TransactionType, TransactionStatus
@@ -539,11 +540,11 @@ def animal_economics_report(cow_id: int):
 def get_buyer_performance():
     tenant_id = get_tenant_id_from_context()
     if not tenant_id:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
 
     buyer_id_raw = request.args.get('buyer_id')
     if not buyer_id_raw:
-        return jsonify({'error': 'buyer_id is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'buyer_id is required.', status=400)
 
     try:
         buyer_id = int(buyer_id_raw)
@@ -551,7 +552,7 @@ def get_buyer_performance():
         start_date = _parse_date_param('start_date', None)
         end_date = _parse_date_param('end_date', None)
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
 
     contact_name = None
     outstanding_balance = 0.0
@@ -591,7 +592,7 @@ def get_buyer_performance():
     else:
         buyer = db.session.query(Buyer).filter_by(id=buyer_id, tenant_id=tenant_id).first()
         if not buyer:
-            return jsonify({'error': 'Customer/Buyer not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Customer/Buyer not found.', status=404)
 
         contact_name = buyer.name
         buyer_balance = db.session.query(

@@ -20,6 +20,7 @@ from app.utils.jwt_payload import normalize_tenant_type, public_tenant_id
 from app.utils.phone import phone_identifier, phone_username
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class CooperativeService:
@@ -72,15 +73,15 @@ class CooperativeService:
         admin_email = (data.get('admin_email') or data.get('adminEmail') or '').strip() or None
 
         if not cooperative_name:
-            return jsonify({'error': 'name is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'name is required.', status=400)
         if not region:
-            return jsonify({'error': 'region is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'region is required.', status=400)
         if not registration_number:
-            return jsonify({'error': 'registration_number is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'registration_number is required.', status=400)
         if not admin_name:
-            return jsonify({'error': 'admin_name is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'admin_name is required.', status=400)
         if not admin_username:
-            return jsonify({'error': 'admin_username or admin_phone_number is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'admin_username or admin_phone_number is required.', status=400)
         violations = PasswordPolicy.violations(admin_password, personal_values=[admin_username, admin_phone, admin_email])
         if violations:
             return WeakPasswordError(violations).to_response()
@@ -121,10 +122,10 @@ class CooperativeService:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'Could not create cooperative due to duplicate fields.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Could not create cooperative due to duplicate fields.', status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Registration failed.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Registration failed.', status=500)
 
         access_token, payload = AuthService._issue_token_and_payload(
             user=admin_user,
@@ -132,7 +133,6 @@ class CooperativeService:
             farms=[farm],
             active_farm=farm,
         )
-
         return jsonify({
             'message': 'Cooperative created successfully.',
             **CooperativeService._serialize_cooperative(tenant),
@@ -151,11 +151,11 @@ class CooperativeService:
         try:
             cooperative_pk = int(str(cooperative_id).replace('tenant_', '').strip())
         except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid cooperative id.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid cooperative id.', status=400)
 
         tenant = db.session.get(Tenant, cooperative_pk)
         if not tenant:
-            return jsonify({'error': 'Tenant not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Tenant not found.', status=404)
 
         full_name = (data.get('full_name') or data.get('name') or '').strip()
         phone_number = AuthService._normalize_phone_number(data.get('phone_number') or data.get('phoneNumber'))
@@ -164,15 +164,15 @@ class CooperativeService:
         try:
             page_access = normalize_page_access(data.get('page_access'), role)
         except ValueError as error:
-            return jsonify({'error': str(error)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
 
         if not full_name:
-            return jsonify({'error': 'full_name is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'full_name is required.', status=400)
         if not phone_number:
-            return jsonify({'error': 'phone_number is required and must be a valid phone number.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'phone_number is required and must be a valid phone number.', status=400)
         allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
         if role not in allowed_roles:
-            return jsonify({'error': 'role is not assignable to a tenant member.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'role is not assignable to a tenant member.', status=400)
 
         username = CooperativeService._normalize_username(data, phone_number, full_name)
 
@@ -202,10 +202,10 @@ class CooperativeService:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'Could not create member due to duplicate fields.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Could not create member due to duplicate fields.', status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Could not create member invite.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Could not create member invite.', status=500)
 
         invite_url = AccountInvitationService._invite_url(invite_token)
 
@@ -230,16 +230,16 @@ class CooperativeService:
         try:
             cooperative_pk = int(str(cooperative_id).replace('tenant_', '').strip())
         except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid cooperative id.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid cooperative id.', status=400)
 
         tenant = db.session.get(Tenant, cooperative_pk)
         if not tenant:
-            return jsonify({'error': 'Tenant not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Tenant not found.', status=404)
 
         allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
 
         if not file_storage:
-            return jsonify({'error': 'CSV file is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'CSV file is required.', status=400)
 
         raw_bytes = file_storage.read()
         if isinstance(raw_bytes, bytes):
@@ -249,7 +249,7 @@ class CooperativeService:
 
         csv_reader = csv.DictReader(io.StringIO(raw_text))
         if not csv_reader.fieldnames:
-            return jsonify({'error': 'CSV file must include a header row.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'CSV file must include a header row.', status=400)
 
         created_members = []
         errors = []
@@ -323,7 +323,7 @@ class CooperativeService:
             db.session.commit()
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Could not import members.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Could not import members.', status=500)
 
         status_code = 201 if not errors else 207
         return jsonify({

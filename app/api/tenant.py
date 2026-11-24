@@ -11,6 +11,7 @@ from app.utils.rate_limiting import authenticated_user_key
 from app.services.platform_access_service import PlatformAccessService
 from app.utils.decorators import platform_admin_required
 from app.utils.jwt_payload import normalize_tenant_type
+from app.utils.api_errors import ErrorCode, error_response
 
 
 tenant_bp = Blueprint('tenant', __name__)
@@ -21,13 +22,13 @@ def _member_manager():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return None, (jsonify({'error': 'User not found.'}), 404)
+        return None, error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
 
     role = (user.role or '').strip().upper()
     tenant = getattr(user, 'tenant', None)
     is_single_farm_owner = role == Role.FARMER and normalize_tenant_type(getattr(tenant, 'tenant_type', None)) == 'single'
     if role not in {Role.ADMIN, Role.FARM_ADMIN} and not is_single_farm_owner:
-        return None, (jsonify({'error': 'Member administration access is required.'}), 403)
+        return None, error_response(ErrorCode.FORBIDDEN, 'Member administration access is required.', status=403)
     return user, None
 
 
@@ -45,7 +46,7 @@ def profile():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({"error": "User not found"}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
     tenant = getattr(user, 'tenant', None)
     claims = get_jwt() or {}

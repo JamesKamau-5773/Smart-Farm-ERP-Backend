@@ -11,6 +11,7 @@ from app.services.milk_disposition_service import (
 )
 from app.utils.decorators import role_required
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.api_errors import ErrorCode, error_response
 
 
 milk_dispositions_bp = Blueprint('milk_dispositions', __name__)
@@ -30,7 +31,7 @@ def _tenant_id():
 def create_milk_disposition():
     tenant_id = _tenant_id()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
     try:
         payload = MilkDispositionService.record_calf_feeding(
             tenant_id=tenant_id,
@@ -39,9 +40,9 @@ def create_milk_disposition():
         )
         return jsonify({'message': 'Calf feeding recorded successfully.', 'disposition': payload}), 201
     except MilkDispositionConflictError as exc:
-        return jsonify({'error': str(exc)}), 409
+        return error_response(ErrorCode.CONFLICT, str(exc), status=409)
     except MilkDispositionValidationError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
 
 
 @milk_dispositions_bp.route('/api/production/milk-dispositions', methods=['GET'])
@@ -50,7 +51,7 @@ def create_milk_disposition():
 def list_milk_dispositions():
     tenant_id = _tenant_id()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
     try:
         items = MilkDispositionService.list_dispositions(
             tenant_id=tenant_id,
@@ -61,4 +62,4 @@ def list_milk_dispositions():
         total_liters = round(sum(Decimal(str(item['liters'])) for item in items), 1)
         return jsonify({'items': items, 'count': len(items), 'total_liters': float(total_liters)}), 200
     except MilkDispositionValidationError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)

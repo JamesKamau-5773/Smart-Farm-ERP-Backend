@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from flask import current_app, jsonify
+from flask import current_app
 
 from app.services.auth_service import AuthService
 from app.services.demo_account import DemoAccount
 from app.services.session_service import AuthMethod
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class DemoSessionService:
@@ -21,10 +22,7 @@ class DemoSessionService:
     def start():
         owner = DemoAccount.owner()
         if owner is None or not DemoAccount.is_demo_user(owner):
-            return jsonify({
-                'code': 'DEMO_UNAVAILABLE',
-                'error': 'The demo is not available right now. Please try again later.',
-            }), 503
+            return error_response(ErrorCode.DEMO_UNAVAILABLE, 'The demo is not available right now. Please try again later.', status=503)
 
         DemoSessionService._refresh_data_if_stale()
 

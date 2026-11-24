@@ -4,10 +4,9 @@ from app.services.feed_frequency_helper import FeedFrequencyHelper
 from app.services.yield_target_service import YieldTargetService
 from app.services.herd_feeding_plan_service import HerdFeedingPlanService
 from app.utils.jwt_payload import parse_public_int_id
-from app.utils.error_envelope import register_error_envelope
+from app.utils.api_errors import ErrorCode, error_response
 
 feed_bp = Blueprint('feed', __name__)
-register_error_envelope(feed_bp)
 
 
 def _get_tenant_id_from_claims():
@@ -67,7 +66,7 @@ def calculate_schedule():
         else:
             # OLD: Herd-level calculation (backward compatible)
             if target_liters is None:
-                return jsonify({"error": "target_liters is required for 'herd' mode."}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, "target_liters is required for 'herd' mode.", status=400)
 
             schedule = FeedFrequencyHelper.calculate_milking_schedule(
                 target_liters=target_liters,
@@ -77,10 +76,10 @@ def calculate_schedule():
             return jsonify(schedule), 200
         
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception("Failed to calculate schedule")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to calculate schedule"}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to calculate schedule", status=500)
 
 
 # Yield Target Management Endpoints
@@ -91,7 +90,7 @@ def set_yield_target(cow_id):
     """Set or update yield target for a specific cow."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     data = request.get_json() or {}
     target_liters = data.get('target_liters')
@@ -99,7 +98,7 @@ def set_yield_target(cow_id):
     times_to_feed_daily = data.get('times_to_feed_daily', 2)
 
     if target_liters is None:
-        return jsonify({"error": "target_liters is required."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "target_liters is required.", status=400)
 
     try:
         result = YieldTargetService.set_yield_target(
@@ -111,10 +110,10 @@ def set_yield_target(cow_id):
         )
         return jsonify(result), 201 if result.get('action') == 'created' else 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception("Failed to set yield target.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to set yield target."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to set yield target.", status=500)
 
 
 @feed_bp.route('/api/v1/animals/<int:cow_id>/yield-target', methods=['GET'])
@@ -124,16 +123,16 @@ def get_yield_target(cow_id):
     """Retrieve yield target for a specific cow."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     try:
         target = YieldTargetService.get_yield_target(tenant_id=tenant_id, cow_id=cow_id)
         if not target:
-            return jsonify({"error": f"No yield target found for cow {cow_id}."}), 404
+            return error_response(ErrorCode.NOT_FOUND, f"No yield target found for cow {cow_id}.", status=404)
         return jsonify(target), 200
     except Exception:
         current_app.logger.exception("Failed to retrieve yield target.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to retrieve yield target."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to retrieve yield target.", status=500)
 
 
 @feed_bp.route('/api/v1/herd/yield-targets', methods=['GET'])
@@ -143,7 +142,7 @@ def list_yield_targets():
     """List all active yield targets for the herd."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     try:
         targets = YieldTargetService.get_all_yield_targets(tenant_id=tenant_id)
@@ -153,7 +152,7 @@ def list_yield_targets():
         }), 200
     except Exception:
         current_app.logger.exception("Failed to retrieve yield targets.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to retrieve yield targets."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to retrieve yield targets.", status=500)
 
 
 @feed_bp.route('/api/v1/animals/<int:cow_id>/yield-target', methods=['PATCH'])
@@ -163,7 +162,7 @@ def update_yield_target(cow_id):
     """Update specific fields of a yield target."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     data = request.get_json() or {}
 
@@ -177,10 +176,10 @@ def update_yield_target(cow_id):
         )
         return jsonify(result), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception("Failed to update yield target.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to update yield target."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to update yield target.", status=500)
 
 
 @feed_bp.route('/api/v1/animals/<int:cow_id>/yield-target', methods=['DELETE'])
@@ -190,16 +189,16 @@ def deactivate_yield_target(cow_id):
     """Deactivate yield target for a cow."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     try:
         result = YieldTargetService.deactivate_yield_target(tenant_id=tenant_id, cow_id=cow_id)
         return jsonify(result), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 404
+        return error_response(ErrorCode.NOT_FOUND, str(exc), status=404)
     except Exception:
         current_app.logger.exception("Failed to deactivate yield target.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to deactivate yield target."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to deactivate yield target.", status=500)
 
 
 # Herd Feeding Plan Endpoints
@@ -209,7 +208,7 @@ def calculate_herd_plan_from_targets():
     """Calculate herd feeding plan from saved yield targets (LACTATING cows only)."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     milking_frequency = request.args.get('milking_frequency', type=int)
 
@@ -220,10 +219,10 @@ def calculate_herd_plan_from_targets():
         )
         return jsonify(plan), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception("Failed to calculate herd feeding plan.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to calculate herd feeding plan."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to calculate herd feeding plan.", status=500)
 
 
 @feed_bp.route('/api/v1/herd/feeding-plan/custom', methods=['POST'])
@@ -232,7 +231,7 @@ def calculate_herd_plan_custom():
     """Calculate herd feeding plan from manually provided cow targets."""
     tenant_id = _get_tenant_id_from_claims()
     if not tenant_id:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     data = request.get_json() or {}
     cow_targets = data.get('cow_targets', [])
@@ -247,7 +246,7 @@ def calculate_herd_plan_custom():
         )
         return jsonify(plan), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception("Failed to calculate herd feeding plan.")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Failed to calculate herd feeding plan."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to calculate herd feeding plan.", status=500)

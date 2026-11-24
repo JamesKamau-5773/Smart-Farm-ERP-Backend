@@ -16,11 +16,10 @@ from app.services.payroll_summary_service import PayrollSummaryService
 from app.services.payslip_service import PayslipService
 from app.utils.api_errors import ApiError
 from app.utils.decorators import role_required
-from app.utils.error_envelope import register_error_envelope
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.api_errors import ErrorCode, error_response
 
 hr_bp = Blueprint('hr', __name__)
-register_error_envelope(hr_bp)
 
 
 def _get_tenant_id_from_claims():
@@ -73,7 +72,7 @@ def _parse_staff_id(staff_id):
 def register_staff():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     data = request.get_json() or {}
     return HRService.register_employee(tenant_id, data)
@@ -86,11 +85,11 @@ def register_staff():
 def invite_staff_account(staff_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
-        return jsonify({'error': 'Missing or invalid staff id.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid staff id.', status=400)
 
     return AccountInvitationService.invite_employee(tenant_id, staff_pk, request.get_json(silent=True) or {})
 
@@ -101,24 +100,24 @@ def invite_staff_account(staff_id):
 @role_required(Role.FARMER)
 def update_staff_page_access(staff_id):
     if str((get_jwt() or {}).get('role') or '').upper() != Role.FARMER:
-        return jsonify({'error': 'Only the farm owner can change staff page access.'}), 403
+        return error_response(ErrorCode.FORBIDDEN, 'Only the farm owner can change staff page access.', status=403)
 
     tenant_id = _get_tenant_id_from_claims()
     staff_pk = _parse_staff_id(staff_id)
     if tenant_id is None or staff_pk is None:
-        return jsonify({'error': 'Valid tenant and staff id are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Valid tenant and staff id are required.', status=400)
 
     employee = EmployeeRepository.get_by_id_for_tenant(staff_pk, tenant_id)
     if not employee or not employee.user:
-        return jsonify({'error': 'Linked staff account not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Linked staff account not found.', status=404)
 
     data = request.get_json(silent=True) or {}
     if 'page_access' not in data:
-        return jsonify({'error': 'page_access is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'page_access is required.', status=400)
     try:
         employee.user.page_access = normalize_page_access(data['page_access'], employee.user.role)
     except ValueError as error:
-        return jsonify({'error': str(error)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
 
     from app import db
     db.session.commit()
@@ -136,11 +135,11 @@ def update_staff_page_access(staff_id):
 def get_staff(staff_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
-        return jsonify({'error': 'Missing or invalid staff id.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid staff id.', status=400)
 
     return HRService.get_employee(tenant_id, staff_pk)
 
@@ -152,11 +151,11 @@ def get_staff(staff_id):
 def update_staff(staff_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
-        return jsonify({'error': 'Missing or invalid staff id.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid staff id.', status=400)
 
     data = request.get_json() or {}
     actor_id = get_jwt().get('sub')
@@ -174,11 +173,11 @@ def update_staff(staff_id):
 def verify_staff_return(staff_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
-        return jsonify({'error': 'Missing or invalid staff id.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid staff id.', status=400)
 
     data = request.get_json() or {}
     actor_id = get_jwt().get('sub')
@@ -196,7 +195,7 @@ def verify_staff_return(staff_id):
 def list_staff():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     return HRService.list_employees(tenant_id)
 
@@ -207,7 +206,7 @@ def list_staff():
 def staffing_recommendations():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     employee_count = EmployeeRepository.count_active_by_tenant(tenant_id)
     return jsonify(StaffingRecommendationService.recommend(employee_count)), 200
@@ -220,7 +219,7 @@ def staffing_recommendations():
 def create_payroll():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     data = request.get_json() or {}
     return HRService.create_payroll(tenant_id, data)
@@ -232,7 +231,7 @@ def create_payroll():
 def create_payroll_run():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     data = request.get_json() or {}
     claims = get_jwt()
@@ -247,7 +246,7 @@ def create_payroll_run():
 def list_payroll_runs():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
     return jsonify(PayrollRunService.list_runs(tenant_id)), 200
 
 
@@ -257,7 +256,7 @@ def list_payroll_runs():
 def get_payroll_run(run_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
     return jsonify(PayrollRunService.get(tenant_id, run_id)), 200
 
 
@@ -267,7 +266,7 @@ def get_payroll_run(run_id):
 def finalize_payroll_run(run_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
     actor_id = get_jwt().get('sub')
     return jsonify(PayrollRunService.finalize(
         tenant_id,
@@ -283,7 +282,7 @@ def finalize_payroll_run(run_id):
 def pay_payroll_run(run_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
     actor_id = get_jwt().get('sub')
     data = request.get_json(silent=True) or {}
     return jsonify(PayrollRunService.pay(
@@ -302,7 +301,7 @@ def pay_payroll_run(run_id):
 def list_payroll():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     return HRService.list_payroll(tenant_id)
 

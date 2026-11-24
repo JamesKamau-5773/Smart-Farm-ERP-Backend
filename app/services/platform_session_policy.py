@@ -41,8 +41,7 @@ class PlatformSessionDenial:
     code: str
     message: str
 
-    def body(self) -> dict:
-        return {'code': self.code, 'error': self.message}
+    extra = None
 
 
 MFA_REQUIRED = PlatformSessionDenial(

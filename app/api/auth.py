@@ -13,6 +13,7 @@ from app.services.account_state_service import AccountStateService
 from app.services.session_service import SessionService
 from app.utils.rate_limiting import login_identifier_key
 from app.utils.user_display import ROLE_LABELS
+from app.utils.api_errors import ErrorCode, error_response
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -34,10 +35,7 @@ def login():
 
     # Input Validation
     if not identifier or not data.get('password'):
-        return jsonify({
-            "code": "VALIDATION_ERROR",
-            "error": "login (phone, email or username) and password are required",
-        }), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "login (phone, email or username) and password are required", status=400)
 
     return AuthService.authenticate_user(
         identifier,
@@ -65,7 +63,7 @@ def switch_farm():
     data = request.get_json() or {}
     farm_id = data.get('farm_id')
     if not farm_id:
-        return jsonify({"error": "farm_id is required"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "farm_id is required", status=400)
 
     user_id = get_jwt_identity()
     return AuthService.switch_farm(user_id, farm_id, auth_method=SessionService.auth_method_from_claims(get_jwt()))
@@ -83,7 +81,7 @@ def claim_account():
     password = data.get('password') or ''
     username = data.get('username')
     if not token or not password:
-        return jsonify({"error": "token and password are required"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "token and password are required", status=400)
     return AccountInvitationService.claim_invite(token, password, username=username)
 
 
@@ -93,7 +91,7 @@ def complete_password_reset():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({'error': 'User not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
     return PasswordResetService.complete_required_reset(
         user,
         request.get_json(silent=True) or {},
@@ -115,7 +113,7 @@ def change_password():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({'error': 'User not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
     return PasswordResetService.change_password(
         user,
         request.get_json(silent=True) or {},
@@ -130,7 +128,7 @@ def me():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({"error": "User not found"}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
     from flask_jwt_extended import get_jwt
     claims = get_jwt() or {}
@@ -205,7 +203,7 @@ def update_me():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({"error": "User not found"}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
     data = request.get_json(silent=True) or {}
     return AuthService.update_profile(user, data, ip_address=request.remote_addr)

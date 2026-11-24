@@ -7,6 +7,7 @@ from app.repositories.cow_repo import CowRepository
 from app.repositories.vet_visit_repo import VetVisitRepository
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.utils.clock import utc_now
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class VetVisitService:
@@ -60,26 +61,26 @@ class VetVisitService:
         reason_for_visit = (data.get('reason_for_visit') or '').strip()
 
         if not animal_id or not visit_date_raw or not reason_for_visit:
-            return jsonify({'error': 'animal_id, visit_date, and reason_for_visit are required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'animal_id, visit_date, and reason_for_visit are required.', status=400)
 
         try:
             animal_id = int(animal_id)
             visit_date = date.fromisoformat(str(visit_date_raw))
         except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid animal_id or visit_date format (YYYY-MM-DD).'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid animal_id or visit_date format (YYYY-MM-DD).', status=400)
 
         livestock = CowRepository.get_by_id(animal_id, tenant_id=tenant_id)
         if not livestock:
-            return jsonify({'error': 'Livestock not found in registry.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Livestock not found in registry.', status=404)
 
         severity = VetVisitService._normalize_severity(data.get('severity', 'Medium'))
         if severity is None:
-            return jsonify({'error': 'severity must be Low, Medium, or High.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'severity must be Low, Medium, or High.', status=400)
 
         follow_up_required = bool(data.get('follow_up_required', False))
         follow_up_date_raw = data.get('follow_up_date')
         if data.get('follow_up_status') == 'Scheduled' and not follow_up_date_raw:
-            return jsonify({'error': 'follow_up_date is required when follow-up is due.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'follow_up_date is required when follow-up is due.', status=400)
         follow_up_date = None
         follow_up_status = 'Not Required'
 
@@ -89,7 +90,7 @@ class VetVisitService:
                 follow_up_required = True
                 follow_up_status = 'Scheduled'
             except (TypeError, ValueError):
-                return jsonify({'error': 'follow_up_date must be in YYYY-MM-DD format.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'follow_up_date must be in YYYY-MM-DD format.', status=400)
         elif follow_up_required:
             follow_up_status = 'Pending'
 
@@ -140,16 +141,16 @@ class VetVisitService:
     def schedule_follow_up(tenant_id: int, visit_id: int, data: dict):
         visit = VetVisitRepository.get_by_id_for_tenant(visit_id, tenant_id)
         if not visit:
-            return jsonify({'error': 'Vet visit not found for this tenant.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Vet visit not found for this tenant.', status=404)
 
         follow_up_date_raw = data.get('follow_up_date')
         if not follow_up_date_raw:
-            return jsonify({'error': 'follow_up_date is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'follow_up_date is required.', status=400)
 
         try:
             follow_up_date = date.fromisoformat(str(follow_up_date_raw))
         except (TypeError, ValueError):
-            return jsonify({'error': 'follow_up_date must be in YYYY-MM-DD format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'follow_up_date must be in YYYY-MM-DD format.', status=400)
 
         visit.follow_up_required = True
         visit.follow_up_date = follow_up_date
@@ -162,7 +163,7 @@ class VetVisitService:
     def complete_follow_up(tenant_id: int, visit_id: int, data: dict):
         visit = VetVisitRepository.get_by_id_for_tenant(visit_id, tenant_id)
         if not visit:
-            return jsonify({'error': 'Vet visit not found for this tenant.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Vet visit not found for this tenant.', status=404)
 
         visit.follow_up_required = bool(data.get('follow_up_required', False))
         visit.follow_up_status = 'Completed'
@@ -180,27 +181,27 @@ class VetVisitService:
     def update_visit(tenant_id: int, visit_id: int, data: dict):
         visit = VetVisitRepository.get_by_id_for_tenant(visit_id, tenant_id)
         if not visit:
-            return jsonify({'error': 'Vet visit not found for this tenant.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Vet visit not found for this tenant.', status=404)
 
         if 'severity' in data:
             severity = VetVisitService._normalize_severity(data.get('severity'))
             if severity is None:
-                return jsonify({'error': 'severity must be Low, Medium, or High.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'severity must be Low, Medium, or High.', status=400)
             visit.severity = severity
 
         if data.get('follow_up_status') == 'Scheduled' and not data.get('follow_up_date', visit.follow_up_date):
-            return jsonify({'error': 'follow_up_date is required when follow-up is due.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'follow_up_date is required when follow-up is due.', status=400)
 
         animal_id = data.get('animal_id') or data.get('cow_id')
         if animal_id not in (None, ''):
             try:
                 animal_id = int(animal_id)
             except (TypeError, ValueError):
-                return jsonify({'error': 'Invalid animal_id format.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid animal_id format.', status=400)
 
             livestock = CowRepository.get_by_id(animal_id, tenant_id=tenant_id)
             if not livestock:
-                return jsonify({'error': 'Livestock not found in registry.'}), 404
+                return error_response(ErrorCode.NOT_FOUND, 'Livestock not found in registry.', status=404)
             visit.animal_id = animal_id
 
         visit_date_raw = data.get('visit_date')
@@ -208,7 +209,7 @@ class VetVisitService:
             try:
                 visit.visit_date = date.fromisoformat(str(visit_date_raw))
             except (TypeError, ValueError):
-                return jsonify({'error': 'visit_date must be in YYYY-MM-DD format.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'visit_date must be in YYYY-MM-DD format.', status=400)
 
         reason_for_visit = data.get('reason_for_visit')
         if reason_for_visit is not None:
@@ -252,13 +253,13 @@ class VetVisitService:
                     if visit.follow_up_status == 'Not Required':
                         visit.follow_up_status = 'Scheduled'
                 except (TypeError, ValueError):
-                    return jsonify({'error': 'follow_up_date must be in YYYY-MM-DD format.'}), 400
+                    return error_response(ErrorCode.VALIDATION_ERROR, 'follow_up_date must be in YYYY-MM-DD format.', status=400)
 
         follow_up_status = data.get('follow_up_status')
         if follow_up_status is not None:
             cleaned_status = str(follow_up_status).strip()
             if cleaned_status and cleaned_status not in VetVisitService.VALID_FOLLOW_UP_STATUSES:
-                return jsonify({'error': 'Invalid follow_up_status value.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid follow_up_status value.', status=400)
             if cleaned_status:
                 visit.follow_up_status = cleaned_status
 

@@ -155,7 +155,7 @@ def create_app(config_class=Config):
     from app.api import api_bp
 
     # Register Global Error Handlers
-    from app.utils.errors import register_error_handlers
+    from app.utils.api_errors import register_error_handlers
     register_error_handlers(app)
 
     app.register_blueprint(auth_bp, url_prefix='/api/auth')

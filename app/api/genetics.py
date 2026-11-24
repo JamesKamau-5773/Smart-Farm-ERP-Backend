@@ -18,6 +18,7 @@ from app.services.genetic_reliability_service import GeneticReliabilityService
 from app.tasks.genetic_tasks import recalculate_genetic_reliability
 from app.utils.decorators import require_tenant_context, role_required
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.api_errors import ErrorCode, error_response
 
 genetics_bp = Blueprint('genetics', __name__)
 
@@ -38,7 +39,7 @@ def _tenant_id() -> int | None:
 
 
 def _bad_tenant():
-    return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
 
 # ---------------------------------------------------------------------------
@@ -75,7 +76,7 @@ def get_animal_profile(cow_id: int):
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     profile = GeneticRepository.get_profile_by_cow(cow_id, tenant_id)
     if not profile:
@@ -111,16 +112,16 @@ def upsert_animal_profile(cow_id: int):
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     data = request.get_json(silent=True) or {}
     source = data.get('source', GeneticProfile.SOURCE_MANUAL)
     if source not in (GeneticProfile.SOURCE_GENOMIC_TEST, GeneticProfile.SOURCE_MANUAL):
-        return jsonify({'error': f"source must be 'GENOMIC_TEST' or 'MANUAL'."}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, f"source must be 'GENOMIC_TEST' or 'MANUAL'.", status=422)
 
     raw_scores: list = data.get('trait_scores', [])
     if not raw_scores:
-        return jsonify({'error': 'trait_scores is required and must not be empty.'}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, 'trait_scores is required and must not be empty.', status=422)
 
     profile = GeneticRepository.get_or_create_profile(cow_id, tenant_id, source)
     profile.source = source
@@ -157,7 +158,7 @@ def upsert_animal_profile(cow_id: int):
     if errors and saved == 0:
         from app import db
         db.session.rollback()
-        return jsonify({'errors': errors}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, 'No trait scores were saved.', status=422, extra={'errors': errors})
 
     from app import db
     db.session.commit()
@@ -195,25 +196,25 @@ def project_calf_scores(calf_cow_id: int):
 
     calf = CowRepository.get_by_id(calf_cow_id, tenant_id)
     if not calf:
-        return jsonify({'error': 'Calf animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Calf animal not found.', status=404)
 
     data = request.get_json(silent=True) or {}
     dam_cow_id = data.get('dam_cow_id')
     sire_pta_scores = data.get('sire_pta_scores')
 
     if not dam_cow_id:
-        return jsonify({'error': 'dam_cow_id is required.'}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, 'dam_cow_id is required.', status=422)
     if not isinstance(sire_pta_scores, dict) or not sire_pta_scores:
-        return jsonify({'error': 'sire_pta_scores must be a non-empty object mapping trait_name -> value.'}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, 'sire_pta_scores must be a non-empty object mapping trait_name -> value.', status=422)
 
     try:
         dam_cow_id = int(dam_cow_id)
     except (TypeError, ValueError):
-        return jsonify({'error': 'dam_cow_id must be an integer.'}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, 'dam_cow_id must be an integer.', status=422)
 
     dam = CowRepository.get_by_id(dam_cow_id, tenant_id)
     if not dam:
-        return jsonify({'error': 'Dam animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Dam animal not found.', status=404)
 
     try:
         profile = GeneticProjectionService.project_calf_scores(
@@ -223,7 +224,7 @@ def project_calf_scores(calf_cow_id: int):
             tenant_id=tenant_id,
         )
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
 
     return jsonify({'profile': profile.to_dict()}), 201
 
@@ -246,7 +247,7 @@ def recalculate_reliability(cow_id: int):
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     new_reliability = GeneticReliabilityService.recalculate(cow_id, tenant_id)
     return jsonify({'cow_id': cow_id, 'reliability': new_reliability}), 200
@@ -269,7 +270,7 @@ def recalculate_reliability_async(cow_id: int):
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     task = recalculate_genetic_reliability.delay(cow_id=cow_id, tenant_id=tenant_id)
     return jsonify({'queued': True, 'task_id': task.id, 'cow_id': cow_id}), 202

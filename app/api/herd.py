@@ -6,6 +6,7 @@ from app.models.user import Role
 from app.utils import get_tenant_id_from_context
 from app.services.cow_status_service import CowStatusService
 from app.utils.decorators import role_required
+from app.utils.api_errors import ErrorCode, error_response
 
 herd_bp = Blueprint('herd', __name__)
 
@@ -52,7 +53,7 @@ def get_herd_list():
     """
     tenant_id = get_tenant_id_from_context()
     if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
 
     # In a real app, you'd add pagination here.
     cows = Cow.query.filter_by(tenant_id=tenant_id).order_by(Cow.name).all()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from flask import g, jsonify, request
+from flask import g, request
+from app.utils.api_errors import ErrorCode, error_response
 
 PAGE_ACCESS = {
     'dashboard': 'Command Center', 'production': 'Production and milk usage',
@@ -142,5 +143,5 @@ def enforce_page_access():
         return None  # Farm pages do not apply; app/services/platform_session_policy.py decides.
     page_access = normalize_page_access(getattr(user, 'page_access', None), getattr(user, 'role', None)) if user else []
     if user and not grants(page_access, page_key):
-        return jsonify({'error': 'This page is not included in your farm access.'}), 403
+        return error_response(ErrorCode.FORBIDDEN, 'This page is not included in your farm access.', status=403)
     return None

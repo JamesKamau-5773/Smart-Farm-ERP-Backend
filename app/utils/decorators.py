@@ -2,8 +2,9 @@ import hashlib
 import hmac
 from functools import wraps
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
-from flask import current_app, jsonify, g, request
+from flask import current_app, g, request
 from app.models.user import Role
+from app.utils.api_errors import ErrorCode, error_response
 
 
 # Farm-level administrators: full access to their own tenant's farm routes. ADMIN is the
@@ -52,7 +53,7 @@ def role_required(*required_roles):
             verify_jwt_in_request()
             user = _current_user()
             if user is None or not user.is_active:
-                return jsonify({"error": "Unauthorized. Authorization required."}), 403
+                return error_response(ErrorCode.FORBIDDEN, "Unauthorized. Authorization required.", status=403)
             effective_roles = _expand_effective_roles(user.role)
             if effective_roles & FARM_ADMIN_ROLES:
                 return fn(*args, **kwargs)
@@ -66,7 +67,7 @@ def role_required(*required_roles):
                 granted_pages = normalize_page_access(user.page_access, user.role)
                 if page_key and grants(granted_pages, page_key):
                     return fn(*args, **kwargs)
-            return jsonify({"error": "Unauthorized. Authorization required."}), 403
+            return error_response(ErrorCode.FORBIDDEN, "Unauthorized. Authorization required.", status=403)
         return wrapper
     return decorator
 
@@ -80,10 +81,7 @@ def platform_admin_required(fn):
         from app.services.platform_access_service import PlatformAccessService
 
         if PlatformAccessService.current_platform_admin() is None:
-            return jsonify({
-                "code": "PLATFORM_ADMIN_REQUIRED",
-                "error": "Only the platform admin can do this.",
-            }), 403
+            return error_response(ErrorCode.PLATFORM_ADMIN_REQUIRED, "Only the platform admin can do this.", status=403)
         return fn(*args, **kwargs)
     return wrapper
 
@@ -92,7 +90,7 @@ def require_tenant_context(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         if not getattr(g, 'tenant_id', None):
-            return jsonify({"error": "Missing tenant context."}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "Missing tenant context.", status=400)
         return fn(*args, **kwargs)
 
     return wrapper
@@ -103,7 +101,7 @@ def optional_tenant_context(fn):
     def wrapper(*args, **kwargs):
         verify_jwt_in_request(optional=True)
         if getattr(g, 'tenant_id', None) is None:
-            return jsonify({"error": "Missing tenant context."}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "Missing tenant context.", status=400)
         return fn(*args, **kwargs)
 
     return wrapper
@@ -116,10 +114,10 @@ def verify_whatsapp_signature(fn):
         secret = current_app.config.get('WHATSAPP_APP_SECRET')
         signature = request.headers.get('X-Hub-Signature-256', '')
         if not secret:
-            return jsonify({"error": "WhatsApp webhook is not configured."}), 503
+            return error_response(ErrorCode.SERVICE_UNAVAILABLE, "WhatsApp webhook is not configured.", status=503)
         expected = 'sha256=' + hmac.new(secret.encode(), request.get_data(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature, expected):
-            return jsonify({"error": "Invalid signature."}), 403
+            return error_response(ErrorCode.FORBIDDEN, "Invalid signature.", status=403)
         return fn(*args, **kwargs)
 
     return wrapper

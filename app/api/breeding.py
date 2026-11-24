@@ -6,6 +6,7 @@ from app.services.breeding_service import BreedingService
 from app.utils.decorators import role_required, require_tenant_context
 from app.utils.jwt_payload import parse_public_int_id
 from flask_jwt_extended import get_jwt
+from app.utils.api_errors import ErrorCode, error_response
 
 breeding_bp = Blueprint('breeding', __name__)
 
@@ -28,7 +29,7 @@ def _get_tenant_id_from_claims():
 def record_heat_observation():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
     return BreedingService.record_heat_observation(tenant_id, get_jwt_identity(), request.get_json() or {})
 
 
@@ -39,7 +40,7 @@ def record_heat_observation():
 def list_heat_observations():
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
     return BreedingService.list_heat_observations(tenant_id, request.args.get('cow_id'))
 
 
@@ -50,7 +51,7 @@ def list_heat_observations():
 def update_insemination_outcome(log_id):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     data = request.get_json() or {}
     return BreedingService.update_insemination_outcome(tenant_id, log_id, data)
@@ -64,12 +65,12 @@ def update_insemination_outcome(log_id):
 def record_calving(cow_id=None):
     tenant_id = _get_tenant_id_from_claims()
     if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
 
     data = request.get_json() or {}
     cow_identifier = cow_id or data.get('cow_id') or data.get('cowId') or data.get('animal_id')
     if not cow_identifier:
-        return jsonify({"error": "cow_id is required."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "cow_id is required.", status=400)
 
     created_by = get_jwt_identity()
     try:

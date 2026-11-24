@@ -1,0 +1,51 @@
+"""Renders docs/contracts/errors.md from the error registry (app/utils/api_errors.py).
+
+``flask errors docs`` writes the file; tests/test_error_contract.py fails when it is out of date.
+"""
+from __future__ import annotations
+
+from app.utils.api_errors import error_specs
+
+DOCS_PATH = 'docs/contracts/errors.md'
+
+_HEADER = """# API error codes
+
+Generated from `app/utils/api_errors.py` by `flask errors docs`. Do not edit by hand: change the
+registry and run the command (a test fails while this file is out of date).
+
+Every error response has this shape:
+
+```json
+{ "code": "STRING_CODE", "error": "Human-readable English message", "details": { } }
+```
+
+- `code` is always a string from the table below. Codes are a stable contract: the frontend
+  translates by code (English and Kiswahili), so a code is never renamed or reused.
+- `error` is English text for logs and English-speaking users.
+- `details` is optional structured data (for example `details.reason` on `UNAUTHENTICATED`:
+  `missing`, `invalid`, `expired` or `revoked`).
+- Some older responses also carry extra top-level fields (`fields`, `violations`, `can_archive`,
+  `demo`, `loan_balance`, `shortages`, `existing_log_id`, `message`, ...). They stay for
+  compatibility; new fields go in `details`.
+- "Status" is the usual HTTP status for the code. "redirect" means the code arrives as
+  `?error_code=` on a redirect, not in a JSON body. Reserved codes are documented for later phases
+  and are not returned yet.
+"""
+
+
+def render() -> str:
+    lines = [_HEADER]
+    groups = []
+    for spec in error_specs():
+        if spec.group not in groups:
+            groups.append(spec.group)
+    for group in groups:
+        lines += [f'## {group}', '', '| Code | Status | When |', '|---|---|---|']
+        for spec in (s for s in error_specs() if s.group == group):
+            status = str(spec.status) if spec.status else 'redirect' if spec.group == 'Account' else '—'
+            when = spec.description.replace('|', '\\|')
+            if spec.reserved:
+                when = f'**Reserved, not returned yet.** {when}'
+            lines.append(f'| `{spec.code}` | {status} | {when} |')
+        lines.append('')
+    return '\n'.join(lines)

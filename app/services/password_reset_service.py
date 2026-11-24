@@ -13,23 +13,24 @@ from app.services.auth_service import AuthService
 from app.services.session_service import SessionService
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class PasswordResetService:
     @staticmethod
     def complete_required_reset(user, data: dict, claims: dict, *, ip_address=None):
         if not user.requires_password_reset:
-            return jsonify({'error': 'A forced password reset is not required.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'A forced password reset is not required.', status=409)
 
         password = data.get('password') or ''
         confirm_password = data.get('confirm_password') or data.get('confirmPassword') or ''
         if password != confirm_password:
-            return jsonify({'error': 'password and confirm_password must match.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'password and confirm_password must match.', status=400)
         violations = PasswordPolicy.violations(password, personal_values=PasswordPolicy.personal_values_for(user))
         if violations:
             return WeakPasswordError(violations).to_response()
         if user.check_password(password):
-            return jsonify({'error': 'New password must differ from the temporary password.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'New password must differ from the temporary password.', status=400)
 
         user.set_password(password)
         user.requires_password_reset = False
@@ -59,10 +60,7 @@ class PasswordResetService:
         gets a fresh token, so the person stays signed in here.
         """
         if user.requires_password_reset:
-            return jsonify({
-                'code': 'PASSWORD_RESET_REQUIRED',
-                'error': 'Set your password through the required reset first.',
-            }), 409
+            return error_response(ErrorCode.PASSWORD_RESET_REQUIRED, 'Set your password through the required reset first.', status=409)
 
         current = data.get('current_password') or data.get('currentPassword') or ''
         password = data.get('new_password') or data.get('newPassword') or ''
@@ -80,11 +78,7 @@ class PasswordResetService:
                 old_value=None, new_value={'reason': 'current_password_incorrect'}, ip_address=ip_address,
             )
             db.session.commit()
-            return jsonify({
-                'code': 'INVALID_CURRENT_PASSWORD',
-                'error': 'Current password is incorrect.',
-                'fields': {'current_password': 'invalid'},
-            }), 400
+            return error_response(ErrorCode.INVALID_CURRENT_PASSWORD, 'Current password is incorrect.', status=400, extra={'fields': {'current_password': 'invalid'}})
         violations = PasswordPolicy.violations(password, personal_values=PasswordPolicy.personal_values_for(user))
         if violations:
             return WeakPasswordError(violations).to_response()
@@ -141,4 +135,4 @@ class PasswordResetService:
 
 
 def _field_error(field: str, reason: str, message: str):
-    return jsonify({'code': 'VALIDATION_ERROR', 'error': message, 'fields': {field: reason}}), 400
+    return error_response(ErrorCode.VALIDATION_ERROR, message, status=400, extra={'fields': {field: reason}})

@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, request
 
 from app.models.farm import Farm
 from app.models.user import User
@@ -8,6 +8,7 @@ from app.services.reverse_otp_message_handler import ReverseOtpMessageHandler
 from app.services.whatsapp_command_router import route_command
 from app.utils.decorators import verify_whatsapp_signature
 from app.utils.phone import from_wa_id, to_wa_id
+from app.utils.api_errors import ErrorCode, error_response
 
 whatsapp_bp = Blueprint('whatsapp', __name__, url_prefix='/api/whatsapp')
 
@@ -22,7 +23,7 @@ def verify_webhook():
 
     if mode == 'subscribe' and verify_token and token == verify_token:
         return challenge, 200
-    return jsonify({"error": "Forbidden"}), 403
+    return error_response(ErrorCode.FORBIDDEN, "Forbidden", status=403)
 
 
 def _resolve_farm_id(tenant_id: int):

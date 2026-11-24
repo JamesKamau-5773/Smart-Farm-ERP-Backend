@@ -6,6 +6,7 @@ from app.models.livestock import DailyTaskLog, HerdsmanRoutineTemplate
 from app.models.user import Role, User
 from app.utils.decorators import require_tenant_context
 from app.utils import get_tenant_id_from_context
+from app.utils.api_errors import ErrorCode, error_response
 
 herdsman_bp = Blueprint('herdsman', __name__)
 
@@ -20,27 +21,27 @@ def mark_task_complete(routine_id):
     user_id = data.get('user_id')
 
     if tenant_id is None or user_id is None:
-        return jsonify({"error": "tenant_id and user_id are required"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "tenant_id and user_id are required", status=400)
 
     try:
         tenant_id = int(tenant_id)
         user_id = int(user_id)
     except (TypeError, ValueError):
-        return jsonify({"error": "tenant_id and user_id must be integers"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "tenant_id and user_id must be integers", status=400)
 
     current_tenant_id = get_tenant_id_from_context()
     if current_tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
 
     if tenant_id != current_tenant_id:
-        return jsonify({"error": "Tenant context mismatch."}), 403
+        return error_response(ErrorCode.FORBIDDEN, "Tenant context mismatch.", status=403)
 
     user = db.session.get(User, user_id)
     if not user or user.tenant_id != tenant_id or not user.is_active:
-        return jsonify({"error": "User not found or inactive for this tenant."}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found or inactive for this tenant.", status=404)
 
     if user.role not in {Role.FARMER, Role.FARM_HAND}:
-        return jsonify({"error": "User is not authorized to complete herdsman tasks."}), 403
+        return error_response(ErrorCode.FORBIDDEN, "User is not authorized to complete herdsman tasks.", status=403)
 
     issue_tag = data.get('issue_tag')
     status = 'Deviated' if issue_tag and str(issue_tag).lower() != 'none' else 'Completed'
@@ -52,7 +53,7 @@ def mark_task_complete(routine_id):
             tenant_id=tenant_id,
         ).one_or_none()
         if not valid_routine:
-            return jsonify({"error": "Routine not found or does not belong to this tenant."}), 404
+            return error_response(ErrorCode.NOT_FOUND, "Routine not found or does not belong to this tenant.", status=404)
 
         new_log = DailyTaskLog(
             tenant_id=tenant_id,
@@ -70,7 +71,7 @@ def mark_task_complete(routine_id):
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"Task completion failed for routine {routine_id}: {str(e)}")
-        return jsonify({"error": "Failed to log task completion."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to log task completion.", status=500)
 
 
 @herdsman_bp.route('/api/routine/plans', methods=['GET'])
@@ -79,7 +80,7 @@ def mark_task_complete(routine_id):
 def list_routine_plans():
     tenant_id = get_tenant_id_from_context()
     if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
     routines = HerdsmanRoutineTemplate.query.filter_by(tenant_id=tenant_id).order_by(HerdsmanRoutineTemplate.display_order.asc()).all()
     return jsonify([
         {
@@ -104,11 +105,11 @@ def list_routine_plans():
 def save_routine_plan():
     tenant_id = get_tenant_id_from_context()
     if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
 
     tasks_data = request.get_json()
     if not isinstance(tasks_data, list):
-        return jsonify({'error': 'Request body must be a JSON array of routine tasks.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Request body must be a JSON array of routine tasks.', status=400)
 
     from datetime import time
     new_routines = []
@@ -153,8 +154,8 @@ def save_routine_plan():
 
     except (ValueError, TypeError) as e:
         db.session.rollback()
-        return jsonify({'error': f'Invalid data format: {str(e)}'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, f'Invalid data format: {str(e)}', status=400)
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"Failed to save routine plan: {str(e)}")
-        return jsonify({'error': 'An internal error occurred while saving the routine plan.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An internal error occurred while saving the routine plan.', status=500)

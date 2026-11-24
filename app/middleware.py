@@ -1,7 +1,8 @@
-from flask import g, jsonify, request
+from flask import g, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
 from sqlalchemy import text
 from app import db
+from app.utils.api_errors import ErrorCode, error_response
 
 
 def enforce_page_access():
@@ -132,7 +133,7 @@ def enforce_demo_read_only():
     )
     if denial is None:
         return None
-    return jsonify(denial.body()), denial.status
+    return error_response(denial.code, denial.message, status=denial.status, extra=denial.extra)
 
 
 def enforce_platform_session():
@@ -165,7 +166,7 @@ def enforce_platform_session():
     )
     if denial is None:
         return None
-    return jsonify(denial.body()), denial.status
+    return error_response(denial.code, denial.message, status=denial.status, extra=denial.extra)
 
 
 def _google_oauth_intent():
@@ -205,11 +206,11 @@ def begin_idempotent_request():
             body=request.get_data(cache=True),
         )
     except ValueError as error:
-        return jsonify({'code': 'INVALID_IDEMPOTENCY_KEY', 'message': str(error)}), 422
+        return error_response(ErrorCode.INVALID_IDEMPOTENCY_KEY, str(error), status=422, extra={'message': str(error)})
     except IdempotencyConflictError as error:
-        return jsonify({'code': 'IDEMPOTENCY_KEY_REUSED', 'message': str(error)}), 422
+        return error_response(ErrorCode.IDEMPOTENCY_KEY_REUSED, str(error), status=422, extra={'message': str(error)})
     except IdempotencyInProgressError as error:
-        return jsonify({'code': 'IDEMPOTENCY_IN_PROGRESS', 'message': str(error)}), 409
+        return error_response(ErrorCode.IDEMPOTENCY_IN_PROGRESS, str(error), status=409, extra={'message': str(error)})
 
     if replay is not None:
         return replay
@@ -242,10 +243,7 @@ def enforce_required_password_reset():
     except (TypeError, ValueError):
         user = None
     if user and user.requires_password_reset:
-        return jsonify({
-            'code': 'PASSWORD_RESET_REQUIRED',
-            'error': 'Password configuration is required before accessing this resource.',
-        }), 403
+        return error_response(ErrorCode.PASSWORD_RESET_REQUIRED, 'Password configuration is required before accessing this resource.', status=403)
     return None
 
 
@@ -279,10 +277,7 @@ def enforce_phone_verification():
     except (TypeError, ValueError):
         user = None
     if user and AccountStateService.requires_phone_verification(user, getattr(g, 'auth_method', None)):
-        return jsonify({
-            'code': 'PHONE_VERIFICATION_REQUIRED',
-            'error': 'Verify your phone number before accessing this resource.',
-        }), 403
+        return error_response(ErrorCode.PHONE_VERIFICATION_REQUIRED, 'Verify your phone number before accessing this resource.', status=403)
     return None
 
 

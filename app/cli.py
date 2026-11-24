@@ -1,4 +1,5 @@
-"""Operator commands: ``flask auth audit-phones``, ``flask demo seed``, ``flask platform ...``.
+"""Operator commands: ``flask auth audit-phones``, ``flask demo seed``, ``flask platform ...``,
+``flask errors docs``.
 
 The ``platform`` commands are the only way to reset the super admin's 2FA or move the
 role. They run on the server, never over HTTP, and each prints exactly what it will
@@ -170,7 +171,23 @@ def split_super_admin(reason, username, name, email, dry_run):
     _run_plan(plan, dry_run=False, typed_confirmation=username.strip())
 
 
+errors_cli = AppGroup('errors', help='The API error contract.')
+
+
+@errors_cli.command('docs')
+def write_error_docs():
+    """Regenerate docs/contracts/errors.md from the error registry."""
+    import pathlib
+
+    from app.utils.error_docs import DOCS_PATH, render
+
+    path = pathlib.Path(__file__).resolve().parent.parent / DOCS_PATH
+    path.write_text(render())
+    click.echo(f'Wrote {DOCS_PATH}')
+
+
 def register_cli(app) -> None:
     app.cli.add_command(auth_cli)
     app.cli.add_command(demo_cli)
     app.cli.add_command(platform_cli)
+    app.cli.add_command(errors_cli)

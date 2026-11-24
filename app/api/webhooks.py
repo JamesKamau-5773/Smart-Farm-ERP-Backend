@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from app.services.mpesa_service import MpesaService
+from app.utils.api_errors import ErrorCode, error_response
 
 webhooks_bp = Blueprint('webhooks', __name__)
 
@@ -12,7 +13,7 @@ def get_statement(token):
     a number could read that buyer's balance and transactions. Until opaque, expiring, hashed
     statement links exist, every token is answered the same way so nothing can be probed.
     """
-    return jsonify({'code': 'STATEMENT_LINK_INVALID', 'error': 'This statement link is not valid.'}), 404
+    return error_response(ErrorCode.STATEMENT_LINK_INVALID, 'This statement link is not valid.', status=404)
 
 
 # Not routed: the callback is unauthenticated and can credit the wrong farm (audit item 16).
@@ -25,7 +26,7 @@ def mpesa_callback():
     payload = request.get_json()
 
     if not payload:
-        return jsonify({"error": "Invalid payload"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Invalid payload", status=400)
 
     MpesaService.process_stk_callback(payload)
 

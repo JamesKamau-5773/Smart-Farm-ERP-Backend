@@ -11,6 +11,7 @@ from app.models.livestock import Cow
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.clock import farm_day_bounds, farm_today
+from app.utils.api_errors import ErrorCode, error_response
 
 dashboard_bp = Blueprint('dashboard', __name__)
 
@@ -45,14 +46,14 @@ def _get_current_tenant_id():
 def _resolve_tenant_id_from_context_or_header():
     tenant_id = _get_current_tenant_id()
     if tenant_id is None:
-        return None, (jsonify({"error": "Missing or invalid tenant context."}), 403)
+        return None, error_response(ErrorCode.FORBIDDEN, "Missing or invalid tenant context.", status=403)
 
     header_tenant_id = _parse_tenant_header(request.headers.get('X-Tenant-ID'))
     if request.headers.get('X-Tenant-ID') and header_tenant_id is None:
-        return None, (jsonify({"error": "Invalid X-Tenant-ID header."}), 400)
+        return None, error_response(ErrorCode.VALIDATION_ERROR, "Invalid X-Tenant-ID header.", status=400)
 
     if header_tenant_id is not None and header_tenant_id != tenant_id:
-        return None, (jsonify({"error": "Tenant context mismatch."}), 403)
+        return None, error_response(ErrorCode.FORBIDDEN, "Tenant context mismatch.", status=403)
 
     return tenant_id, None
 
@@ -82,7 +83,7 @@ def get_command_center_summary():
 
     except Exception as e:
         current_app.logger.error(f"Dashboard aggregation failed for tenant {tenant_id}: {str(e)}")
-        return jsonify({"error": "An internal server error occurred while generating the dashboard."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "An internal server error occurred while generating the dashboard.", status=500)
 
 
 # Served at /api/production/summary by operations_alias (registered first) and at /api/dashboard below.

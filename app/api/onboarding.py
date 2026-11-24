@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, request
 from flask_jwt_extended import get_jwt, jwt_required
 
 from app.models.user import Role
@@ -6,6 +6,7 @@ from app.services.account_invitation_service import AccountInvitationService
 from app.services.account_provisioning_service import AccountProvisioningService
 from app.utils.decorators import role_required
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.api_errors import ErrorCode, error_response
 
 
 onboarding_bp = Blueprint('onboarding', __name__)
@@ -29,7 +30,7 @@ def invite_employee():
     data = request.get_json(silent=True) or {}
     context = _request_context(data)
     if context is None:
-        return jsonify({'error': 'Valid tenant, actor, and employee_id are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Valid tenant, actor, and employee_id are required.', status=400)
     tenant_id, actor_id, employee_id = context
     return AccountInvitationService.invite_employee(
         tenant_id,
@@ -47,7 +48,7 @@ def provision_employee():
     data = request.get_json(silent=True) or {}
     context = _request_context(data)
     if context is None:
-        return jsonify({'error': 'Valid tenant, actor, and employee_id are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Valid tenant, actor, and employee_id are required.', status=400)
     tenant_id, actor_id, employee_id = context
     return AccountProvisioningService.provision_employee(
         tenant_id,
