@@ -92,3 +92,18 @@ class IdempotencyService:
             record.response_mimetype = response.mimetype
             record.completed_at = utc_now()
         db.session.commit()
+
+    @staticmethod
+    def purge_created_before(cutoff, *, batch_size: int = 1000) -> int:
+        """Deletes records created before ``cutoff`` in batches, committing each. Returns how many."""
+        from sqlalchemy import delete, select
+
+        deleted = 0
+        while True:
+            ids = select(IdempotencyRecord.id).where(IdempotencyRecord.created_at < cutoff) \
+                .order_by(IdempotencyRecord.id).limit(batch_size).scalar_subquery()
+            result = db.session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.id.in_(ids)))
+            db.session.commit()
+            deleted += result.rowcount or 0
+            if not result.rowcount or result.rowcount < batch_size:
+                return deleted

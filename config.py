@@ -91,7 +91,12 @@ class Config:
     # Transactional email (Resend)
     RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
     EMAIL_FROM = os.environ.get('EMAIL_FROM')
-    AUTH_EMAIL_ASYNC = os.environ.get('AUTH_EMAIL_ASYNC', str(APP_ENV == 'production')) == 'True'
+    # 'sync' (default): send during the request. 'celery': queue for a worker; set it only where a
+    # Celery worker is deployed. (Replaces AUTH_EMAIL_ASYNC, which defaulted to queueing in
+    # production although no worker runs there.)
+    EMAIL_DELIVERY = (os.environ.get('EMAIL_DELIVERY') or 'sync').strip().lower()
+    # Scheduled jobs (app/jobs): how long idempotency records are kept before the daily purge.
+    IDEMPOTENCY_RETENTION_DAYS = int(os.environ.get('IDEMPOTENCY_RETENTION_DAYS') or 30)
 
     # CORS: Whitelist of allowed origins for better security
     _DEFAULT_CORS_ORIGINS = ','.join((
@@ -208,7 +213,7 @@ class TestConfig(Config):
     SENTRY_DSN = None
     # Test-only key for TOTP secrets, generated per test process (never committed).
     MFA_ENCRYPTION_KEYS = Fernet.generate_key().decode('ascii')
-    AUTH_EMAIL_ASYNC = False
+    EMAIL_DELIVERY = 'sync'
     FRONTEND_BASE_URL = 'https://app.example.test'
     # Isolated from the real instance/uploads tree so test runs never write/delete real files.
     UPLOAD_ROOT = os.environ.get('TEST_UPLOAD_ROOT', tempfile.mkdtemp(prefix='jivu_test_uploads_'))

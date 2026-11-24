@@ -1,5 +1,5 @@
 """Operator commands: ``flask auth audit-phones``, ``flask demo seed``, ``flask platform ...``,
-``flask errors docs``.
+``flask jobs ...``, ``flask errors docs``.
 
 The ``platform`` commands are the only way to reset the super admin's 2FA or move the
 role. They run on the server, never over HTTP, and each prints exactly what it will
@@ -171,6 +171,38 @@ def split_super_admin(reason, username, name, email, dry_run):
     _run_plan(plan, dry_run=False, typed_confirmation=username.strip())
 
 
+jobs_cli = AppGroup('jobs', help='Scheduled jobs (Render Cron Jobs run `flask jobs run <name>`).')
+
+
+@jobs_cli.command('list')
+def list_jobs():
+    """The registered jobs and when render.yaml runs them."""
+    from app.jobs import all_jobs
+
+    for job in all_jobs():
+        click.echo(f'{job.name}  [{job.schedule}]  {job.description}')
+
+
+@jobs_cli.command('run')
+@click.argument('name')
+def run_job_command(name):
+    """Run one job now. Exits non-zero if it failed, so the cron service reports the failure."""
+    import json
+
+    from app.jobs import UnknownJob
+    from app.jobs.runner import run_job
+    from app.models.job_run import JobRunStatus
+
+    try:
+        run = run_job(name)
+    except UnknownJob as error:
+        raise click.ClickException(str(error))
+    click.echo(json.dumps({'job': run.name, 'status': run.status, 'summary': run.summary, 'error': run.error},
+                          default=str))
+    if run.status == JobRunStatus.FAILED:
+        raise SystemExit(1)
+
+
 errors_cli = AppGroup('errors', help='The API error contract.')
 
 
@@ -190,4 +222,5 @@ def register_cli(app) -> None:
     app.cli.add_command(auth_cli)
     app.cli.add_command(demo_cli)
     app.cli.add_command(platform_cli)
+    app.cli.add_command(jobs_cli)
     app.cli.add_command(errors_cli)

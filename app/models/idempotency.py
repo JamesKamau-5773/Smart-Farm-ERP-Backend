@@ -25,6 +25,7 @@ class IdempotencyRecord(db.Model):
         db.DateTime(timezone=True),
         nullable=False,
         default=utc_now,
+        index=True,  # The cleanup job deletes by age (app/jobs).
     )
     completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
