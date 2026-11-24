@@ -7,6 +7,7 @@ from app.services import whatsapp_message_service as messages
 from app.services.reverse_otp_message_handler import ReverseOtpMessageHandler
 from app.services.whatsapp_command_router import route_command
 from app.utils.decorators import verify_whatsapp_signature
+from app.utils.masking import mask_phone
 from app.utils.phone import from_wa_id, to_wa_id
 from app.utils.api_errors import ErrorCode, error_response
 
@@ -67,7 +68,7 @@ def receive_webhook():
 
         user = User.query.filter_by(phone_number=sender, is_active=True).first()
         if not user:
-            current_app.logger.warning(f"WhatsApp message from unregistered number: {wa_id}")
+            current_app.logger.warning(f"WhatsApp message from unregistered number: {mask_phone(wa_id)}")
             continue
 
         session = ChatSessionRepository.get_or_create(

@@ -1,3 +1,4 @@
+import logging
 import os
 import requests
 import base64
@@ -7,6 +8,8 @@ from app.repositories.customer_repo import CustomerRepository
 from app.services.payment_service import PaymentService
 from app.utils.clock import farm_now
 from app.utils.api_errors import ErrorCode, error_response
+
+log = logging.getLogger(__name__)
 
 
 class MpesaService:
@@ -175,9 +178,9 @@ class MpesaService:
                 # The user cancelled, had insufficient funds, or the request timed out.
                 # ResultCode != 0. You can log the failure if needed.
                 error_desc = stk_callback.get('ResultDesc', 'Unknown Error')
-                print(f"STK Push Failed: {error_desc}")
+                log.warning('M-Pesa STK push failed', extra={'event': 'mpesa.stk_failed', 'result_desc': error_desc})
                 return False
 
-        except Exception as e:
-            print(f"Error processing M-Pesa callback: {str(e)}")
+        except Exception:
+            log.exception('M-Pesa callback processing failed', extra={'event': 'mpesa.callback_failed'})
             return False

@@ -1,8 +1,12 @@
+import logging
+
 from flask import g, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
 from sqlalchemy import text
 from app import db
 from app.utils.api_errors import ErrorCode, error_response
+
+log = logging.getLogger(__name__)
 
 
 def enforce_page_access():
@@ -105,8 +109,8 @@ def set_tenant_context():
                         text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
                         {"tenant_id": str(tenant_pk)},
                     )
-        except Exception as e:
-            print(f"Error setting tenant context: {e}")
+        except Exception:
+            log.exception('could not set the tenant context', extra={'event': 'tenant_context_failed'})
 
 
 def enforce_demo_read_only():

@@ -7,6 +7,7 @@ from app import celery as celery_app
 from app import db
 from app.models.livestock import BreedingLog
 from app.models.user import User
+from app.utils.masking import mask_email
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ def send_pregnancy_check_reminder(self, tenant_id: int, cow_id: int, breeding_lo
             "message": "Pregnancy check due: review this cow for heat return or pregnancy confirmation.",
             "owner_contact": user.email if user else None,
         }
-        log.info("Pregnancy check reminder queued: %s", reminder_payload)
+        log.info("Pregnancy check reminder queued: %s", {**reminder_payload, "owner_contact": mask_email(user.email) if user and user.email else None})
         return {"status": "queued", "reminder": reminder_payload}
     except Exception as exc:
         log.exception("Failed to send pregnancy check reminder for breeding_log_id=%s", breeding_log_id)

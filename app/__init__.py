@@ -20,6 +20,12 @@ def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
 
+    # One logger (JSON lines with a request id) and optional Sentry, before anything can log.
+    from app.utils.logging_setup import configure_logging
+    from app.utils.monitoring import init_monitoring
+    configure_logging(app)
+    init_monitoring(app)
+
     # Behind Render's proxies REMOTE_ADDR is an internal address; use the visitor's.
     from app.utils import client_ip
     client_ip.install(app)

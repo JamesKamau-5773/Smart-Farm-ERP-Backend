@@ -90,6 +90,10 @@ class Config:
 
     # Transactional email (Resend)
     RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
+    # Logging (app/utils/logging_setup.py) and optional error monitoring (app/utils/monitoring.py).
+    LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
+    # Sentry is on only when this is set; events are scrubbed of personal data.
+    SENTRY_DSN = os.environ.get('SENTRY_DSN') or None
     EMAIL_FROM = os.environ.get('EMAIL_FROM')
     # 'sync' (default): send during the request. 'celery': queue for a worker; set it only where a
     # Celery worker is deployed. (Replaces AUTH_EMAIL_ASYNC, which defaulted to queueing in

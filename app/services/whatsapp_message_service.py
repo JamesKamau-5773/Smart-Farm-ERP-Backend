@@ -1,6 +1,8 @@
 from flask import current_app
 import requests
 
+from app.utils.masking import mask_phone
+
 
 def build_text_message(body: str) -> dict:
     return {"type": "text", "text": {"body": body}}
@@ -70,7 +72,7 @@ def send_message(to: str, message: dict) -> None:
     """
     if current_app.config.get('WHATSAPP_DRY_RUN') and message:
         # Local development: log instead of calling Meta.
-        current_app.logger.warning(f"[WHATSAPP_DRY_RUN] to={to} message={message}")
+        current_app.logger.warning(f"[WHATSAPP_DRY_RUN] to={mask_phone(to)} message={message}")
         return
 
     access_token = current_app.config.get('WHATSAPP_ACCESS_TOKEN')
@@ -84,4 +86,4 @@ def send_message(to: str, message: dict) -> None:
     try:
         requests.post(url, json=body, headers=headers, timeout=10)
     except requests.exceptions.RequestException as e:
-        current_app.logger.error(f"Failed to send WhatsApp message to {to}: {str(e)}")
+        current_app.logger.error(f"Failed to send WhatsApp message to {mask_phone(to)}: {str(e)}")
