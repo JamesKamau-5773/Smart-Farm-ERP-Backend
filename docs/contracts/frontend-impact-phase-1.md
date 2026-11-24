@@ -1,0 +1,100 @@
+# Backend Phase 1: changes the frontend may notice
+
+Every response change from backend Phase 1 that the frontend could see. Codes are listed in
+[errors.md](errors.md). Nothing here removes a field the frontend reads today unless it says so.
+
+## 1. Error responses: one envelope
+
+Every error now has this shape, from every route, gate and framework handler:
+
+```json
+{ "code": "STRING_CODE", "error": "Human-readable English message", "details": { } }
+```
+
+- `code` is **always a string**. Translate by `code`.
+- `error` texts are unchanged wherever a response already had one.
+- `details` is optional.
+- Extra top-level fields that some errors already had (`fields`, `violations`, `can_archive`,
+  `demo`, `loan_balance`, `shortages`, `existing_log_id`, `message`, …) are still there.
+
+| Before | After |
+|---|---|
+| 404, 413 and 500 handlers: `{"error": "...", "code": 404}` (integer `code`) | `{"code": "NOT_FOUND", "error": "Resource not found."}`: same texts, string codes `NOT_FOUND`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR` |
+| Other framework HTTP errors (405, malformed JSON body, `abort(...)`, 415, ...): `{"code": 400, "name": "Bad Request", "description": "..."}`, **no `error` field** | `{"code": "VALIDATION_ERROR", "error": "<the old description>"}`; `name` and `description` are gone. 405 is `{"code": "METHOD_NOT_ALLOWED", "error": "Method not allowed for this endpoint."}` |
+| Plain `{"error": "..."}` from routes outside the finance, HR, inventory, feed, nutrition, clinical and period-totals blueprints (no `code`) | Same `error`, plus a `code` from the status: 400 `VALIDATION_ERROR`, 401 `UNAUTHENTICATED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 422 `UNPROCESSABLE`, 500 `INTERNAL_ERROR`, 502 `UPSTREAM_ERROR`, 503 `SERVICE_UNAVAILABLE`. (Those seven blueprints already added these codes.) |
+| Idempotency errors: `{"code": "IDEMPOTENCY_KEY_REUSED", "message": "..."}`, **no `error` field** | Same `code` and `message`, plus `error` with the same text |
+| Calving (`POST /api/breeding/calving`, `/api/breeding/cows/<id>/calving` and the calving timeline event): `{"error": "..."}` | Same `error`, plus `code` (`VALIDATION_ERROR`, `NOT_FOUND`, `CONFLICT`, `INTERNAL_ERROR`) |
+| Genetic trait scores, nothing saved: 422 `{"errors": [...]}`, **no `error` field** | 422 `{"code": "UNPROCESSABLE", "error": "No trait scores were saved.", "errors": [...]}` (the only new message text) |
+
+Demo and platform-admin denials (`DEMO_READ_ONLY`, `DEMO_FEATURE_UNAVAILABLE` with `demo: true`,
+`MFA_REQUIRED`, `PLATFORM_SCOPE`) are unchanged.
+
+## 2. Token errors
+
+Previously flask-jwt-extended answered `{"msg": "..."}`: 401 for a missing, expired or revoked
+token and **422** for a malformed one.
+
+Now all of them are **401** with:
+
+```json
+{ "code": "UNAUTHENTICATED", "error": "Token has expired", "details": { "reason": "expired" } }
+```
+
+`details.reason` is `missing`, `invalid`, `expired` or `revoked`. The `msg` field is gone; the text
+is in `error`.
+
+Impact: `AuthContext` treats 401/403 on `/api/auth/me` as "session ended". A malformed token used
+to get 422 (ignored); it now ends the session, which is the intended behaviour.
+
+## 3. New codes
+
+| Code | Status | When |
+|---|---|---|
+| `CUSTOMER_HAS_HISTORY` | 409 | Deleting a customer with deliveries or payments; `can_archive: true` |
+| `CUSTOMER_HAS_BALANCE` | 409 | Deleting a customer with a non-zero balance |
+| `FILE_NOT_AVAILABLE` | 404 | `GET /uploads/...` for a missing file or another farm's file (text still "Resource not found."): show a placeholder |
+| `STORAGE_NOT_CONFIGURED` | 503 | An upload in production when file storage (Cloudinary) is not configured; nothing was saved |
+| `METHOD_NOT_ALLOWED` | 405 | Wrong HTTP method for a path |
+| `UPSTREAM_ERROR`, `SERVICE_UNAVAILABLE` | 502, 503 | Status-derived codes for errors that had none |
+| `SUBSCRIPTION_READ_ONLY` | 402 | **Reserved, not returned yet.** Trial or paid period ended: view and export only |
+| `SUBSCRIPTION_GRACE` | — | **Reserved, not returned yet.** Informational: in the grace period |
+| `MPESA_NOT_CONFIGURED` | 503 | **Reserved, not returned yet.** M-Pesa payments not configured |
+
+`PLAN_LIMIT_REACHED`, `FEATURE_NOT_IN_PLAN` and `SUBSCRIPTION_EXPIRED` are **not** backend codes;
+the frontend can drop them (frontend Phase 2).
+
+## 4. New routes (the frontend already calls them)
+
+### `DELETE /api/customers/<id>` (also `/api/finance/customers/<id>`), BR-007
+
+| Status | Body |
+|---|---|
+| 200 | `{"id": 7, "deleted": true, "message": "Customer Wanjiku Kiosk deleted successfully."}` |
+| 404 | `{"code": "NOT_FOUND", "error": "Customer not found."}` |
+| 409 | `{"code": "CUSTOMER_HAS_HISTORY", "error": "Cannot delete customer …: deliveries or payments are recorded. Archive the customer instead.", "can_archive": true}` |
+| 409 | `{"code": "CUSTOMER_HAS_BALANCE", "error": "Cannot delete customer …: the balance is KES 3,700.00. Settle or write off the balance first."}` |
+
+Archive = `PATCH /api/customers/<id>` with `{"is_active": false}`. This now works; before, the
+backend ignored `is_active`.
+
+### `POST /api/buyers` (also `/api/finance/buyers`)
+
+Body: `name`, `rate_per_liter` (or `agreed_rate_per_liter`), optional `contact`, `type`
+(or `buyer_type`), `whatsapp`, `farm_id`, `opening_balance`. A client-sent `balance` is ignored.
+`201` returns the same buyer object as `GET /api/buyers`. Errors: `400 VALIDATION_ERROR`,
+`409 CONFLICT` (name already used), `403` for roles other than the owner/admins.
+
+## 5. Other response changes
+
+- **`POST /api/tenant/cooperatives`** no longer returns `access_token` or the new admin's session
+  fields (`sub`, `role`, `page_access`, `available_farms`, `auth_state`, …). It returns the
+  cooperative fields, `admin` and a new `farm: {id, name}`. The cooperative admin signs in with
+  their own credentials. (The setup page reads only the cooperative id.)
+- **Buyer sales (`SalesLedger`)**: a partly paid sale now has `payment_status: "PARTIALLY_PAID"`
+  and keeps its original `total_cost`; the payment is in `amount_paid`. Before, the amount still
+  owed overwrote `total_cost` and the status stayed `UNPAID`. Buyer balances are unchanged.
+- **"Today" is the farm's day (Africa/Nairobi)** everywhere: dashboard, production summary,
+  milk inventory, reports' default date ranges and per-day buckets, milk history date filters.
+  Between 00:00 and 03:00 EAT these used to show the previous day, and daily totals ran
+  03:00–03:00 EAT; they now run 00:00–24:00 EAT.
+- **Every response has an `X-Request-ID` header.** Quote it in support reports.
