@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import calendar
-from datetime import datetime, timezone
 from decimal import Decimal
 
 from app.models.hr import EMPLOYEE_STATUTORY_FIELDS, PayrollRun, PayrollRunLineItem
+from app.utils.clock import utc_now
 
 
 def _money(value) -> str:
@@ -52,5 +52,5 @@ class PayslipView:
             'taxable_pay': _money(item.taxable_pay) if item.statutory_rates_version else None,
             'rates_version': item.statutory_rates_version,
             'loan_balance_after': _money(loan_after),
-            'generated_at': datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC'),
+            'generated_at': utc_now().strftime('%d %b %Y %H:%M UTC'),
         }

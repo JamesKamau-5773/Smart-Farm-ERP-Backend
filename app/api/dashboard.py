@@ -1,4 +1,3 @@
-from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from flask import Blueprint, request, jsonify, current_app, g
@@ -11,6 +10,7 @@ from app.models.supply import InventoryItem, InventoryTransaction, MilkLog
 from app.models.livestock import Cow
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.clock import farm_day_bounds, farm_today
 
 dashboard_bp = Blueprint('dashboard', __name__)
 
@@ -101,9 +101,8 @@ def get_production_summary():
 
     from app.models.finance import SalesLedger, Delivery
 
-    today = datetime.now(timezone.utc).date()
-    start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
-    next_day = start_of_day + timedelta(days=1)
+    today = farm_today()
+    start_of_day, next_day = farm_day_bounds(today)
 
     milk_inventory = MilkInventoryRepository.summary_for_date(tenant_id=tenant_id, inventory_date=today)
     total_liters = milk_inventory['produced_liters']

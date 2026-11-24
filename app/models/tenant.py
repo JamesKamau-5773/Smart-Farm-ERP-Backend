@@ -1,5 +1,5 @@
 from app import db
-from datetime import datetime, timezone
+from app.utils.clock import utc_now
 
 class Tenant(db.Model):
     __tablename__ = 'tenants'
@@ -16,7 +16,7 @@ class Tenant(db.Model):
     is_demo = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     # The platform workspace: home of the single SUPER_ADMIN, never a farm (no farms, no farm data).
     is_platform = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     farms = db.relationship('Farm', backref='tenant', lazy=True)
 

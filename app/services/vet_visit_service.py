@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 
 from flask import jsonify
@@ -6,6 +6,7 @@ from flask import jsonify
 from app.repositories.cow_repo import CowRepository
 from app.repositories.vet_visit_repo import VetVisitRepository
 from app.services.animal_timeline_service import AnimalTimelineService
+from app.utils.clock import utc_now
 
 
 class VetVisitService:
@@ -165,7 +166,7 @@ class VetVisitService:
 
         visit.follow_up_required = bool(data.get('follow_up_required', False))
         visit.follow_up_status = 'Completed'
-        visit.follow_up_completed_at = datetime.now(timezone.utc)
+        visit.follow_up_completed_at = utc_now()
         VetVisitRepository.save()
 
         return jsonify({'message': 'Follow-up marked as completed.', 'visit': VetVisitService._serialize_visit(visit)}), 200
@@ -262,7 +263,7 @@ class VetVisitService:
                 visit.follow_up_status = cleaned_status
 
         if visit.follow_up_status == 'Completed' and visit.follow_up_completed_at is None:
-            visit.follow_up_completed_at = datetime.now(timezone.utc)
+            visit.follow_up_completed_at = utc_now()
 
         VetVisitRepository.save()
         return jsonify({'message': 'Vet visit updated successfully.', 'visit': VetVisitService._serialize_visit(visit)}), 200

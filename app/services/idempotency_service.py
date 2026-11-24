@@ -1,11 +1,11 @@
 import hashlib
-from datetime import datetime, timezone
 
 from flask import Response
 from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.models.idempotency import IdempotencyRecord
+from app.utils.clock import utc_now
 
 
 class IdempotencyConflictError(ValueError):
@@ -90,5 +90,5 @@ class IdempotencyService:
             record.response_status = response.status_code
             record.response_body = response.get_data(as_text=True)
             record.response_mimetype = response.mimetype
-            record.completed_at = datetime.now(timezone.utc)
+            record.completed_at = utc_now()
         db.session.commit()

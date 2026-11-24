@@ -1,10 +1,9 @@
-from datetime import datetime, timezone
 from app.models.supply import MilkLog, MilkSession
 from app.repositories.supply_repo import MilkRepository
 from app.repositories.cow_repo import CowRepository
 from flask import jsonify
 from app import db
-from app.utils.farm_time import farm_timestamp_for, farm_today, to_farm_date
+from app.utils.clock import farm_timestamp_for, farm_today, to_farm_date, utc_now
 
 class ProductionService:
     # Set the anomaly threshold (e.g., a drop > 15% triggers a warning)
@@ -68,7 +67,7 @@ class ProductionService:
                         'Closed automatically: the milk record was corrected and is no longer a drop.'
                     )
                     alert.investigated_by = int(user_id) if user_id else None
-                    alert.investigated_at = datetime.now(timezone.utc)
+                    alert.investigated_at = utc_now()
 
         if is_drop and (not was_drop or moved):
             if not MilkRepository.has_drop_alert(log.cow_id, log.tenant_id, new_date):
@@ -123,7 +122,7 @@ class ProductionService:
 
         # 3. Anomaly Detection (same session, 7-day average), anchored to the submitted milking date
         # so backdated entries are compared against the average leading up to that date, not today.
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         reference_dt = farm_timestamp_for(milking_date, now) if milking_date else now
         is_anomaly, historical_average, warning_msg = ProductionService.evaluate_drop(
             livestock_id, amount, session, tenant_id, reference_dt,

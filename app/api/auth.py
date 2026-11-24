@@ -7,7 +7,7 @@ from app.services.password_reset_service import PasswordResetService
 from app import limiter
 from app.repositories.user_repo import UserRepository
 from app.utils.jwt_payload import parse_public_int_id
-from app.utils.farm_time import farm_timezone_name
+from app.utils.clock import farm_timezone_name
 from app.services.page_access import normalize_page_access
 from app.services.account_state_service import AccountStateService
 from app.services.session_service import SessionService

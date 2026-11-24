@@ -21,7 +21,7 @@ from app.models.supply import (
     MilkLog,
 )
 from app.services.feeding_group_recipe_policy_service import FeedingGroupRecipePolicyService
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today, utc_now
 
 
 class InsufficientStockError(ValueError):
@@ -80,7 +80,7 @@ class NutritionService:
             end_date = batch.depleted_on + timedelta(days=3)
             end_dt = datetime.combine(end_date, datetime.max.time(), tzinfo=timezone.utc)
         else:
-            end_dt = datetime.now(timezone.utc)
+            end_dt = utc_now()
             end_date = end_dt.date()
 
         return start_date, end_date, start_dt, end_dt
@@ -404,7 +404,7 @@ class NutritionService:
                 cost_per_kg=cost_per_kg,
                 status='ACTIVE',
                 created_by=user_id,
-                posted_at=datetime.now(timezone.utc),
+                posted_at=utc_now(),
             )
             db.session.add(batch)
             db.session.flush()
@@ -425,7 +425,7 @@ class NutritionService:
                         reason_code='FEED_BATCH_MIX',
                         notes=f'Used in feed batch #{batch.id}: {batch.batch_name}',
                         logged_by=user_id,
-                        transaction_date=datetime.now(timezone.utc),
+                        transaction_date=utc_now(),
                     ))
 
                 batch_ingredient = BatchIngredient(
@@ -702,7 +702,7 @@ class NutritionService:
         """
         from app.models.supply import RecipeIngredient
 
-        today = datetime.now(timezone.utc).date()
+        today = farm_today()
 
         recipes = FeedRecipe.query.filter_by(tenant_id=tenant_id).all()
         recipe_signature = {}  # recipe_id -> frozenset of (name, rounded_pct)

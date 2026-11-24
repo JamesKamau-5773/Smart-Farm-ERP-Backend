@@ -1,8 +1,8 @@
 """An employee's working status, and when a leave becomes overdue."""
 from __future__ import annotations
 
-from datetime import date
 from typing import Iterable, Optional
+from app.utils.clock import farm_today
 
 VALID_STATUSES = frozenset({'ACTIVE', 'ON_LEAVE', 'OVERDUE', 'INACTIVE'})
 
@@ -21,7 +21,7 @@ class EmployeeStatusPolicy:
     def current_status(employee) -> str:
         status = (employee.status or 'ACTIVE').upper()
         if status == 'ON_LEAVE' and employee.expected_return_date and not employee.actual_return_date:
-            if employee.expected_return_date < date.today():
+            if employee.expected_return_date < farm_today():
                 return 'OVERDUE'
         return status
 

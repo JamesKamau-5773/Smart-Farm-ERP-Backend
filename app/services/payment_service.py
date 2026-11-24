@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
 from app import db
 from app.models.finance import Customer, Transaction, TransactionCategory, TransactionType
 from app.models.finance import TransactionStatus
 from app.services.receipt_service import ReceiptService
+from app.utils.clock import utc_now
 
 
 class PaymentService:
@@ -45,7 +46,7 @@ class PaymentService:
         ).first():
             raise ValueError('reference_code has already been recorded')
 
-        posted_at = datetime.now(timezone.utc)
+        posted_at = utc_now()
         transaction = Transaction(
             tenant_id=tenant_id,
             customer_id=customer_id,

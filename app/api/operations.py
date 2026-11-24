@@ -16,7 +16,7 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import date, datetime, time as dt_time, timezone, timedelta
+from datetime import datetime, time as dt_time, timezone, timedelta
 from decimal import Decimal
 import time
 from app.utils.decorators import role_required
@@ -33,7 +33,7 @@ from app.services.milk_row_context import milk_row_context
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import farm_timestamp_for, to_farm_date
+from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
 
 operations_bp = Blueprint('operations', __name__)
 operations_alias_bp = Blueprint('operations_alias', __name__)
@@ -61,7 +61,7 @@ def _paginate_query(query):
 def _age_months(dob):
     if not dob:
         return None
-    today = date.today()
+    today = farm_today()
     return max((today.year - dob.year) * 12 + (today.month - dob.month), 0)
 
 
@@ -215,17 +215,22 @@ def _parse_history_date_bounds(start_date_raw, end_date_raw):
     end_is_exclusive = False
 
     if start_date_raw:
-        parsed = datetime.fromisoformat(str(start_date_raw))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        start_dt = parsed
+        raw = str(start_date_raw)
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is None and len(raw) == 10:
+            # A date-only start is the start of that farm day.
+            start_dt = farm_day_bounds(parsed.date())[0]
+        else:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            start_dt = parsed
 
     if end_date_raw:
         raw = str(end_date_raw)
         parsed = datetime.fromisoformat(raw)
         if parsed.tzinfo is None and len(raw) == 10:
-            # Date-only end filters should include the whole day.
-            end_dt = datetime.combine(parsed.date() + timedelta(days=1), dt_time.min, tzinfo=timezone.utc)
+            # Date-only end filters include the whole farm day.
+            end_dt = farm_day_bounds(parsed.date())[1]
             end_is_exclusive = True
         else:
             if parsed.tzinfo is None:
@@ -254,7 +259,7 @@ def _compute_daily_average_and_peak(log_rows):
 
 
 def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
-    today = today or date.today()
+    today = today or farm_today()
     seven_day_start = today - timedelta(days=7)
     rows = (
         MilkLog.query.filter(
@@ -1125,7 +1130,7 @@ def animal_events(animal_id):
         # so this fallback route matches the dedicated /calving endpoint's response contract.
         return jsonify(res_payload), status_code
 
-    event_date = datetime.now(timezone.utc)
+    event_date = utc_now()
     if event_date_raw:
         try:
             event_date = datetime.fromisoformat(str(event_date_raw))
@@ -1324,7 +1329,7 @@ def production_yield_legacy(log_id=None):
         if date_error:
             return date_error
         if milking_date:
-            log.timestamp = farm_timestamp_for(milking_date, log.timestamp or datetime.now(timezone.utc))
+            log.timestamp = farm_timestamp_for(milking_date, log.timestamp or utc_now())
         if 'milker_id' in data:
             milker_id, milker_error = _parse_milker(data, tenant_id)
             if milker_error:
@@ -1380,7 +1385,7 @@ def verify_production_yield(log_id):
         return jsonify(_serialize_milk_session(log)), 200
 
     log.verified_by = int(get_jwt_identity())
-    log.verified_at = datetime.now(timezone.utc)
+    log.verified_at = utc_now()
     log.status = MilkLog.STATUS_VERIFIED
     db.session.commit()
 
@@ -1410,9 +1415,8 @@ def production_summary_alias():
     if tenant_id is None:
         return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
 
-    today = datetime.now(timezone.utc).date()
-    start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
-    next_day = start_of_day + timedelta(days=1)
+    today = farm_today()
+    start_of_day, next_day = farm_day_bounds(today)
 
     # Base query for today's milk logs
     base_milk_log_query = db.session.query(MilkLog).filter(
@@ -1633,7 +1637,7 @@ def investigate_milk_drop_alert(alert_id):
         alert.investigated_by = int(user_id) if user_id is not None else None
     except (TypeError, ValueError):
         alert.investigated_by = None
-    alert.investigated_at = datetime.now(timezone.utc)
+    alert.investigated_at = utc_now()
     db.session.commit()
     return jsonify({'id': alert.id, 'status': alert.status, 'investigation_notes': alert.investigation_notes, 'selected_reasons': alert.selected_reasons, 'investigated_at': alert.investigated_at.isoformat() if alert.investigated_at else None}), 200
 

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from app import db
 from app.models.finance import SalesLedger
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 from tests.factories import make_buyer, make_customer, make_delivery, make_milk_log
 

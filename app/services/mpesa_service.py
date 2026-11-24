@@ -1,11 +1,11 @@
 import os
 import requests
 import base64
-from datetime import datetime
 from flask import current_app, jsonify
 from requests.auth import HTTPBasicAuth
 from app.repositories.customer_repo import CustomerRepository
 from app.services.payment_service import PaymentService
+from app.utils.clock import farm_now
 
 
 class MpesaService:
@@ -87,7 +87,7 @@ class MpesaService:
 
         shortcode = str(current_app.config.get('MPESA_BUSINESS_SHORTCODE'))
         passkey = str(current_app.config.get('MPESA_PASSKEY'))
-        timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+        timestamp = farm_now().strftime('%Y%m%d%H%M%S')
 
         # Safaricom requires the password to be Base64(Shortcode + Passkey + Timestamp)
         data_to_encode = shortcode + passkey + timestamp

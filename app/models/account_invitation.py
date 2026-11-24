@@ -1,6 +1,5 @@
-from datetime import datetime, timezone
-
 from app import db
+from app.utils.clock import utc_now
 
 
 class AccountInvitation(db.Model):
@@ -17,4 +16,4 @@ class AccountInvitation(db.Model):
     employee_nonce = db.Column(db.String(32), nullable=True)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
     consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)

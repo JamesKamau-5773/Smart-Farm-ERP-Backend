@@ -1,6 +1,5 @@
-from datetime import datetime, timezone
-
 from app import db
+from app.utils.clock import utc_now
 
 
 class IdempotencyRecord(db.Model):
@@ -25,7 +24,7 @@ class IdempotencyRecord(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=utc_now,
     )
     completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
 

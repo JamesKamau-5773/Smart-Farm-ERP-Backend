@@ -20,7 +20,7 @@ from app.models.finance import (
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.utils.brand_assets import logo_data_uri
-from app.utils.farm_time import farm_timezone
+from app.utils.clock import farm_timezone, utc_now
 from weasyprint import HTML
 
 
@@ -120,7 +120,7 @@ class ReceiptService:
         if not cls.is_eligible(locked_transaction):
             raise ValueError('Receipts require a positive posted payment or revenue transaction.')
 
-        issued_at = issued_at or datetime.now(timezone.utc)
+        issued_at = issued_at or utc_now()
         farm = cls._resolve_farm(locked_transaction, farm_id)
         if locked_transaction.farm_id is None:
             locked_transaction.farm_id = farm.id
@@ -229,7 +229,7 @@ class ReceiptService:
         if receipt.status != ReceiptStatus.ISSUED.value:
             raise ValueError('Only issued receipts can be voided.')
         receipt.status = ReceiptStatus.VOIDED.value
-        receipt.voided_at = datetime.now(timezone.utc)
+        receipt.voided_at = utc_now()
         receipt.voided_by = voided_by
         receipt.void_reason = reason[:255]
         cls._audit(receipt, 'VOIDED', voided_by, ip_address, {'reason': receipt.void_reason})

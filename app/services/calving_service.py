@@ -13,6 +13,7 @@ from app.models.livestock import AnimalTimelineEvent, BreedingLog, Cow, Lactatio
 from app.repositories.breeding_repo import BreedingLogRepository
 from app.repositories.cow_repo import CowRepository
 from app.services.genetic_projection_service import GeneticProjectionService
+from app.utils.clock import farm_today, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ class CalvingService:
     @staticmethod
     def _parse_calving_date(raw_date: Any) -> Tuple[Optional[date], Optional[datetime], Optional[str]]:
         if not raw_date:
-            now_dt = datetime.now(timezone.utc)
+            now_dt = utc_now()
             return now_dt.date(), now_dt, None
 
         if isinstance(raw_date, datetime):
@@ -187,7 +188,7 @@ class CalvingService:
                 d = datetime.strptime(raw_str, "%Y-%m-%d").date()
                 dt = datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
 
-            if d > date.today():
+            if d > farm_today():
                 return None, None, "Calving date cannot be in the future."
             return d, dt, None
         except (ValueError, TypeError):

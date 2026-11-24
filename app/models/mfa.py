@@ -1,11 +1,8 @@
 """Two-factor authentication (TOTP) for the platform admin."""
-from datetime import datetime, timezone
 
 from app import db
+from app.utils.clock import utc_now
 
-
-def _now():
-    return datetime.now(timezone.utc)
 
 
 class UserMfaCredential(db.Model):
@@ -18,7 +15,7 @@ class UserMfaCredential(db.Model):
     confirmed_at = db.Column(db.DateTime(timezone=True), nullable=True)
     # The last accepted TOTP time step; a code is never accepted twice.
     last_used_step = db.Column(db.BigInteger, nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_now)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 class UserMfaRecoveryCode(db.Model):
@@ -29,7 +26,7 @@ class UserMfaRecoveryCode(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     code_hash = db.Column(db.String(64), nullable=False)
     used_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_now)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     __table_args__ = (
         db.UniqueConstraint('user_id', 'code_hash', name='uq_user_mfa_recovery_codes_user_hash'),
@@ -43,5 +40,5 @@ class MfaSession(db.Model):
     jti = db.Column(db.String(36), primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     method = db.Column(db.String(20), nullable=False)  # totp, recovery_code or enrolment
-    verified_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_now)
+    verified_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)

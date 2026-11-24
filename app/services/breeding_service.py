@@ -22,6 +22,7 @@ from app.models.livestock import CowStatus, HeatObservation
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.reproduction_service import ReproductionService
 from app.tasks.breeding_tasks import schedule_pregnancy_check_reminder
+from app.utils.clock import farm_today
 
 
 class BreedingService:
@@ -699,7 +700,7 @@ class BreedingService:
             livestock.due_date = None
             livestock.status = CowStatus.LACTATING
             if not livestock.last_calving_date:
-                livestock.last_calving_date = date.today()
+                livestock.last_calving_date = farm_today()
         elif log.status == "Failed":
             livestock.pregnancy_status = "Open"
             livestock.due_date = None

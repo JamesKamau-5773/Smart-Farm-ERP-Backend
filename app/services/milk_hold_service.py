@@ -1,7 +1,6 @@
 """Putting a cow's milk on hold by hand (from the board, or after a failed test), and clearing it."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Optional
 
 from app.models.livestock import Cow
@@ -10,6 +9,7 @@ from app.services.audit_service import record_audit
 from app.utils.api_errors import ApiError
 from app.utils.datetimes import parse_iso_datetime
 from app.utils.unit_of_work import unit_of_work
+from app.utils.clock import utc_now
 
 MAX_REASON_LENGTH = 120
 
@@ -38,7 +38,7 @@ class MilkHoldService:
             until = parse_iso_datetime(data.get('until'))
         except ValueError:
             raise ApiError('VALIDATION_ERROR', 'until must be an ISO 8601 date-time.')
-        if until is not None and until <= datetime.now(timezone.utc):
+        if until is not None and until <= utc_now():
             raise ApiError('VALIDATION_ERROR', 'until must be in the future.')
         with unit_of_work():
             MilkHoldService.stage(cow, reason, until=until, notes=data.get('notes'), actor_id=actor_id, ip_address=ip_address)
@@ -52,7 +52,7 @@ class MilkHoldService:
         cow.hold_reason = reason[:MAX_REASON_LENGTH]
         cow.hold_until = until
         cow.hold_notes = (notes or '').strip() or None
-        cow.hold_set_at = datetime.now(timezone.utc)
+        cow.hold_set_at = utc_now()
         cow.hold_set_by = actor_id
         record_audit(
             user_id=actor_id, action='PLACE_MILK_HOLD', entity_type='Livestock', entity_id=cow.id,

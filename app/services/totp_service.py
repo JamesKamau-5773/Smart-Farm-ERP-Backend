@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 import pyotp
+from app.utils.clock import utc_now
 
 PERIOD_SECONDS = 30
 DIGITS = 6
@@ -30,7 +31,7 @@ class TotpService:
 
     @staticmethod
     def current_step(now: Optional[datetime] = None) -> int:
-        now = now or datetime.now(timezone.utc)
+        now = now or utc_now()
         return int(now.timestamp()) // PERIOD_SECONDS
 
     @staticmethod

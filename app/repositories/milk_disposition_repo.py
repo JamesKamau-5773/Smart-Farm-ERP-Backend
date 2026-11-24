@@ -1,4 +1,3 @@
-from datetime import datetime, time, timezone
 from decimal import Decimal
 
 from sqlalchemy import func
@@ -6,6 +5,7 @@ from sqlalchemy import func
 from app import db
 from app.models.finance import Delivery, SalesLedger
 from app.models.supply import MilkDisposition, MilkLog
+from app.utils.clock import farm_day_bounds
 
 
 class MilkDispositionRepository:
@@ -35,12 +35,11 @@ class MilkDispositionRepository:
 
     @staticmethod
     def lock_saleable_production(*, tenant_id, disposition_date):
-        start = datetime.combine(disposition_date, time.min, tzinfo=timezone.utc)
-        end = datetime.combine(disposition_date, time.max, tzinfo=timezone.utc)
+        start, end = farm_day_bounds(disposition_date)
         logs = MilkLog.query.filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.timestamp >= start,
-            MilkLog.timestamp <= end,
+            MilkLog.timestamp < end,
             MilkLog.is_saleable.is_(True),
         ).with_for_update().all()
         return sum((Decimal(str(log.amount_liters)) for log in logs), Decimal('0'))
@@ -69,15 +68,14 @@ class MilkDispositionRepository:
 class MilkInventoryRepository:
     @staticmethod
     def summary_for_date(*, tenant_id, inventory_date):
-        start = datetime.combine(inventory_date, time.min, tzinfo=timezone.utc)
-        end = datetime.combine(inventory_date, time.max, tzinfo=timezone.utc)
+        start, end = farm_day_bounds(inventory_date)
         production = db.session.query(
             func.coalesce(func.sum(MilkLog.amount_liters), 0),
             func.coalesce(func.sum(MilkLog.amount_liters).filter(MilkLog.is_saleable.is_(True)), 0),
         ).filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.timestamp >= start,
-            MilkLog.timestamp <= end,
+            MilkLog.timestamp < end,
         ).first()
         usage = MilkDispositionRepository.inventory_usage(
             tenant_id=tenant_id,

@@ -16,7 +16,7 @@ from app.models.user import Role, User
 from app.services.demo_access_policy import denial_for
 from app.services.demo_account import DemoAccount
 from app.services.demo_seed_service import DemoDataPurger, DemoSeedService
-from app.utils.farm_time import farm_timezone, farm_today
+from app.utils.clock import farm_timezone, farm_today
 from tests.base import BaseTestCase
 
 _ips = count(1)

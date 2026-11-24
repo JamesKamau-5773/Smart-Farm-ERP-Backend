@@ -14,6 +14,7 @@ from app.models.user import Role
 from app.services.animal_economics_service import AnimalEconomicsService
 from app.utils import get_tenant_id_from_context
 from app.utils.decorators import require_tenant_context, role_required
+from app.utils.clock import farm_today, local_date_sql
 
 reports_bp = Blueprint('reports', __name__)
 
@@ -126,7 +127,7 @@ def _build_dairy_unit_economics_for_tenant(
             Transaction.transaction_type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.POSTED.value,
             Transaction.cost_class == CostClass.COGS,
-            func.date(Transaction.timestamp).between(start_date, end_date),
+            local_date_sql(Transaction.timestamp).between(start_date, end_date),
         ).scalar()
     )
 
@@ -218,7 +219,7 @@ def _build_dairy_unit_economics_for_tenant(
             Transaction.transaction_type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.POSTED.value,
             Transaction.cost_class == CostClass.CUSTOMER_ACQUISITION,
-            func.date(Transaction.timestamp).between(start_date, end_date),
+            local_date_sql(Transaction.timestamp).between(start_date, end_date),
         ).scalar()
     )
     marketing_spend = float(marketing_spend_override) if marketing_spend_override is not None else inferred_marketing_spend
@@ -269,7 +270,7 @@ def _build_dairy_unit_economics_for_tenant(
             'current_net_balance_kes': round(receivables_net, 2),
             'current_outstanding_kes': round(receivables_outstanding, 2),
             'current_customer_credit_kes': round(customer_credit_total, 2),
-            'as_of': date.today().isoformat(),
+            'as_of': farm_today().isoformat(),
             'scope': 'current_account_balances_not_period_revenue',
         },
         'results': {
@@ -309,17 +310,17 @@ def milk_inventory_report():
     if tenant_id is None:
         return jsonify({'error': 'Missing or invalid tenant context.'}), 400
 
-    end_date = _parse_date_param('end_date', date.today())
+    end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=29))
 
     # 1. Get daily production of saleable milk
     production_data = db.session.query(
-        func.date(MilkLog.timestamp).label('date'),
+        local_date_sql(MilkLog.timestamp).label('date'),
         func.sum(MilkLog.amount_liters).label('total_produced')
     ).filter(
         MilkLog.tenant_id == tenant_id,
         MilkLog.is_saleable.is_(True),
-        func.date(MilkLog.timestamp).between(start_date, end_date)
+        local_date_sql(MilkLog.timestamp).between(start_date, end_date)
     ).group_by('date').all()
 
     # 2. Get daily sales to buyers
@@ -385,7 +386,7 @@ def dairy_unit_economics_report():
     if tenant_id is None:
         return jsonify({'error': 'Missing or invalid tenant context.'}), 400
 
-    end_date = _parse_date_param('end_date', date.today())
+    end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
     if end_date < start_date:
         return jsonify({'error': 'end_date cannot be earlier than start_date.'}), 400
@@ -420,7 +421,7 @@ def dairy_unit_economics_by_farm_report():
     if tenant_id is None:
         return jsonify({'error': 'Missing or invalid tenant context.'}), 400
 
-    end_date = _parse_date_param('end_date', date.today())
+    end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
     if end_date < start_date:
         return jsonify({'error': 'end_date cannot be earlier than start_date.'}), 400
@@ -575,16 +576,16 @@ def get_buyer_performance():
         ).group_by(Delivery.date).all()
 
         payments = db.session.query(
-            func.date(Transaction.timestamp).label('date'),
+            local_date_sql(Transaction.timestamp).label('date'),
             func.sum(Transaction.amount).label('paid')
         ).filter(
             Transaction.tenant_id == tenant_id,
             Transaction.customer_id == buyer_id,
             Transaction.transaction_type == TransactionType.PAYMENT,
             Transaction.status == TransactionStatus.POSTED.value,
-            func.date(Transaction.timestamp) >= start_date,
-            func.date(Transaction.timestamp) <= end_date
-        ).group_by(func.date(Transaction.timestamp)).all()
+            local_date_sql(Transaction.timestamp) >= start_date,
+            local_date_sql(Transaction.timestamp) <= end_date
+        ).group_by(local_date_sql(Transaction.timestamp)).all()
 
     # 2. Check Buyer Table if not found in Customers (Legacy/Consolidated Support)
     else:
@@ -613,16 +614,16 @@ def get_buyer_performance():
         ).group_by(SalesLedger.date).all()
 
         payments = db.session.query(
-            func.date(Transaction.timestamp).label('date'),
+            local_date_sql(Transaction.timestamp).label('date'),
             func.sum(Transaction.amount).label('paid')
         ).filter(
             Transaction.tenant_id == tenant_id,
             Transaction.buyer_id == buyer_id,
             Transaction.transaction_type == TransactionType.PAYMENT,
             Transaction.status == TransactionStatus.POSTED.value,
-            func.date(Transaction.timestamp) >= start_date,
-            func.date(Transaction.timestamp) <= end_date
-        ).group_by(func.date(Transaction.timestamp)).all()
+            local_date_sql(Transaction.timestamp) >= start_date,
+            local_date_sql(Transaction.timestamp) <= end_date
+        ).group_by(local_date_sql(Transaction.timestamp)).all()
 
     # 3. Consolidate results by date
     report_dict = {}

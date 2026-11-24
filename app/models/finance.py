@@ -1,11 +1,11 @@
 import enum
 from decimal import Decimal
-from datetime import datetime, timezone
 
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import object_session
 
 from app import db
+from app.utils.clock import utc_now
 
 
 class TransactionType(str, enum.Enum):
@@ -98,8 +98,8 @@ class Buyer(db.Model):
     farm_id = db.Column(db.Integer, nullable=True, index=True)
     agreed_rate_per_liter = db.Column(db.Numeric(10, 2), nullable=False, default=0.0)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=True)
-    updated_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=True)
+    updated_at = db.Column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=True)
 
     sales = db.relationship('SalesLedger', backref='buyer', lazy=True, cascade='all, delete-orphan')
     audit_logs = db.relationship('BuyerAuditLog', backref='buyer', lazy=True, cascade='all, delete-orphan')
@@ -117,7 +117,7 @@ class BuyerAuditLog(db.Model):
     previous_values = db.Column(db.JSON, nullable=True)
     new_values = db.Column(db.JSON, nullable=True)
     performed_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class Customer(db.Model):
@@ -130,8 +130,8 @@ class Customer(db.Model):
     agreed_rate_per_liter = db.Column(db.Numeric(10, 2), default=0.0)
     account_balance = db.Column(db.Numeric(10, 2), default=0.0, nullable=False)
     status = db.Column(db.String(20), default='Active', nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    updated_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
+    updated_at = db.Column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     deliveries = db.relationship('Delivery', backref='customer', lazy=True, cascade='all, delete-orphan')
     transactions = db.relationship('Transaction', backref='customer', lazy=True, cascade='all, delete-orphan')
@@ -151,7 +151,7 @@ class Delivery(db.Model):
     price_per_liter = db.Column(db.Numeric(10, 2), nullable=False)
     total_price = db.Column(db.Numeric(10, 2), nullable=False)
     notes = db.Column(db.Text)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (
         db.CheckConstraint(
@@ -180,7 +180,7 @@ class SalesLedger(db.Model):
     payment_status = db.Column(db.String(20), default=PaymentStatus.UNPAID, nullable=False)
     shift = db.Column(db.String(20), nullable=True, default='Morning')
     notes = db.Column(db.Text)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (
         db.UniqueConstraint('tenant_id', 'buyer_id', 'date', name='uq_sales_ledger_tenant_buyer_date'),
@@ -218,7 +218,7 @@ class PaymentAllocation(db.Model):
     transaction_id = db.Column(db.Integer, db.ForeignKey('transactions.id'), nullable=False, index=True)
     sales_ledger_id = db.Column(db.Integer, db.ForeignKey('sales_ledger.id'), nullable=False, index=True)
     amount_applied = db.Column(db.Numeric(12, 2), nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class Transaction(db.Model):
@@ -241,7 +241,7 @@ class Transaction(db.Model):
     description = db.Column(db.Text)
     counterparty_name = db.Column(db.String(120))
     payment_method = db.Column(db.String(30))
-    timestamp = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    timestamp = db.Column(db.DateTime(timezone=True), default=utc_now, index=True)
     recorded_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     reference_code = db.Column(db.String(100), index=True)
     source_document_id = db.Column(db.Integer, nullable=True, index=True)
@@ -285,7 +285,7 @@ class Transaction(db.Model):
             "(transaction_type = 'PAYMENT') = (category IN ('PAYMENT', 'BUYER_PAYMENT'))",
             name='ck_transactions_payment_classification',
         ),
-        # Period totals filter and group on the farm-local date (app.utils.farm_time.local_date_sql).
+        # Period totals filter and group on the farm-local date (app.utils.clock.local_date_sql).
         db.Index(
             'ix_transactions_tenant_farm_local_date',
             'tenant_id', 'farm_id', db.text("(CAST(timezone('Africa/Nairobi', \"timestamp\") AS DATE))"),
@@ -305,7 +305,7 @@ class TransactionAttachment(db.Model):
     size_bytes = db.Column(db.Integer, nullable=False)
     original_filename = db.Column(db.String(255), nullable=True)
     uploaded_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    uploaded_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    uploaded_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     transaction = db.relationship('Transaction', backref=db.backref('attachments', lazy=True, order_by='TransactionAttachment.id'))
 
@@ -321,7 +321,7 @@ class TransactionAuditLog(db.Model):
     performed_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     ip_address = db.Column(db.String(45), nullable=True)
     details = db.Column(db.JSON, nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 @event.listens_for(TransactionAuditLog, 'before_update')
@@ -342,7 +342,7 @@ class AnimalCostAllocation(db.Model):
     amount = db.Column(db.Numeric(10, 2), nullable=False)
     occurred_on = db.Column(db.Date, nullable=False)
     attribution_method = db.Column(db.String(20), nullable=False, default='DIRECT')
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     transaction = db.relationship('Transaction', back_populates='animal_cost_allocations')
     cow = db.relationship('Cow', lazy=True)
@@ -363,7 +363,7 @@ class Receipt(db.Model):
     transaction_id = db.Column(db.Integer, db.ForeignKey('transactions.id', ondelete='RESTRICT'), nullable=False, unique=True)
     receipt_number = db.Column(db.String(30), nullable=False)
     snapshot = db.Column(db.JSON, nullable=False)
-    issued_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    issued_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     issued_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     status = db.Column(db.String(20), nullable=False, default=ReceiptStatus.ISSUED.value)
     currency = db.Column(db.String(3), nullable=False, default='KES')
@@ -441,7 +441,7 @@ class ReceiptAuditLog(db.Model):
     performed_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     ip_address = db.Column(db.String(45), nullable=True)
     details = db.Column(db.JSON, nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 @event.listens_for(ReceiptAuditLog, 'before_update')

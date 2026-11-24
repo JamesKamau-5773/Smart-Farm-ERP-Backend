@@ -7,13 +7,14 @@ withdrawal must not hide an earlier one that is still running.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 
 from app.models.livestock import Cow, MedicalRecord
 from app.repositories.medical_repo import MedicalRepository
 from app.utils.api_errors import ApiError
 from app.utils.datetimes import as_utc
+from app.utils.clock import utc_now
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class Withdrawal:
 
     @property
     def is_active(self) -> bool:
-        return self.ends_at is not None and self.ends_at > datetime.now(timezone.utc)
+        return self.ends_at is not None and self.ends_at > utc_now()
 
 
 class MilkWithdrawalService:

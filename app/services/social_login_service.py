@@ -10,7 +10,6 @@ Linking rules:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Optional
 
 from flask import current_app
@@ -30,6 +29,7 @@ from app.services.workspace_provisioning_service import WorkspaceProvisioningSer
 from app.utils.auth_errors import AuthError, invalid_phone_error
 from app.utils.jwt_payload import normalize_tenant_type
 from app.utils.phone import InvalidPhoneNumber, phone_username, to_e164
+from app.utils.clock import utc_now
 
 GOOGLE = 'google'
 SIGNUP_TICKET_TTL_SECONDS = 600
@@ -82,7 +82,7 @@ class SignupTicketCodec:
         _, issued_at = SignupTicketCodec._serializer().loads(
             ticket, max_age=SIGNUP_TICKET_TTL_SECONDS, return_timestamp=True,
         )
-        elapsed = (datetime.now(timezone.utc) - issued_at).total_seconds()
+        elapsed = (utc_now() - issued_at).total_seconds()
         return max(int(SIGNUP_TICKET_TTL_SECONDS - elapsed), 0)
 
 
@@ -182,7 +182,7 @@ class SocialLoginService:
             ))
             SocialAccountRepository.add(SocialAccount(
                 user_id=user.id, provider=GOOGLE, provider_user_id=identity.subject,
-                email=identity.email, last_login_at=datetime.now(timezone.utc),
+                email=identity.email, last_login_at=utc_now(),
             ))
             db.session.commit()
         except IntegrityError:
@@ -196,7 +196,7 @@ class SocialLoginService:
     def _signed_in(user: User, social: SocialAccount) -> SocialLoginOutcome:
         if not user.is_active:
             return _error('ACCOUNT_DISABLED')
-        social.last_login_at = datetime.now(timezone.utc)
+        social.last_login_at = utc_now()
         db.session.commit()
         if AccountStateService.requires_phone_verification(user, AuthMethod.GOOGLE):
             return SocialLoginOutcome(SocialLoginResult.PHONE_VERIFICATION_REQUIRED, user=user)

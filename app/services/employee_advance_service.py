@@ -14,7 +14,7 @@ from app.models.hr import Employee, EmployeeLoanMovement, LoanMovementKind
 from app.repositories.hr_repo import EmployeeLoanMovementRepository, EmployeeRepository
 from app.services.advance_ledger_service import AdvanceLedgerService
 from app.utils.api_errors import ApiError
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 from app.utils.unit_of_work import unit_of_work
 
 CENT = Decimal('0.01')

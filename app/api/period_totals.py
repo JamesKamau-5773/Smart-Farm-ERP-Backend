@@ -17,7 +17,7 @@ from app.services.period_totals_service import LedgerTotalsService, ProductionTo
 from app.services.request_scope import FarmScope
 from app.utils.decorators import role_required
 from app.utils.error_envelope import register_error_envelope
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 
 period_totals_bp = Blueprint('period_totals', __name__)
 register_error_envelope(period_totals_bp)

@@ -1,7 +1,6 @@
 """Employee records and the older one-off payroll records. Payroll runs live in PayrollRunService."""
 from __future__ import annotations
 from datetime import date
-from datetime import datetime, timezone
 from typing import Optional
 from decimal import Decimal
 
@@ -13,6 +12,7 @@ from app.repositories.hr_repo import EmployeeRepository, PayrollRepository
 from app.services.employee_advance_service import EmployeeAdvanceService
 from app.services.employee_status_policy import EmployeeStatusPolicy
 from app.services.hr_serializers import EmployeeSerializer, PayrollRecordSerializer
+from app.utils.clock import farm_today, utc_now
 
 
 class HRService:
@@ -313,12 +313,12 @@ class HRService:
         note = (data.get('note') or data.get('returnVerificationNote') or '').strip() or None
         previous_state = EmployeeSerializer.serialize(employee)
 
-        employee.return_verified_at = datetime.now(timezone.utc)
+        employee.return_verified_at = utc_now()
         employee.return_verification_note = note
 
         if returned:
             employee.status = 'ACTIVE'
-            employee.actual_return_date = date.today()
+            employee.actual_return_date = farm_today()
             employee.return_verification_decision = 'YES'
         else:
             employee.status = 'OVERDUE'

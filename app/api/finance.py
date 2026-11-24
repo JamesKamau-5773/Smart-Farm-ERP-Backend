@@ -9,7 +9,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from decimal import Decimal, InvalidOperation
-from datetime import date, datetime, timezone
+from datetime import datetime
 from app import db
 from app.models.finance import Buyer, CostClass, Customer, Delivery, ReceiptAuditLog, SalesLedger, Transaction, TransactionStatus, TransactionType, TransactionCategory
 from app.models.user import Role
@@ -30,7 +30,7 @@ from app.services.ledger_account_scope import LedgerAccountScopeResolver
 from app.services.period_resolver import bucket_keys
 from app.services.period_totals_serializer import one_dp
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import farm_timestamp_for, to_farm_date
+from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
 from app.utils.error_envelope import register_error_envelope
 from app.utils import get_tenant_id_from_context
 from app.utils.decorators import role_required
@@ -232,7 +232,7 @@ def record_customer_payment(customer_id):
             TransactionCategory.OTHER,
         }:
             return jsonify({'error': 'Customer payment income category must be a revenue category.'}), 400
-    payment_timestamp = datetime.now(timezone.utc)
+    payment_timestamp = utc_now()
     if data.get('date'):
         try:
             payment_date = datetime.fromisoformat(data['date']).date()
@@ -616,7 +616,7 @@ def create_ledger_entry():
         if not animal_ids:
             return jsonify({'error': 'At least one animal must be selected.'}), 400
 
-    timestamp = datetime.now(timezone.utc)
+    timestamp = utc_now()
     if data.get('date'):
         try:
             entered_date = datetime.fromisoformat(data['date']).date()
@@ -642,7 +642,7 @@ def create_ledger_entry():
         timestamp=timestamp,
         recorded_by=get_jwt_identity(),
         status=TransactionStatus.POSTED.value,
-        posted_at=datetime.now(timezone.utc),
+        posted_at=utc_now(),
         posted_by=get_jwt_identity(),
     )
 
@@ -976,7 +976,7 @@ def create_delivery():
         category=TransactionCategory.MILK_SALE,
         amount=total_price,
         description=f"Milk delivery on {delivery_date.isoformat()} ({liters_delivered}L delivered, {billable_liters}L billed)",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=utc_now(),
         recorded_by=current_user_id
     )
     db.session.add(transaction)
@@ -1068,7 +1068,7 @@ def update_delivery(delivery_id):
                     transaction_type=TransactionType.DEBIT if price_adjustment > 0 else TransactionType.CREDIT,
                     category=TransactionCategory.MILK_SALE, amount=abs(price_adjustment),
                     description=f"Adjustment for delivery #{delivery.id} on {delivery.date.isoformat()}",
-                    timestamp=datetime.now(timezone.utc), recorded_by=current_user_id
+                    timestamp=utc_now(), recorded_by=current_user_id
                 )
                 db.session.add(adjustment_transaction)
 
@@ -1129,7 +1129,7 @@ def delete_delivery(delivery_id):
                     transaction_type=TransactionType.CREDIT,
                     category=TransactionCategory.MILK_SALE, amount=reversal_amount,
                     description=f"Reversal for deleted delivery #{delivery.id} on {delivery.date.isoformat()}",
-                    timestamp=datetime.now(timezone.utc), recorded_by=current_user_id
+                    timestamp=utc_now(), recorded_by=current_user_id
                 )
                 db.session.add(reversal_transaction)
 

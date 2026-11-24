@@ -3,8 +3,8 @@ from sqlalchemy import event
 from sqlalchemy.ext.hybrid import hybrid_property
 
 from app import db
-from datetime import date, datetime, timezone
 from dateutil.relativedelta import relativedelta
+from app.utils.clock import farm_today, naive_utc_now, utc_now
 
 # --- Configuration Constants for Cow Status Derivation ---
 CALF_AGE_THRESHOLD_MONTHS = 12
@@ -60,12 +60,12 @@ class Cow(db.Model):
     # views (herd counts, feeding-group planning) until someone reviews them.
     status = db.Column(db.String(50), default=CowStatus.HEIFER, nullable=False) # Renamed to 'status' to avoid conflict with derived property
     is_active = db.Column(db.Boolean, default=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     # Relationships
@@ -103,7 +103,7 @@ class Cow(db.Model):
     def age_in_months(self):
         if not self.date_of_birth:
             return None
-        today = date.today()
+        today = farm_today()
         delta = relativedelta(today, self.date_of_birth)
         return delta.years * 12 + delta.months
 
@@ -171,7 +171,7 @@ class AnimalYieldTarget(db.Model):
     milking_topup_kg = db.Column(db.Numeric(5, 2), nullable=False, default=0)
     status = db.Column(db.String(20), default='Active', nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=naive_utc_now, onupdate=naive_utc_now, nullable=False)
 
     cow = db.relationship('Cow', back_populates='yield_targets')
 
@@ -272,7 +272,7 @@ class HeatObservation(db.Model):
     next_window_end = db.Column(db.Date, nullable=False)
     breeding_log_id = db.Column(db.Integer, db.ForeignKey('breeding_logs.id', ondelete='SET NULL'), nullable=True, unique=True)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     breeding_log = db.relationship('BreedingLog', backref=db.backref('heat_observation', uselist=False, lazy=True))
 
@@ -309,7 +309,7 @@ class MedicalRecord(db.Model):
     tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False, index=True)
     cow_id = db.Column(db.Integer, db.ForeignKey('cows.id'), nullable=False)
     vet_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    visit_date = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    visit_date = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     diagnosis = db.Column(db.Text, nullable=False)
     medication = db.Column(db.String(255), nullable=True)
@@ -361,7 +361,7 @@ class MilkTest(db.Model):
     result = db.Column(db.String(10), nullable=False)
     notes = db.Column(db.Text, nullable=True)
     recorded_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     __table_args__ = (
         db.CheckConstraint("result IN ('PASS', 'FAIL')", name='ck_milk_tests_result_valid'),
@@ -388,7 +388,7 @@ class VetVisit(db.Model):
     follow_up_date = db.Column(db.Date, nullable=True)
     follow_up_status = db.Column(db.String(20), nullable=False, default='Not Required')
     follow_up_completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (
         db.CheckConstraint(
@@ -436,7 +436,7 @@ class DailyTaskLog(db.Model):
     herdsman_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'), nullable=False, index=True)
     issue_tag = db.Column(db.String(100), nullable=False, default='None')
     status = db.Column(db.String(20), nullable=True)
-    completed_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    completed_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     herdsman = db.relationship('User', backref=db.backref('daily_task_logs', lazy=True))
 
@@ -454,7 +454,7 @@ class AnimalTimelineEvent(db.Model):
     event_type = db.Column(db.String(50), nullable=False)
     title = db.Column(db.String(120), nullable=False)
     description = db.Column(db.Text, nullable=True)
-    event_date = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    event_date = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     event_data = db.Column(db.JSON, nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)

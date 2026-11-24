@@ -2,7 +2,6 @@
 
 import json
 import logging
-from datetime import date as date_type
 from decimal import Decimal
 from typing import Optional, Dict, Any
 
@@ -12,6 +11,7 @@ from app import db
 from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, TransactionCategory
 from app.services.payment_service import PaymentService
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.clock import farm_today
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +174,7 @@ class BuyerService:
                 ledger_entry = SalesLedger(
                     tenant_id=tenant_id,
                     buyer_id=buyer.id,
-                    date=date_type.today(),
+                    date=farm_today(),
                     shift="Opening",
                     liters_sold=Decimal(0),
                     total_cost=Decimal(str(opening_amount)),

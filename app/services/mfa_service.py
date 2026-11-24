@@ -25,6 +25,7 @@ from app.services.totp_service import TotpService
 from app.utils import secret_cipher
 from app.utils.api_errors import ApiError
 from app.utils.secret_hashing import hash_secret
+from app.utils.clock import utc_now
 
 RECOVERY_CODE_COUNT = 10
 _RECOVERY_PURPOSE = 'mfa-recovery-code'
@@ -36,9 +37,6 @@ class MfaMethod:
     RECOVERY_CODE = 'recovery_code'
     ENROLMENT = 'enrolment'
 
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
@@ -72,7 +70,7 @@ class MfaService:
         if user is None or not jti:
             return False
         session = db.session.get(MfaSession, jti)
-        return bool(session and session.user_id == user.id and _aware(session.expires_at) > (now or _now()))
+        return bool(session and session.user_id == user.id and _aware(session.expires_at) > (now or utc_now()))
 
     @staticmethod
     def describe(user: User, jti: Optional[str]) -> dict:
@@ -123,7 +121,7 @@ class MfaService:
             MfaService._record_failure(user, MfaMethod.ENROLMENT, ip_address)
             raise ApiError('MFA_INVALID_CODE', 'That code is not valid. Check the time on your phone and try again.', 401)
 
-        credential.confirmed_at = now or _now()
+        credential.confirmed_at = now or utc_now()
         credential.last_used_step = step
         codes = MfaService._replace_recovery_codes(user)
         record_audit(
@@ -240,7 +238,7 @@ class MfaService:
         )
         if match is None:
             return False
-        match.used_at = now or _now()
+        match.used_at = now or utc_now()
         return True
 
     @staticmethod

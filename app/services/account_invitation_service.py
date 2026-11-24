@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from sqlalchemy import func, or_
 from uuid import uuid4
 
@@ -25,6 +25,7 @@ from app.services.page_access import normalize_page_access
 from app.utils.jwt_payload import public_tenant_id
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.clock import utc_now
 
 
 class AccountInvitationService:
@@ -48,7 +49,7 @@ class AccountInvitationService:
         employee_nonce: str | None = None,
     ) -> str:
         """Create a 128-bit opaque token and persist only its SHA-256 hash."""
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         AccountInvitation.query.filter_by(
             account_id=account.id,
             purpose=purpose,
@@ -145,7 +146,7 @@ class AccountInvitationService:
 
         employee.onboarding_status = EmployeeOnboardingStatus.INVITE_PENDING
         employee.onboarding_invite_nonce = uuid4().hex
-        employee.onboarding_invite_expires_at = datetime.now(timezone.utc) + timedelta(
+        employee.onboarding_invite_expires_at = utc_now() + timedelta(
             hours=AccountInvitationService.INVITE_TOKEN_EXPIRY_HOURS
         )
         invite_token = AccountInvitationService._create_staff_invite_token(
@@ -183,7 +184,7 @@ class AccountInvitationService:
         if invitation:
             if invitation.consumed_at:
                 return jsonify({'error': 'Invalid, expired, or superseded invite token.'}), 400
-            now = datetime.now(timezone.utc)
+            now = utc_now()
             expires_at = invitation.expires_at
             if expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -238,7 +239,7 @@ class AccountInvitationService:
         employee = None
         if purpose == AccountInvitationService.STAFF_INVITE_PURPOSE:
             employee = EmployeeRepository.get_by_id_for_tenant(employee_id, account.tenant_id)
-            now = datetime.now(timezone.utc)
+            now = utc_now()
             expires_at = employee.onboarding_invite_expires_at if employee else None
             if expires_at and expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -267,7 +268,7 @@ class AccountInvitationService:
             employee.onboarding_invite_nonce = None
             employee.onboarding_invite_expires_at = None
         if invitation:
-            invitation.consumed_at = datetime.now(timezone.utc)
+            invitation.consumed_at = utc_now()
         try:
             db.session.commit()
         except IntegrityError:
