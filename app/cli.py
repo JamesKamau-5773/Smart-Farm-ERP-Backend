@@ -1,5 +1,5 @@
 """Operator commands: ``flask auth audit-phones``, ``flask demo seed``, ``flask platform ...``,
-``flask jobs ...``, ``flask errors docs``.
+``flask jobs ...``, ``flask uploads report``, ``flask errors docs``.
 
 The ``platform`` commands are the only way to reset the super admin's 2FA or move the
 role. They run on the server, never over HTTP, and each prints exactly what it will
@@ -203,6 +203,23 @@ def run_job_command(name):
         raise SystemExit(1)
 
 
+uploads_cli = AppGroup('uploads', help='Stored file references (read-only reports).')
+
+
+@uploads_cli.command('report')
+def uploads_report():
+    """Per table/column: references to local /uploads files vs Cloudinary. Changes nothing."""
+    from app.services.uploads_report_service import UploadsReportService
+
+    rows = UploadsReportService.report()
+    width = max(len(row.source) for row in rows)
+    click.echo(f"{'source'.ljust(width)}  local  cloudinary  other")
+    for row in rows:
+        click.echo(f'{row.source.ljust(width)}  {row.local:>5}  {row.cloudinary:>10}  {row.other:>5}')
+    click.echo('Local references in production point at files Render has already deleted (its disk is '
+               'wiped on every deploy).')
+
+
 errors_cli = AppGroup('errors', help='The API error contract.')
 
 
@@ -223,4 +240,5 @@ def register_cli(app) -> None:
     app.cli.add_command(demo_cli)
     app.cli.add_command(platform_cli)
     app.cli.add_command(jobs_cli)
+    app.cli.add_command(uploads_cli)
     app.cli.add_command(errors_cli)
