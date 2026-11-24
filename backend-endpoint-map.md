@@ -14,6 +14,9 @@ This is the current backend contract for the frontend integration.
 - `404` means a referenced tenant-scoped record does not exist.
 - `409` means the create or update hits a tenant-scoped uniqueness conflict.
 - Frontend create flows should treat `409` as a business conflict and allow the user to retry with new data.
+- Every error body is `{"code": "STRING_CODE", "error": "message", "details"?: {}}`; the codes are in
+  [docs/contracts/errors.md](docs/contracts/errors.md). Token errors are `401 UNAUTHENTICATED` with
+  `details.reason` (`missing`, `invalid`, `expired`, `revoked`).
 
 ## Pagination And Filters
 
@@ -234,10 +237,12 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 
 ## Finance
 
-- `GET /api/finance/unit-cost`
 - `GET /api/finance/customers`
 - `POST /api/finance/customers`
 - `GET /api/finance/customers/<customer_id>`
+- `PATCH /api/finance/customers/<customer_id>` (`{"is_active": false}` archives)
+- `DELETE /api/finance/customers/<customer_id>` (BR-007): `409 CUSTOMER_HAS_HISTORY` (with `can_archive: true`) while deliveries or payments exist, `409 CUSTOMER_HAS_BALANCE` while a balance is owed; history is never deleted
+- `POST /api/finance/customers/<customer_id>/payments`
 - `GET /api/finance/ledger` (filters: `type`, `category`, `search`, `date_from`, `date_to`; each item carries `bucket`)
 - `GET /api/ledger/summary` (also `/api/finance/ledger/summary`)
 - `GET /api/ledger/group-totals` (also `/api/finance/ledger/group-totals`)
@@ -249,12 +254,9 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `GET /api/finance/receipts/<receipt_id>/audit`
 - `GET /api/finance/buyers`
 - `POST /api/finance/buyers`
-- `GET /api/finance/buyers/<buyer_id>`
-- `PATCH /api/finance/buyers/<buyer_id>`
-- `POST /api/finance/buyers/<buyer_id>/invoice/generate`
-- `POST /api/finance/invoices/<invoice_id>/send`
+- Not available yet (the frontend asks for them): a single buyer's profile or update (`/api/finance/buyers/<buyer_id>`), and buyer invoices.
 - `GET /statements/<token>`: disabled (BR-016). Always `404 { "code": "STATEMENT_LINK_INVALID" }` until opaque statement links exist.
-- M-Pesa: there is no STK push route, and the STK callback (`POST /mpesa/callback`) is not routed until callbacks are verified (Phase 0B).
+- M-Pesa: there is no STK push route, and the STK callback (/mpesa/callback) is not routed until callbacks are verified (Phase 0B).
 
 Posted revenue and payment transactions atomically issue one immutable, tenant- and farm-scoped receipt. Its sequence-backed `RCPT-YYYY-######` number is distinct from the submitted payment reference. The initially rendered PDF bytes and SHA-256 are retained; downloads never rerender the artifact. Corrections void the receipt with a reason and audit event rather than editing or deleting it. Expense and draft transactions are not eligible.
 

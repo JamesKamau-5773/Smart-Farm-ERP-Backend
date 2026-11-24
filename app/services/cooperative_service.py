@@ -16,7 +16,7 @@ from app.services.audit_service import record_audit
 from app.services.auth_service import AuthService
 from app.services.account_invitation_service import AccountInvitationService
 from app.services.page_access import normalize_page_access
-from app.utils.jwt_payload import normalize_tenant_type, public_tenant_id
+from app.utils.jwt_payload import normalize_tenant_type, public_farm_id, public_tenant_id
 from app.utils.phone import phone_identifier, phone_username
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
@@ -127,23 +127,19 @@ class CooperativeService:
             db.session.rollback()
             return error_response(ErrorCode.INTERNAL_ERROR, 'Registration failed.', status=500)
 
-        access_token, payload = AuthService._issue_token_and_payload(
-            user=admin_user,
-            tenant=tenant,
-            farms=[farm],
-            active_farm=farm,
-        )
+        # No session for the new admin is issued here: the platform admin creating the
+        # cooperative must not receive a token that acts as someone else. The cooperative
+        # admin signs in with the credentials they were given.
         return jsonify({
             'message': 'Cooperative created successfully.',
             **CooperativeService._serialize_cooperative(tenant),
+            'farm': {'id': public_farm_id(farm.id), 'name': farm.name},
             'admin': {
                 'id': admin_user.id,
                 'name': admin_user.name,
                 'username': admin_user.username,
                 'role': admin_user.role,
             },
-            'access_token': access_token,
-            **payload,
         }), 201
 
     @staticmethod

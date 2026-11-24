@@ -1,6 +1,7 @@
 import io
 import json
 from tests.base import BaseTestCase
+from tests.factories import login_headers
 from app.models.user import User, Role
 from app.models.tenant import Tenant
 from app.models.farm import Farm
@@ -289,6 +290,9 @@ class AuthTestCase(BaseTestCase):
         self.assertEqual(data['region'], 'Central')
         self.assertEqual(data['registration_number'], 'REG-2026-001')
         self.assertIn('admin', data)
+        # The platform admin gets no session for the new cooperative admin.
+        self.assertNotIn('access_token', data)
+        self.assertTrue(data['farm']['id'].startswith('farm_'))
 
     def test_member_invite_can_be_claimed(self):
         platform_headers, _, _ = self.platform_admin_session()
@@ -313,6 +317,7 @@ class AuthTestCase(BaseTestCase):
         # The cooperative admin manages its own members through the tenant routes
         # (the /cooperatives/<id>/... routes are for the platform admin).
         self.client.delete_cookie('access_token_cookie')
+        coop_headers = login_headers(self.anonymous_client(), username='sunrise_admin', password='StrongPass123')
         invite_resp = self.client.post(
             '/api/tenant/members/invite',
             data=json.dumps({
@@ -321,7 +326,7 @@ class AuthTestCase(BaseTestCase):
                 'role': Role.FARMER,
             }),
             content_type='application/json',
-            headers={'Authorization': f"Bearer {coop_data['access_token']}"},
+            headers=coop_headers,
         )
         self.assertEqual(invite_resp.status_code, 201)
         invite_data = json.loads(invite_resp.data.decode())
@@ -366,13 +371,14 @@ class AuthTestCase(BaseTestCase):
         )
 
         self.client.delete_cookie('access_token_cookie')
+        coop_headers = login_headers(self.anonymous_client(), username='bulk_admin', password='StrongPass123')
         import_resp = self.client.post(
             '/api/tenant/members/import',
             data={
                 'file': (io.BytesIO(csv_payload.encode('utf-8')), 'members.csv'),
             },
             content_type='multipart/form-data',
-            headers={'Authorization': f"Bearer {coop_data['access_token']}"},
+            headers=coop_headers,
         )
         self.assertEqual(import_resp.status_code, 201)
         import_data = json.loads(import_resp.data.decode())

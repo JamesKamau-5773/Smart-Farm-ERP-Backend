@@ -248,7 +248,7 @@ A high-level overview of the available API endpoints:
 - `POST /api/auth/login`: Log in to get a JWT.
 - `POST /api/auth/logout`: Log out and invalidate the token.
 
-- `POST /api/operations/cows`: Add a new cow.
+- `POST /api/herd`: Add a new cow.
 - `POST /api/operations/cows/<id>/milk`: Record milk production.
 - `GET|POST /api/production/yield`, `GET|PATCH|DELETE /api/production/yield/<id>`: Milk records. Rows carry
   `milker_name`, `recorded_by_name`, `recorded_via`, `vs_avg_litres` and `significant_drop`; `POST` and `PATCH`
@@ -258,7 +258,7 @@ A high-level overview of the available API endpoints:
 - `POST /api/clinical/cows/<id>/medical`: Log a vet visit (VET only).
 - `PUT /api/clinical/cows/<id>/hardlock`: Lock/unlock a cow's milk for sale (FARMER only).
 
-- `GET /api/finance/unit-cost`: Calculate the daily cost per liter of milk.
+- `GET /api/reports/dairy-unit-economics`: Cost per litre and unit economics.
 
 - `POST /api/auth/mfa/enrollment`, `POST /api/auth/mfa/enrollment/confirm`, `POST /api/auth/mfa/verify`: platform admin two-factor authentication.
 - `POST /api/tenant/cooperatives` and `/api/tenant/cooperatives/<id>/members[/bulk]`: platform admin only (2FA-verified session).
