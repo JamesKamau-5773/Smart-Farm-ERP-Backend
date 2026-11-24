@@ -5,7 +5,7 @@ from flask_jwt_extended import JWTManager
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_migrate import Migrate
-from config import Config
+from config import Config, assert_safe_runtime_environment
 from flask_cors import CORS
 
 from app.celery_utils import make_celery
@@ -17,6 +17,7 @@ migrate = Migrate()
 celery = None  # Initialised by create_app(); imported by app.tasks.*
 
 def create_app(config_class=Config):
+    assert_safe_runtime_environment()
     app = Flask(__name__)
     app.config.from_object(config_class)
 

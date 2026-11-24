@@ -9,6 +9,9 @@ services:
     domains:
       - api.maziwasmart.co.ke
     envVars:
+      # Without it the app refuses to start on Render (config.assert_safe_runtime_environment).
+      - key: APP_ENV
+        value: production
       - key: FRONTEND_BASE_URL
         value: https://www.maziwasmart.co.ke
       - key: GOOGLE_REDIRECT_URI

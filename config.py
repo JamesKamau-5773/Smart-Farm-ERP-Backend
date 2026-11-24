@@ -36,6 +36,21 @@ def _postgres_database_uri(env_name: str, fallback: str, *, required_in_producti
         raise RuntimeError(f"{env_name} must use a PostgreSQL URI.")
     return parsed.set(drivername='postgresql+psycopg').render_as_string(hide_password=False)
 
+def assert_safe_runtime_environment(environ=None) -> None:
+    """Refuse to run on Render unless APP_ENV is 'production'.
+
+    Without it the app would quietly use development defaults: hard-coded fallback secrets,
+    insecure cookies, no CSRF. Render sets RENDER in every service (web, cron, shell).
+    """
+    environ = os.environ if environ is None else environ
+    app_env = (environ.get('APP_ENV') or 'development').strip().lower()
+    if environ.get('RENDER') and app_env != 'production':
+        raise RuntimeError(
+            f"Refusing to start: this is a Render service (RENDER is set) but APP_ENV is {app_env!r}. "
+            "Set APP_ENV=production in the service's environment."
+        )
+
+
 class Config:
     APP_ENV = os.environ.get('APP_ENV', 'development').lower()
     SECRET_KEY = _required_secret('SECRET_KEY', 'dev-secret-key-991-super-long')
