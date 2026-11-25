@@ -34,7 +34,7 @@ from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
 
 operations_bp = Blueprint('operations', __name__)
 operations_alias_bp = Blueprint('operations_alias', __name__)
@@ -464,8 +464,9 @@ def log_insemination():
         )
     except ValueError as exc:
         return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
-    except RuntimeError as exc:
-        return error_response(ErrorCode.INTERNAL_ERROR, str(exc), status=500)
+    except RuntimeError:
+        current_app.logger.exception('Recording an insemination with its expense failed.')
+        return error_response(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE, status=500)
 
 
 @operations_bp.route('/breeding-logs', methods=['GET'])

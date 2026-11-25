@@ -13,7 +13,7 @@ from app.models.livestock import AnimalTimelineEvent, BreedingLog, Cow, Lactatio
 from app.repositories.breeding_repo import BreedingLogRepository
 from app.repositories.cow_repo import CowRepository
 from app.services.genetic_projection_service import GeneticProjectionService
-from app.utils.api_errors import ErrorCode, error_body
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_body
 from app.utils.clock import farm_today, utc_now
 
 log = logging.getLogger(__name__)
@@ -448,5 +448,5 @@ class CalvingService:
 
         except Exception as exc:
             db.session.rollback()
-            log.exception("Failed to record calving for cow_id=%s: %s", cow.id, str(exc))
-            return error_body(ErrorCode.INTERNAL_ERROR, f"Failed to record calving event: {str(exc)}"), 500
+            log.exception("Failed to record calving for cow_id=%s", cow.id)
+            return error_body(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE), 500

@@ -160,13 +160,17 @@ STATUS_DEFAULT_CODES = {
     503: ErrorCode.SERVICE_UNAVAILABLE,
 }
 
+# The only text a 500 ever carries: exception text, SQL, paths and stack traces go to the log
+# (with the request id), never to the client.
+INTERNAL_ERROR_MESSAGE = 'An unexpected internal server error occurred.'
+
 # Texts the framework handlers have always returned; kept exactly, since the frontend may show them.
 HANDLER_MESSAGES = {
     404: 'Resource not found.',
     405: 'Method not allowed for this endpoint.',
     413: 'Upload exceeds the maximum allowed size.',
     429: 'Too many requests. Please try again later.',
-    500: 'An unexpected internal server error occurred.',
+    500: INTERNAL_ERROR_MESSAGE,
 }
 
 _RESERVED_KEYS = frozenset({'code', 'error', 'details'})

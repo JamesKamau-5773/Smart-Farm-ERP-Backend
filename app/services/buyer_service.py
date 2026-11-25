@@ -115,10 +115,8 @@ class BuyerService:
             rate = float(agreed_rate_per_liter)
             if rate <= 0:
                 raise ValueError("agreed_rate_per_liter must be positive")
-        except (TypeError, ValueError) as e:
-            if "required" in str(e):
-                raise
-            raise ValueError(f"agreed_rate_per_liter must be a positive number: {str(e)}")
+        except (TypeError, ValueError):
+            raise ValueError("agreed_rate_per_liter must be a positive number.") from None
 
         # Check uniqueness within tenant
         existing = Buyer.query.filter_by(
@@ -191,9 +189,9 @@ class BuyerService:
                     new_values={"opening_balance": opening_amount}
                 )
                 logger.info(f"Created opening balance ledger entry for buyer {buyer.id}: {opening_amount}")
-            except (TypeError, ValueError) as e:
+            except (TypeError, ValueError):
                 db.session.rollback()
-                raise ValueError(f"Invalid opening_balance: {str(e)}")
+                raise ValueError("opening_balance must be a number of 0 or more.") from None
         else:
             logger.info(f"Skipping opening_balance for buyer {buyer.id}: value={opening_balance}")
 
@@ -282,8 +280,8 @@ class BuyerService:
                 if rate <= 0:
                     raise ValueError("agreed_rate_per_liter must be positive")
                 buyer.agreed_rate_per_liter = rate
-            except (TypeError, ValueError) as e:
-                raise ValueError(f"Invalid agreed_rate_per_liter: {str(e)}")
+            except (TypeError, ValueError):
+                raise ValueError("agreed_rate_per_liter must be a positive number.") from None
 
         if is_active is not None:
             buyer.is_active = bool(is_active)

@@ -113,3 +113,22 @@ Body: `name`, `rate_per_liter` (or `agreed_rate_per_liter`), optional `contact`,
   buyer. `balance`, `current_balance` and `payment_status` are refused (`400`); a name already used
   by another buyer of the farm, archived ones too, is `409 CONFLICT`. Farm owners and admins only.
 - Not built: buyer invoices and statements (the frontend never called them).
+
+## B2. No internal details in errors
+
+A `500` now always says `{"code": "INTERNAL_ERROR", "error": "An unexpected internal server error
+occurred."}`; the details go to the server log with the request id (`X-Request-ID`). Messages
+that changed:
+
+| Where | Before | After |
+|---|---|---|
+| Record calving, 500 | `Failed to record calving event: <exception text>` | `An unexpected internal server error occurred.` |
+| Record insemination with its expense, 500 | `<exception text>` | `An unexpected internal server error occurred.` |
+| Sign-in, session could not be built, 500 | `<exception text>` | `An unexpected internal server error occurred.` |
+| Save routine plan, bad time, 400 | `Invalid data format: Invalid isoformat string: '25:00'` | `Invalid data format: start_time for task '<title>' must be in 'HH:MM:SS' format.` |
+| Save routine plan, other bad data, 400 | `Invalid data format: <Python error text>` | `Invalid data format.` (the plan's own messages, e.g. a missing title, are unchanged) |
+| Create buyer, bad rate, 400 | `agreed_rate_per_liter must be a positive number: <Python error text>` | `agreed_rate_per_liter must be a positive number.` |
+| Create buyer, bad opening balance, 400 | `Invalid opening_balance: <Python error text>` | `opening_balance must be a number of 0 or more.` |
+| Update buyer, bad rate, 400 | `Invalid agreed_rate_per_liter: <Python error text>` | `agreed_rate_per_liter must be a positive number.` |
+
+Codes are unchanged, so translations keyed by code keep working.

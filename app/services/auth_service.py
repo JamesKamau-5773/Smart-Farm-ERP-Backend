@@ -28,7 +28,7 @@ from app.utils.jwt_payload import (
 from app.services.page_access import normalize_page_access
 from app.services.platform_account_service import NewSuperAdmin, PlatformAccountService, SuperAdminExists
 from app.services.platform_tenant import PlatformTenant
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
 
 
 def _normalize_email(value):
@@ -219,8 +219,9 @@ class AuthService:
                 expires_delta=expires_delta,
                 on_issued=on_issued,
             )
-        except ValueError as e:
-            return error_response(ErrorCode.INTERNAL_ERROR, str(e), status=500)
+        except ValueError:
+            current_app.logger.exception('Could not build the session for user %s.', user.id)
+            return error_response(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE, status=500)
 
         expires_at = datetime.fromtimestamp(decode_token(access_token)['exp'], tz=timezone.utc)
         response = jsonify({

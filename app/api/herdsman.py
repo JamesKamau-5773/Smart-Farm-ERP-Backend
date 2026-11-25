@@ -99,6 +99,19 @@ def list_routine_plans():
     ]), 200
 
 
+class _RoutinePlanError(ValueError):
+    """A problem with the submitted plan, described in our own words (safe to show)."""
+
+
+def _routine_time(value, field: str, task_title: str):
+    from datetime import time
+
+    try:
+        return time.fromisoformat(str(value))
+    except ValueError:
+        raise _RoutinePlanError(f"{field} for task '{task_title}' must be in 'HH:MM:SS' format.") from None
+
+
 @herdsman_bp.route('/api/routine/plans', methods=['POST'])
 @jwt_required()
 @require_tenant_context
@@ -111,7 +124,6 @@ def save_routine_plan():
     if not isinstance(tasks_data, list):
         return error_response(ErrorCode.VALIDATION_ERROR, 'Request body must be a JSON array of routine tasks.', status=400)
 
-    from datetime import time
     new_routines = []
 
     try:
@@ -120,26 +132,26 @@ def save_routine_plan():
 
         for index, task_data in enumerate(tasks_data):
             if not isinstance(task_data, dict):
-                raise ValueError(f"Invalid item at index {index}: must be an object.")
+                raise _RoutinePlanError(f"Invalid item at index {index}: must be an object.")
 
             # As you noted, the payload uses 'title', so we'll check for both.
             task_title = (task_data.get('task_title') or task_data.get('title') or '').strip()
             task_description = (task_data.get('task_description') or task_data.get('description') or task_title).strip()
 
             if not task_title:
-                raise ValueError(f"Missing 'title' for task at index {index}.")
+                raise _RoutinePlanError(f"Missing 'title' for task at index {index}.")
 
             # The frontend should send 'start_time' and 'end_time' in 'HH:MM:SS' format.
             start_time_str = task_data.get('start_time')
             end_time_str = task_data.get('end_time')
 
             if not start_time_str or not end_time_str:
-                 raise ValueError(f"Missing 'start_time' or 'end_time' for task '{task_title}'. Expected 'HH:MM:SS' format.")
+                 raise _RoutinePlanError(f"Missing 'start_time' or 'end_time' for task '{task_title}'. Expected 'HH:MM:SS' format.")
 
             routine = HerdsmanRoutineTemplate(
                 tenant_id=tenant_id,
-                start_time=time.fromisoformat(start_time_str),
-                end_time=time.fromisoformat(end_time_str),
+                start_time=_routine_time(start_time_str, 'start_time', task_title),
+                end_time=_routine_time(end_time_str, 'end_time', task_title),
                 task_title=task_title,
                 task_description=task_description,
                 notes=task_data.get('notes'),
@@ -152,9 +164,12 @@ def save_routine_plan():
         db.session.commit()
         return jsonify({'message': f'Successfully saved {len(tasks_data)} routine tasks.'}), 201
 
-    except (ValueError, TypeError) as e:
+    except _RoutinePlanError as error:
         db.session.rollback()
-        return error_response(ErrorCode.VALIDATION_ERROR, f'Invalid data format: {str(e)}', status=400)
+        return error_response(ErrorCode.VALIDATION_ERROR, f'Invalid data format: {error}', status=400)
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid data format.', status=400)
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"Failed to save routine plan: {str(e)}")
