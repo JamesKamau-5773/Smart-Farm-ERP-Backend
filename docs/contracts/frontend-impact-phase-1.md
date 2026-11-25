@@ -157,3 +157,11 @@ the backend issues (`tenant_<n>`), and only while the signed-in user still belon
   changes for it; after switching account, update the header before the next request.
 - Routes that used to find nothing for a token without a tenant (for example a ledger entry's
   attachments, the inventory standards list) now answer the `401` above.
+
+## B4. Demo farm numbers
+
+The demo's buyer sales and payments now follow the app's accounting: each sale is charged in full
+(`total_cost`), payments are applied to the oldest unpaid sales, and `payment_status` is `PAID`,
+`PARTIALLY_PAID` or `UNPAID` accordingly. The cooperative pays monthly (this month is open), the
+hotel weekly (its last payment was partial, so one sale is part-paid). Buyer balances match the
+ledger exactly. Only the numbers change; no field or route changes.

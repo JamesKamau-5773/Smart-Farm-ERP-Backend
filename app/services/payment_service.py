@@ -27,7 +27,10 @@ class PaymentService:
         description: str | None = None,
         payment_method: str | None = None,
         timestamp: datetime | None = None,
+        farm_id: int | None = None,
+        posted_at: datetime | None = None,
     ) -> Transaction:
+        """A posted payment. ``posted_at`` defaults to now; it is set only when recording history."""
         try:
             payment_amount = Decimal(str(amount))
         except (TypeError, ValueError, ArithmeticError) as exc:
@@ -46,9 +49,10 @@ class PaymentService:
         ).first():
             raise ValueError('reference_code has already been recorded')
 
-        posted_at = utc_now()
+        posted_at = posted_at or utc_now()
         transaction = Transaction(
             tenant_id=tenant_id,
+            farm_id=farm_id,
             customer_id=customer_id,
             buyer_id=buyer_id,
             transaction_type=TransactionType.PAYMENT,

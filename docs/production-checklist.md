@@ -71,3 +71,11 @@ Deploy:
 10. [once] Tell the frontend the response changes in
     [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (token errors are
     401 with a string `code`; integer `code`s are gone).
+
+## Phase 1b — cleanups
+
+No migrations and no new environment variables.
+
+1. [optional, after deploying] Render Shell: `flask --app run:app demo seed` rebuilds the public
+   demo on the current accounting (charged sales, allocated buyer payments) right away. Without it
+   the demo changes at its next daily refresh. It touches only the demo workspace.

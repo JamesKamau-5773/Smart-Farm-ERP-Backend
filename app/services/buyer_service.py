@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any
 from flask import g
 
 from app import db
-from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, TransactionCategory
+from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, Transaction, TransactionCategory
 from app.services.payment_service import PaymentService
 from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.jwt_payload import parse_public_int_id
@@ -59,7 +59,8 @@ class BuyerService:
 
     @staticmethod
     def _audit_log(tenant_id: int, buyer_id: Optional[int], action: str,
-                   previous_values: Optional[Dict] = None, new_values: Optional[Dict] = None):
+                   previous_values: Optional[Dict] = None, new_values: Optional[Dict] = None,
+                   performed_by: Optional[int] = None):
         """Log buyer action to audit trail."""
         log_entry = BuyerAuditLog(
             tenant_id=tenant_id,
@@ -67,7 +68,7 @@ class BuyerService:
             action=action,
             previous_values=previous_values,
             new_values=new_values,
-            performed_by=BuyerService._get_performed_by(),
+            performed_by=performed_by if performed_by is not None else BuyerService._get_performed_by(),
         )
         db.session.add(log_entry)
 
@@ -394,6 +395,60 @@ class BuyerService:
         }
 
     @staticmethod
+    def apply_payment_to_sales(tenant_id: int, buyer_id: int, transaction: Transaction, amount: Decimal, *,
+                               note: Optional[str] = None, performed_by: Optional[int] = None) -> Dict[str, Any]:
+        """Applies a recorded payment to the buyer's unpaid sales, oldest first, and audits it.
+
+        The one place the allocation rule lives (allocate_payment and the demo seed use it). Each
+        sale keeps its charged amount (total_cost); its amount_paid and payment_status change.
+        Does not commit.
+        """
+        unpaid_rows = (
+            SalesLedger.query.filter_by(tenant_id=tenant_id, buyer_id=buyer_id)
+            .filter(SalesLedger.payment_status.in_([PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID]))
+            .order_by(SalesLedger.date.asc(), SalesLedger.id.asc())
+            .all()
+        )
+        remaining = amount
+        allocations = []
+        for row in unpaid_rows:
+            if remaining <= 0:
+                break
+            owed_on_sale = row.outstanding()
+            if owed_on_sale <= 0:
+                continue
+            apply_amount = min(remaining, owed_on_sale)
+            db.session.add(PaymentAllocation(
+                tenant_id=tenant_id, transaction_id=transaction.id, sales_ledger_id=row.id, amount_applied=apply_amount,
+            ))
+            row.record_payment(apply_amount)
+            db.session.add(row)
+            allocations.append({
+                "sales_ledger_id": row.id,
+                "date": row.date.isoformat() if row.date else None,
+                "applied_amount": float(apply_amount),
+                "remaining_on_entry": float(row.outstanding()),
+                "payment_status": row.payment_status,
+            })
+            remaining -= apply_amount
+
+        applied_total = amount - remaining
+        BuyerService._audit_log(
+            tenant_id=tenant_id,
+            buyer_id=buyer_id,
+            action="payment_received",
+            new_values={
+                "amount": float(amount),
+                "applied_amount": float(applied_total),
+                "unallocated_credit": float(remaining),
+                "note": note,
+                "transaction_id": transaction.id,
+            },
+            performed_by=performed_by,
+        )
+        return {"applied": applied_total, "unallocated": remaining, "allocations": allocations}
+
+    @staticmethod
     def allocate_payment(
         buyer_id: int,
         tenant_id: int,
@@ -435,72 +490,8 @@ class BuyerService:
         from app.services.receipt_service import ReceiptService
         ReceiptService.issue(tx, issued_by=recorded_by)
 
-        # 2. Fetch all UNPAID or PARTIALLY_PAID sales, oldest first (FIFO).
-        unpaid_rows = (
-            SalesLedger.query.filter_by(
-                tenant_id=tenant_id,
-                buyer_id=buyer_id,
-            )
-            .filter(SalesLedger.payment_status.in_([PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID]))
-            .order_by(SalesLedger.date.asc(), SalesLedger.id.asc())
-            .all()
-        )
-
-        amount_remaining_to_allocate = payment_amount
-        allocations_made = []
-
-        # 3. Waterfall the payment across the oldest sales.
-        for row in unpaid_rows:
-            if amount_remaining_to_allocate <= 0:
-                break
-
-            owed_on_sale = row.outstanding()
-            if owed_on_sale <= 0:
-                continue
-
-            apply_amount = min(amount_remaining_to_allocate, owed_on_sale)
-
-            # Create the bridge record linking the transaction to the sale.
-            allocation = PaymentAllocation(
-                tenant_id=tenant_id,
-                transaction_id=tx.id,
-                sales_ledger_id=row.id,
-                amount_applied=apply_amount,
-            )
-            db.session.add(allocation)
-
-            # Record the payment on the sale; the sale amount (total_cost) stays as charged.
-            row.record_payment(apply_amount)
-
-            # Explicitly add the modified row to the session to ensure it's tracked for commit.
-            db.session.add(row)
-
-            allocations_made.append(
-                {
-                    "sales_ledger_id": row.id,
-                    "date": row.date.isoformat() if row.date else None,
-                    "applied_amount": float(apply_amount),
-                    "remaining_on_entry": float(row.outstanding()),
-                    "payment_status": row.payment_status,
-                }
-            )
-            amount_remaining_to_allocate -= apply_amount
-
-        applied_total = payment_amount - amount_remaining_to_allocate
-        current_balance = previous_balance - applied_total
-
-        BuyerService._audit_log(
-            tenant_id=tenant_id,
-            buyer_id=buyer_id,
-            action="payment_received",
-            new_values={
-                "amount": float(payment_amount),
-                "applied_amount": float(applied_total),
-                "unallocated_credit": float(amount_remaining_to_allocate),
-                "note": note,
-                "transaction_id": tx.id,
-            },
-        )
+        applied = BuyerService.apply_payment_to_sales(tenant_id, buyer_id, tx, payment_amount, note=note)
+        current_balance = previous_balance - applied['applied']
 
         # The single, atomic commit for the entire operation.
         db.session.commit()
@@ -508,9 +499,9 @@ class BuyerService:
         return {
             "buyer": buyer,
             "transaction": tx,
-            "applied_amount": float(applied_total),
-            "unallocated_credit": float(amount_remaining_to_allocate),
+            "applied_amount": float(applied['applied']),
+            "unallocated_credit": float(applied['unallocated']),
             "previous_balance": float(previous_balance),
             "current_balance": float(current_balance),
-            "allocations": allocations_made,
+            "allocations": applied['allocations'],
         }

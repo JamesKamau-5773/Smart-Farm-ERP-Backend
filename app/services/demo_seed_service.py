@@ -79,6 +79,8 @@ from app.services.demo_account import DemoAccount
 from app.services.feed_mixer_policy_service import FeedMixerPolicyService
 from app.services.page_access import PAGE_ACCESS
 from app.services.payroll_run_builder import PayrollRunBuilder
+from app.services.buyer_service import BuyerService
+from app.services.payment_service import PaymentService
 from app.services.receipt_service import ReceiptService
 from app.utils.farm_time import farm_timezone, farm_today
 
@@ -607,7 +609,6 @@ class DemoFarmGenerator:
         calf = self.cows['SF-014']
         calf_born = self._day(80)
         customer_owed = {c.id: Decimal('0') for c in households}
-        coop_unpaid_from = self._day(self.today.day - 1)  # this month's deliveries are unpaid
         for day in self._history():
             # Today only has the morning milking, which is what goes out this morning.
             available = self.daily_saleable.get(day, Decimal('0'))
@@ -638,11 +639,11 @@ class DemoFarmGenerator:
 
             if day.weekday() in (2, 5):  # the hotel buys twice a week
                 hotel_litres = _money(5)
-                self._sale(hotel, day, hotel_litres, paid=day < self._day(14))
+                self._sale(hotel, day, hotel_litres)
                 available -= hotel_litres
 
             if available > 0:
-                self._sale(coop, day, _money(available), paid=day < coop_unpaid_from)
+                self._sale(coop, day, _money(available))
 
             # Households settle on Saturdays (everything up to that day).
             if day.weekday() == 5:
@@ -662,52 +663,73 @@ class DemoFarmGenerator:
         for customer in households:
             customer.account_balance = customer_owed[customer.id]
 
-        self._buyer_payments(coop, monthly=True)
-        self._buyer_payments(hotel, monthly=False)
+        self._buyer_payments(coop, hotel)
 
-    def _sale(self, buyer: Buyer, day: date, litres: Decimal, *, paid: bool) -> None:
+    def _sale(self, buyer: Buyer, day: date, litres: Decimal) -> None:
+        """A sale as the app records it: charged in full (total_cost) and unpaid until a payment is applied."""
         amount = _money(litres * buyer.agreed_rate_per_liter)
         self._add(SalesLedger(
             tenant_id=self.t, buyer_id=buyer.id, date=day, liters_sold=litres,
-            price_per_liter=buyer.agreed_rate_per_liter, total_amount=amount,
-            # total_cost holds the amount still owed (see BuyerService.allocate_payment).
-            total_cost=Decimal('0') if paid else amount, amount_paid=amount if paid else Decimal('0'),
-            payment_status=PaymentStatus.PAID.value if paid else PaymentStatus.UNPAID.value,
-            shift=MilkSession.EVENING,
+            price_per_liter=buyer.agreed_rate_per_liter, total_amount=amount, total_cost=amount,
+            amount_paid=Decimal('0'), payment_status=PaymentStatus.UNPAID.value, shift=MilkSession.EVENING,
         ))
 
-    def _buyer_payments(self, buyer: Buyer, *, monthly: bool) -> None:
-        """One payment transaction per settled period, matching the paid sales above."""
+    def _buyer_payments(self, coop: Buyer, hotel: Buyer) -> None:
+        """Buyers pay as real ones do, and each payment is applied to the oldest unpaid sales by the
+        app's own rule (BuyerService.apply_payment_to_sales):
+
+        * the cooperative pays every month on the 5th for the previous month; this month is open;
+        * the hotel pays every Sunday for that week, except that its latest payment covered only
+          three quarters of the week (one sale is left part-paid); this week is open.
+        """
         db.session.flush()
-        paid_rows = SalesLedger.query.filter_by(tenant_id=self.t, buyer_id=buyer.id,
-                                                payment_status=PaymentStatus.PAID.value).all()
-        periods: Dict[tuple, Decimal] = {}
-        for row in paid_rows:
-            key = (row.date.year, row.date.month) if monthly else row.date.isocalendar()[:2]
-            periods[key] = periods.get(key, Decimal('0')) + Decimal(row.total_amount)
-        for key, amount in sorted(periods.items()):
-            if monthly:
-                year, month = key
-                pay_day = (date(year, month, 28) + timedelta(days=8)).replace(day=5)
+        sales = SalesLedger.query.filter(SalesLedger.tenant_id == self.t,
+                                         SalesLedger.buyer_id.in_([coop.id, hotel.id])).all()
+        months: Dict[tuple, Decimal] = {}
+        weeks: Dict[tuple, Decimal] = {}
+        for row in sales:
+            if row.buyer_id == coop.id:
+                key = (row.date.year, row.date.month)
+                months[key] = months.get(key, Decimal('0')) + Decimal(row.total_cost)
             else:
-                pay_day = date.fromisocalendar(key[0], key[1], 7)
-            pay_day = min(pay_day, self._day(1))
-            self._payment(buyer=buyer, day=pay_day, amount=amount, method='Bank transfer' if monthly else 'M-Pesa')
+                key = tuple(row.date.isocalendar()[:2])
+                weeks[key] = weeks.get(key, Decimal('0')) + Decimal(row.total_cost)
+
+        payments = []  # (day, buyer, amount, method)
+        for (year, month), amount in months.items():
+            if (year, month) == (self.today.year, self.today.month):
+                continue
+            pay_day = (date(year, month, 28) + timedelta(days=8)).replace(day=5)
+            payments.append((min(pay_day, self._day(1)), coop, amount, 'Bank transfer'))
+        this_week = tuple(self.today.isocalendar()[:2])
+        settled_weeks = sorted(key for key in weeks if key < this_week)
+        for key in settled_weeks:
+            amount = weeks[key]
+            if key == settled_weeks[-1]:
+                amount = (amount * Decimal('0.75')).quantize(Decimal('1'))
+            payments.append((date.fromisocalendar(key[0], key[1], 7), hotel, amount, 'M-Pesa'))
+
+        for day, buyer, amount, method in sorted(payments, key=lambda p: (p[0], p[1].id)):
+            self._payment(buyer=buyer, day=day, amount=amount, method=method)
 
     def _payment(self, *, day: date, amount: Decimal, method: str, customer: Optional[Customer] = None,
                  buyer: Optional[Buyer] = None, hour: int = 18, minute: int = 30) -> None:
+        """A payment recorded through the app's own services, dated when it was received."""
         stamp = self._at(day, hour, minute)
-        self._add(Transaction(
+        tx = PaymentService.create_payment_transaction(
             tenant_id=self.t, farm_id=self.a.farm.id,
             customer_id=customer.id if customer else None, buyer_id=buyer.id if buyer else None,
-            transaction_type=TransactionType.PAYMENT,
             category=TransactionCategory.BUYER_PAYMENT if buyer else TransactionCategory.PAYMENT,
-            income_category=None if buyer else TransactionCategory.MILK_SALE.value,
+            income_category=None if buyer else TransactionCategory.MILK_SALE,
             amount=_money(amount), description=f'Payment from {(buyer or customer).name}',
-            payment_method=method, timestamp=stamp, recorded_by=self.a.owner.id,
-            payment_status=PaymentStatus.PAID.value, status=TransactionStatus.POSTED.value,
-            posted_at=stamp, posted_by=self.a.owner.id,
-        ))
+            payment_method=method, timestamp=stamp, posted_at=stamp, recorded_by=self.a.owner.id,
+        )
+        self.counts['transactions'] = self.counts.get('transactions', 0) + 1
+        if buyer is not None:
+            db.session.flush()
+            applied = BuyerService.apply_payment_to_sales(self.t, buyer.id, tx, tx.amount, performed_by=self.a.owner.id)
+            self.counts['payment_allocations'] = self.counts.get('payment_allocations', 0) + len(applied['allocations'])
+            self.counts['buyer_audit_logs'] = self.counts.get('buyer_audit_logs', 0) + 1
 
     # -- inventory and feed -------------------------------------------------------
     _ITEMS = [
