@@ -79,7 +79,9 @@ def create_app(config_class=Config):
         enforce_required_password_reset,
         set_tenant_context,
     )
+    from app.utils.context import check_tenant_header
     app.before_request(set_tenant_context)
+    app.before_request(check_tenant_header)
     app.before_request(enforce_demo_read_only)
     app.before_request(enforce_platform_session)
     app.before_request(enforce_required_password_reset)

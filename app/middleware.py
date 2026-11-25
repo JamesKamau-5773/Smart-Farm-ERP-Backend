@@ -5,6 +5,7 @@ from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
 from sqlalchemy import text
 from app import db
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import current_tenant_id
 
 log = logging.getLogger(__name__)
 
@@ -12,18 +13,6 @@ log = logging.getLogger(__name__)
 def enforce_page_access():
     from app.services.page_access import enforce_page_access as enforce
     return enforce()
-
-
-def _parse_tenant_pk(tenant_id_value):
-    if tenant_id_value is None:
-        return None
-    tenant_id_value = str(tenant_id_value).strip()
-    if tenant_id_value.startswith("tenant_"):
-        tenant_id_value = tenant_id_value[len("tenant_") :]
-    try:
-        return int(tenant_id_value)
-    except ValueError:
-        return None
 
 
 def _looks_like_bearer_jwt(value):
@@ -100,7 +89,7 @@ def set_tenant_context():
 
     if tenant_id:
         try:
-            tenant_pk = _parse_tenant_pk(tenant_id)
+            tenant_pk = current_tenant_id()
             if tenant_pk is not None:
                 # Set the tenant_id for the current transaction (used by RLS)
                 # Only supported/needed on PostgreSQL.
@@ -189,7 +178,7 @@ def begin_idempotent_request():
         return None
 
     key = request.headers.get('Idempotency-Key')
-    tenant_id = _parse_tenant_pk(getattr(g, 'tenant_id', None))
+    tenant_id = current_tenant_id()
     actor_id = getattr(g, 'actor_id', None)
     if not key or tenant_id is None or actor_id is None:
         return None

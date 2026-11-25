@@ -6,7 +6,7 @@ This is the current backend contract for the frontend integration.
 
 - Protected routes require `Authorization: Bearer <token>`.
 - Role parity is enabled for elevated users: `FARMER`, `ADMIN`, and `SUPER_ADMIN` are treated as equivalent for endpoint authorization.
-- Tenant and farm are read from JWT claims. The backend does not rely on `X-Tenant-ID` or `X-Farm-ID` headers for request scoping.
+- Tenant and farm are read from JWT claims (the tenant must still be the user's tenant in the database). A missing or invalid tenant is `401 UNAUTHENTICATED` with `details.reason`; an `X-Tenant-ID` header that disagrees with the token is `403 FORBIDDEN`. Headers never choose the scope.
 
 ## Mutation Semantics
 

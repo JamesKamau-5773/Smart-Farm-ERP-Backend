@@ -2,7 +2,7 @@ import hashlib
 import hmac
 from functools import wraps
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
-from flask import current_app, g, request
+from flask import current_app, request
 from app.models.user import Role
 from app.utils.api_errors import ErrorCode, error_response
 
@@ -87,21 +87,25 @@ def platform_admin_required(fn):
 
 
 def require_tenant_context(fn):
+    """The route needs the request's tenant (app/utils/context.py); otherwise 401 UNAUTHENTICATED."""
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if not getattr(g, 'tenant_id', None):
-            return error_response(ErrorCode.VALIDATION_ERROR, "Missing tenant context.", status=400)
+        from app.utils.context import require_tenant_id
+
+        require_tenant_id()
         return fn(*args, **kwargs)
 
     return wrapper
 
 
 def optional_tenant_context(fn):
+    """Like require_tenant_context, for routes that verify the token themselves."""
     @wraps(fn)
     def wrapper(*args, **kwargs):
+        from app.utils.context import require_tenant_id
+
         verify_jwt_in_request(optional=True)
-        if getattr(g, 'tenant_id', None) is None:
-            return error_response(ErrorCode.VALIDATION_ERROR, "Missing tenant context.", status=400)
+        require_tenant_id()
         return fn(*args, **kwargs)
 
     return wrapper

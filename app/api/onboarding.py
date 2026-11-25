@@ -7,15 +7,16 @@ from app.services.account_provisioning_service import AccountProvisioningService
 from app.utils.decorators import role_required
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 
 onboarding_bp = Blueprint('onboarding', __name__)
 
 
 def _request_context(data):
+    tenant_id = require_tenant_id()
     claims = get_jwt() or {}
     try:
-        tenant_id = parse_public_int_id(claims.get('tenant_id'), 'tenant_')
         actor_id = int(claims.get('sub'))
         employee_id = parse_public_int_id(data.get('employee_id') or data.get('employeeId'), 'staff_')
     except (TypeError, ValueError):

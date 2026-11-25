@@ -1,4 +1,4 @@
-from flask import current_app, g, has_app_context
+from flask import current_app
 from sqlalchemy import event
 from sqlalchemy.ext.hybrid import hybrid_property
 
@@ -134,23 +134,10 @@ class Cow(db.Model):
         self._gender = value
 
 def _resolve_default_tenant_id():
-    if has_app_context():
-        tenant_public_id = getattr(g, 'tenant_id', None)
-        if tenant_public_id:
-            try:
-                from app.utils.jwt_payload import parse_public_int_id
+    """A cow saved without a tenant gets the request's tenant, and never a guessed one."""
+    from app.utils.context import current_tenant_id
 
-                return parse_public_int_id(tenant_public_id, 'tenant_')
-            except (TypeError, ValueError):
-                pass
-
-    from app.models.tenant import Tenant
-
-    # Never the platform workspace (not a farm) or the public demo.
-    tenant = (
-        Tenant.query.filter_by(is_platform=False, is_demo=False).order_by(Tenant.id.asc()).first()
-    )
-    return tenant.id if tenant else None
+    return current_tenant_id()
 
 
 @event.listens_for(Cow, 'before_insert')
@@ -326,16 +313,12 @@ def set_medical_record_tenant(mapper, connection, target):
     if target.tenant_id is not None:
         return
 
-    if has_app_context():
-        tenant_public_id = getattr(g, 'tenant_id', None)
-        if tenant_public_id:
-            try:
-                from app.utils.jwt_payload import parse_public_int_id
+    from app.utils.context import current_tenant_id
 
-                target.tenant_id = parse_public_int_id(tenant_public_id, 'tenant_')
-                return
-            except (TypeError, ValueError):
-                pass
+    tenant_id = current_tenant_id()
+    if tenant_id is not None:
+        target.tenant_id = tenant_id
+        return
 
     cow = db.session.get(Cow, target.cow_id) if target.cow_id is not None else None
     if cow is not None:

@@ -5,8 +5,8 @@ from app import db
 from app.models.livestock import DailyTaskLog, HerdsmanRoutineTemplate
 from app.models.user import Role, User
 from app.utils.decorators import require_tenant_context
-from app.utils import get_tenant_id_from_context
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 herdsman_bp = Blueprint('herdsman', __name__)
 
@@ -29,9 +29,7 @@ def mark_task_complete(routine_id):
     except (TypeError, ValueError):
         return error_response(ErrorCode.VALIDATION_ERROR, "tenant_id and user_id must be integers", status=400)
 
-    current_tenant_id = get_tenant_id_from_context()
-    if current_tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    current_tenant_id = require_tenant_id()
 
     if tenant_id != current_tenant_id:
         return error_response(ErrorCode.FORBIDDEN, "Tenant context mismatch.", status=403)
@@ -78,9 +76,7 @@ def mark_task_complete(routine_id):
 @jwt_required()
 @require_tenant_context
 def list_routine_plans():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     routines = HerdsmanRoutineTemplate.query.filter_by(tenant_id=tenant_id).order_by(HerdsmanRoutineTemplate.display_order.asc()).all()
     return jsonify([
         {
@@ -116,9 +112,7 @@ def _routine_time(value, field: str, task_title: str):
 @jwt_required()
 @require_tenant_context
 def save_routine_plan():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     tasks_data = request.get_json()
     if not isinstance(tasks_data, list):

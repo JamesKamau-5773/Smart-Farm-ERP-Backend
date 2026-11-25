@@ -5,22 +5,10 @@ Single Responsibility: Database access and persistence for yield targets.
 """
 from app.models.livestock import AnimalYieldTarget, Cow, CowStatus
 from app import db
+from app.utils.context import tenant_scope
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from flask import has_app_context, g
-from app.utils.jwt_payload import parse_public_int_id
 
 
-def _resolve_tenant_id(tenant_id: int | None = None) -> int | None:
-    if tenant_id is not None:
-        return tenant_id
-    if has_app_context():
-        tenant_public_id = getattr(g, 'tenant_id', None)
-        if tenant_public_id:
-            try:
-                return parse_public_int_id(tenant_public_id, 'tenant_')
-            except (TypeError, ValueError):
-                return None
-    return None
 
 
 class YieldTargetRepository:
@@ -29,34 +17,31 @@ class YieldTargetRepository:
     @staticmethod
     def get_by_id(target_id: int, tenant_id: int | None = None) -> AnimalYieldTarget | None:
         """Fetch a single yield target by ID."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(id=target_id)
-        if resolved_tenant_id:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
         return query.first()
 
     @staticmethod
     def get_by_animal_id(animal_id: int, tenant_id: int | None = None) -> AnimalYieldTarget | None:
         """Fetch yield target for a specific cow."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(animal_id=animal_id)
-        if resolved_tenant_id:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
         return query.first()
 
     @staticmethod
     def get_all_active(tenant_id: int | None = None) -> list[AnimalYieldTarget]:
         """Fetch all active yield targets for tenant, joined with cow data."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(status='Active')
-        if resolved_tenant_id:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
         return query.all()
 
     @staticmethod
     def get_all_for_lactating_cows(tenant_id: int | None = None) -> list[AnimalYieldTarget]:
         """Fetch yield targets only for cows currently in LACTATING status."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
 
         # `Cow.current_status` is a plain @property (derived via CowStatusService, not a
         # DB column), so it cannot be compared in a SQL filter — `Cow.current_status == X`
@@ -70,8 +55,7 @@ class YieldTargetRepository:
             AnimalYieldTarget.status == 'Active',
             Cow.is_active == True
         )
-        if resolved_tenant_id:
-            query = query.filter(AnimalYieldTarget.tenant_id == resolved_tenant_id)
+        query = query.filter(AnimalYieldTarget.tenant_id == resolved_tenant_id)
         candidates = query.all()
         return [
             target for target in candidates
@@ -124,10 +108,9 @@ class YieldTargetRepository:
         **updates
     ) -> AnimalYieldTarget:
         """Update yield target. Supports: target_liters, times_to_feed_daily, status."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(id=target_id)
-        if resolved_tenant_id:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
 
         target = query.first()
         if not target:
@@ -156,10 +139,9 @@ class YieldTargetRepository:
     @staticmethod
     def delete(target_id: int, tenant_id: int | None = None) -> bool:
         """Delete a yield target."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(id=target_id)
-        if resolved_tenant_id:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
 
         target = query.first()
         if not target:

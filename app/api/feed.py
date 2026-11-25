@@ -1,24 +1,12 @@
 from flask import Blueprint, current_app, g, jsonify, request
-from flask_jwt_extended import jwt_required, get_jwt
+from flask_jwt_extended import jwt_required
 from app.services.feed_frequency_helper import FeedFrequencyHelper
 from app.services.yield_target_service import YieldTargetService
 from app.services.herd_feeding_plan_service import HerdFeedingPlanService
-from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 feed_bp = Blueprint('feed', __name__)
-
-
-def _get_tenant_id_from_claims():
-    """Extract and parse tenant_id from JWT claims."""
-    claims = get_jwt()
-    tenant_public_id = claims.get('tenant_id')
-    if not tenant_public_id:
-        return None
-    try:
-        return parse_public_int_id(tenant_public_id, 'tenant_')
-    except (TypeError, ValueError):
-        return None
 
 
 @feed_bp.route('/api/v1/feed/calculate-schedule', methods=['POST'])
@@ -88,9 +76,7 @@ def calculate_schedule():
 @jwt_required()
 def set_yield_target(cow_id):
     """Set or update yield target for a specific cow."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     target_liters = data.get('target_liters')
@@ -121,9 +107,7 @@ def set_yield_target(cow_id):
 @jwt_required()
 def get_yield_target(cow_id):
     """Retrieve yield target for a specific cow."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     try:
         target = YieldTargetService.get_yield_target(tenant_id=tenant_id, cow_id=cow_id)
@@ -140,9 +124,7 @@ def get_yield_target(cow_id):
 @jwt_required()
 def list_yield_targets():
     """List all active yield targets for the herd."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     try:
         targets = YieldTargetService.get_all_yield_targets(tenant_id=tenant_id)
@@ -160,9 +142,7 @@ def list_yield_targets():
 @jwt_required()
 def update_yield_target(cow_id):
     """Update specific fields of a yield target."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
 
@@ -187,9 +167,7 @@ def update_yield_target(cow_id):
 @jwt_required()
 def deactivate_yield_target(cow_id):
     """Deactivate yield target for a cow."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     try:
         result = YieldTargetService.deactivate_yield_target(tenant_id=tenant_id, cow_id=cow_id)
@@ -206,9 +184,7 @@ def deactivate_yield_target(cow_id):
 @jwt_required()
 def calculate_herd_plan_from_targets():
     """Calculate herd feeding plan from saved yield targets (LACTATING cows only)."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     milking_frequency = request.args.get('milking_frequency', type=int)
 
@@ -229,9 +205,7 @@ def calculate_herd_plan_from_targets():
 @jwt_required()
 def calculate_herd_plan_custom():
     """Calculate herd feeding plan from manually provided cow targets."""
-    tenant_id = _get_tenant_id_from_claims()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    require_tenant_id()
 
     data = request.get_json() or {}
     cow_targets = data.get('cow_targets', [])

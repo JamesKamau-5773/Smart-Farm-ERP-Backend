@@ -18,19 +18,9 @@ from app.utils.api_errors import ApiError
 from app.utils.decorators import role_required
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 hr_bp = Blueprint('hr', __name__)
-
-
-def _get_tenant_id_from_claims():
-    claims = get_jwt()
-    tenant_public_id = claims.get('tenant_id')
-    if not tenant_public_id:
-        return None
-    try:
-        return parse_public_int_id(tenant_public_id, 'tenant_')
-    except (TypeError, ValueError):
-        return None
 
 
 def _get_farm_id_from_claims():
@@ -51,9 +41,9 @@ def _actor_id():
 
 
 def _tenant_and_staff(staff_id):
-    tenant_id = _get_tenant_id_from_claims()
+    tenant_id = require_tenant_id()
     staff_pk = _parse_staff_id(staff_id)
-    if tenant_id is None or staff_pk is None:
+    if staff_pk is None:
         raise ApiError('VALIDATION_ERROR', 'Valid tenant and staff id are required.')
     return tenant_id, staff_pk
 
@@ -70,9 +60,7 @@ def _parse_staff_id(staff_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def register_staff():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     return HRService.register_employee(tenant_id, data)
@@ -83,9 +71,7 @@ def register_staff():
 @jwt_required()
 @role_required(Role.FARMER)
 def invite_staff_account(staff_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
@@ -102,9 +88,9 @@ def update_staff_page_access(staff_id):
     if str((get_jwt() or {}).get('role') or '').upper() != Role.FARMER:
         return error_response(ErrorCode.FORBIDDEN, 'Only the farm owner can change staff page access.', status=403)
 
-    tenant_id = _get_tenant_id_from_claims()
+    tenant_id = require_tenant_id()
     staff_pk = _parse_staff_id(staff_id)
-    if tenant_id is None or staff_pk is None:
+    if staff_pk is None:
         return error_response(ErrorCode.VALIDATION_ERROR, 'Valid tenant and staff id are required.', status=400)
 
     employee = EmployeeRepository.get_by_id_for_tenant(staff_pk, tenant_id)
@@ -133,9 +119,7 @@ def update_staff_page_access(staff_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def get_staff(staff_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
@@ -149,9 +133,7 @@ def get_staff(staff_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def update_staff(staff_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
@@ -171,9 +153,7 @@ def update_staff(staff_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def verify_staff_return(staff_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     staff_pk = _parse_staff_id(staff_id)
     if staff_pk is None:
@@ -193,9 +173,7 @@ def verify_staff_return(staff_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def list_staff():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     return HRService.list_employees(tenant_id)
 
@@ -204,9 +182,7 @@ def list_staff():
 @jwt_required()
 @role_required(Role.FARMER)
 def staffing_recommendations():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     employee_count = EmployeeRepository.count_active_by_tenant(tenant_id)
     return jsonify(StaffingRecommendationService.recommend(employee_count)), 200
@@ -217,9 +193,7 @@ def staffing_recommendations():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_payroll():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     return HRService.create_payroll(tenant_id, data)
@@ -229,9 +203,7 @@ def create_payroll():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_payroll_run():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     claims = get_jwt()
@@ -244,9 +216,7 @@ def create_payroll_run():
 @jwt_required()
 @role_required(Role.FARMER)
 def list_payroll_runs():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     return jsonify(PayrollRunService.list_runs(tenant_id)), 200
 
 
@@ -254,9 +224,7 @@ def list_payroll_runs():
 @jwt_required()
 @role_required(Role.FARMER)
 def get_payroll_run(run_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     return jsonify(PayrollRunService.get(tenant_id, run_id)), 200
 
 
@@ -264,9 +232,7 @@ def get_payroll_run(run_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def finalize_payroll_run(run_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     actor_id = get_jwt().get('sub')
     return jsonify(PayrollRunService.finalize(
         tenant_id,
@@ -280,9 +246,7 @@ def finalize_payroll_run(run_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def pay_payroll_run(run_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     actor_id = get_jwt().get('sub')
     data = request.get_json(silent=True) or {}
     return jsonify(PayrollRunService.pay(
@@ -299,9 +263,7 @@ def pay_payroll_run(run_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def list_payroll():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     return HRService.list_payroll(tenant_id)
 
@@ -372,9 +334,7 @@ def record_staff_advance_repayment(staff_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def payroll_run_summary():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        raise ApiError('VALIDATION_ERROR', 'Missing or invalid tenant in token.')
+    tenant_id = require_tenant_id()
     try:
         limit = min(max(int(request.args.get('limit', 24)), 1), 120)
     except (TypeError, ValueError):

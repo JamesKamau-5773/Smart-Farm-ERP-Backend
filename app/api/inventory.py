@@ -12,8 +12,9 @@ from app.services.inventory_audit_service import InventoryAuditService, item_sna
 from app.services.inventory_movement_service import LOSS_REASONS, Delivery, InventoryMovementService, Issue
 from app.services.inventory_standards_service import InventoryStandardsService
 from app.utils.decorators import require_tenant_context, role_required
-from app.utils import get_tenant_id_from_context
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
+from app.utils.pagination import page_params
 
 inventory_bp = Blueprint('inventory', __name__)
 
@@ -46,18 +47,6 @@ def _parse_movement_payload(raw_type: Optional[str]) -> Tuple[str, str]:
 
     raise ValueError(f"Unknown movement type: {raw_type}")
 
-
-def _pagination_params():
-    try:
-        page = max(int(request.args.get('page', 1)), 1)
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(request.args.get('per_page', 20))
-    except (TypeError, ValueError):
-        per_page = 20
-    per_page = min(max(per_page, 1), 200)
-    return page, per_page
 
 
 def _get_mix_share_defaults_by_mixer(tenant_id: int):
@@ -262,9 +251,7 @@ def _serialize_movement(movement):
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def deduct_inventory():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     item_id = data.get('item_id')
@@ -312,9 +299,7 @@ def deduct_inventory():
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def list_inventory_items():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     query = InventoryItem.query.filter_by(tenant_id=tenant_id)
     if (request.args.get('include_archived') or '').strip().lower() not in {'1', 'true', 'yes'}:
@@ -358,7 +343,7 @@ def list_inventory_items():
         return jsonify({'items': serialized_items}), 200
 
     # Standard pagination for list views.
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     paginated = query.paginate(page=page, per_page=per_page, error_out=False)
     page_items = paginated.items
     serialized_items = [_serialize_item(item, mix_share_defaults_by_mixer=mix_share_defaults_by_mixer, active_recipe_type=requested_recipe_type) for item in page_items]
@@ -374,9 +359,7 @@ def get_quick_restock_items():
     Returns a prioritized list of inventory items that are running low,
     suitable for a "quick select" or "restock alert" widget on the frontend.
     """
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     # 1. Fetch items where current_qty is at or below minimum_threshold (reorder_level)
     # 2. Order by how critically low they are (difference between threshold and current quantity)
@@ -398,9 +381,7 @@ def get_quick_restock_items():
 @require_tenant_context
 @role_required(Role.FARMER)
 def create_inventory_item():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     name = (data.get('name') or '').strip()
     category = (data.get('category') or '').strip()
@@ -462,9 +443,7 @@ def create_inventory_item():
 @require_tenant_context
 @role_required(Role.FARMER)
 def update_inventory_item(item_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
 
     name_for_defaults = (data.get('name') or '').strip() if 'name' in data else None
@@ -558,9 +537,7 @@ def update_inventory_item(item_id):
 @require_tenant_context
 @role_required(Role.FARMER)
 def delete_inventory_item(item_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     existing_item = InventoryRepository.get_item(item_id, tenant_id=tenant_id)
     before = item_snapshot(existing_item) if existing_item else None
     try:
@@ -581,9 +558,7 @@ def delete_inventory_item(item_id):
 @role_required(Role.FARMER)
 def apply_inventory_data_fix(item_id):
     """Applies the server-computed correction for one of the item's data warnings."""
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
     item = InventoryRepository.get_item(item_id, tenant_id=tenant_id)
     if not item:
         return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
@@ -615,9 +590,7 @@ def restore_inventory_item(item_id):
 
 
 def _set_item_active(item_id: int, is_active: bool):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
     item = InventoryRepository.set_item_active(item_id, tenant_id, is_active)
     if not item:
         return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
@@ -631,14 +604,12 @@ def _set_item_active(item_id: int, is_active: bool):
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def list_inventory_movements():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     movements = InventoryRepository.list_transactions_by_tenant(tenant_id)
     movement_type = (request.args.get('movement_type') or '').strip().upper()
     if movement_type in {'IN', 'OUT'}:
         movements = [movement for movement in movements if movement.transaction_type == movement_type]
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     total = len(movements)
     start = (page - 1) * per_page
     end = start + per_page
@@ -651,9 +622,7 @@ def list_inventory_movements():
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def create_inventory_movement():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     item_id = data.get('item_id')
     transaction_type_raw = data.get('transaction_type') or data.get('movement_type')
@@ -701,9 +670,7 @@ def create_inventory_movement():
 @require_tenant_context
 @role_required(Role.FARMER)
 def process_stock_audit(item_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     physical_count_raw = data.get('physical_count')
@@ -754,7 +721,7 @@ def process_stock_audit(item_id):
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_ingredient_standards():
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     payload = InventoryStandardsService.list_standards(tenant_id=tenant_id)
     return jsonify(payload), 200
 
@@ -764,7 +731,7 @@ def list_ingredient_standards():
 @require_tenant_context
 @role_required(Role.FARMER)
 def upsert_ingredient_standard():
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     canonical_name = (data.get('canonical_name') or data.get('name') or '').strip()
     if not canonical_name:
@@ -790,9 +757,7 @@ def upsert_ingredient_standard():
 @require_tenant_context
 @role_required(Role.FARMER)
 def backfill_ingredient_standards_to_inventory():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     payload = request.get_json(silent=True) or {}
     dry_run = bool(payload.get('dry_run', False))
@@ -818,9 +783,7 @@ def backfill_ingredient_standards_to_inventory():
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def inventory_stock_snapshot():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
     items = InventoryRepository.list_stock_snapshot(tenant_id)
     mix_share_defaults_by_mixer = _get_mix_share_defaults_by_mixer(tenant_id)
     flag = (request.args.get('flag') or '').strip().lower()
@@ -836,7 +799,7 @@ def inventory_stock_snapshot():
         rows = [row for row in rows if row['lowStock']]
     elif flag == 'critical':
         rows = [row for row in rows if row['critical']]
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     total = len(rows)
     start = (page - 1) * per_page
     end = start + per_page

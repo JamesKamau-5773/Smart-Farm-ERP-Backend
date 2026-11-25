@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from decimal import Decimal
 
 from app.models.supply import InventoryItem
+from app.utils.numbers import ZERO, to_decimal
 
 
 class FeedMixerPolicyService:
@@ -58,13 +58,6 @@ class FeedMixerPolicyService:
         'chaff',
         'pasture',
     )
-
-    @staticmethod
-    def _to_decimal(value) -> Decimal:
-        try:
-            return Decimal(str(value))
-        except Exception:
-            return Decimal('0')
 
     @staticmethod
     def _normalize(value: str | None) -> str:
@@ -194,8 +187,8 @@ class FeedMixerPolicyService:
         )
 
         defaults = {
-            cls.DAIRY_MEAL: float(cls._to_decimal(getattr(item, 'inclusion_percentage_dairy_meal', 0))),
-            cls.MAIN_MEAL: float(cls._to_decimal(getattr(item, 'inclusion_percentage_main_meal', 0))),
+            cls.DAIRY_MEAL: float(to_decimal(getattr(item, 'inclusion_percentage_dairy_meal', 0), default=ZERO)),
+            cls.MAIN_MEAL: float(to_decimal(getattr(item, 'inclusion_percentage_main_meal', 0), default=ZERO)),
         }
 
         return {

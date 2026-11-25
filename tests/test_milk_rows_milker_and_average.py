@@ -16,7 +16,7 @@ class MilkRowPeopleTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER, name='Wanjiru')
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         self.milker = Employee(tenant_id=self.tenant.id, full_name='Otieno', hire_date=date(2026, 1, 1),
                                base_salary=10000)
         db.session.add_all([self.cow, self.milker])
@@ -77,7 +77,7 @@ class MilkersListTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.herdsman = self.create_user(username='herdsman', password='password', role=Role.FARM_HAND)
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         hired = date(2026, 1, 1)
         self.me = Employee(tenant_id=self.tenant.id, user_id=self.herdsman.id, full_name='Kamau',
                            role='Herdsman', hire_date=hired, base_salary=12000)
@@ -126,7 +126,7 @@ class _MilkAverageBase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
         self.client.post('/api/auth/login', data=json.dumps({'username': 'farmer', 'password': 'password'}),

@@ -7,6 +7,7 @@ from decimal import Decimal
 from flask import jsonify
 
 from app import db
+from app.utils.datetimes import parse_iso_date
 from app.services.audit_service import record_audit
 from app.repositories.hr_repo import EmployeeRepository, PayrollRepository
 from app.services.employee_advance_service import EmployeeAdvanceService
@@ -14,17 +15,10 @@ from app.services.employee_status_policy import EmployeeStatusPolicy
 from app.services.hr_serializers import EmployeeSerializer, PayrollRecordSerializer
 from app.utils.clock import farm_today, utc_now
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.numbers import to_decimal
 
 
 class HRService:
-    @staticmethod
-    def _to_decimal(value):
-        if value is None:
-            return Decimal('0')
-        if isinstance(value, Decimal):
-            return value
-        return Decimal(str(value))
-
     @staticmethod
     def _parse_date(value, field_name: str, *, required: bool = False):
         if value in (None, ''):
@@ -32,7 +26,7 @@ class HRService:
                 raise ValueError(f'{field_name} is required.')
             return None
         try:
-            return date.fromisoformat(str(value))
+            return parse_iso_date(value)
         except (TypeError, ValueError):
             raise ValueError(f'{field_name} must be in YYYY-MM-DD format.')
 
@@ -109,8 +103,8 @@ class HRService:
         unpaid_leave_days_this_month = data.get('unpaid_leave_days_this_month', data.get('unpaidLeaveDaysThisMonth', 0))
 
         try:
-            loan_balance = HRService._to_decimal(loan_balance)
-            monthly_deduction = HRService._to_decimal(monthly_deduction)
+            loan_balance = to_decimal(loan_balance)
+            monthly_deduction = to_decimal(monthly_deduction)
             unpaid_leave_days_this_month = HRService._parse_int(unpaid_leave_days_this_month, 'unpaid_leave_days_this_month', minimum=0) or 0
             if loan_balance < 0 or monthly_deduction < 0:
                 return error_response(ErrorCode.VALIDATION_ERROR, 'loan_balance and monthly_deduction cannot be negative.', status=400)
@@ -203,7 +197,7 @@ class HRService:
 
         if 'base_salary' in data or 'baseSalary' in data:
             try:
-                base_salary = HRService._to_decimal(data.get('base_salary', data.get('baseSalary')))
+                base_salary = to_decimal(data.get('base_salary', data.get('baseSalary')))
                 if base_salary < 0:
                     return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', status=400)
                 employee.base_salary = base_salary
@@ -213,10 +207,10 @@ class HRService:
         if 'loan_balance' in data or 'loanBalance' in data:
             # Sending the unchanged balance is fine; changing it here would race with concurrent advances.
             try:
-                loan_balance = HRService._to_decimal(data.get('loan_balance', data.get('loanBalance')))
+                loan_balance = to_decimal(data.get('loan_balance', data.get('loanBalance')))
             except (TypeError, ValueError, ArithmeticError):
                 return error_response(ErrorCode.VALIDATION_ERROR, 'loan_balance must be numeric.', status=400)
-            if loan_balance != HRService._to_decimal(employee.loan_balance):
+            if loan_balance != to_decimal(employee.loan_balance):
                 return error_response(ErrorCode.BALANCE_CHANGE_REQUIRES_ADVANCE, 'Change the advance balance by issuing an advance or recording a repayment.', status=400)
 
         if 'statutory_deductions_enabled' in data or 'statutoryDeductionsEnabled' in data:
@@ -224,7 +218,7 @@ class HRService:
 
         if 'monthly_deduction' in data or 'monthlyDeduction' in data:
             try:
-                monthly_deduction = HRService._to_decimal(data.get('monthly_deduction', data.get('monthlyDeduction')))
+                monthly_deduction = to_decimal(data.get('monthly_deduction', data.get('monthlyDeduction')))
                 if monthly_deduction < 0:
                     return error_response(ErrorCode.VALIDATION_ERROR, 'monthly_deduction cannot be negative.', status=400)
                 employee.monthly_deduction = monthly_deduction
@@ -378,14 +372,14 @@ class HRService:
             return error_response(ErrorCode.CONFLICT, 'Payroll already exists for this employee and period.', status=409)
 
         try:
-            bonuses = HRService._to_decimal(data.get('bonuses', 0))
-            deductions = HRService._to_decimal(data.get('deductions', 0))
+            bonuses = to_decimal(data.get('bonuses', 0))
+            deductions = to_decimal(data.get('deductions', 0))
             if bonuses < 0 or deductions < 0:
                 return error_response(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions cannot be negative.', status=400)
         except (TypeError, ValueError, ArithmeticError):
             return error_response(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions must be numeric.', status=400)
 
-        base_salary = HRService._to_decimal(data.get('base_salary', employee.base_salary))
+        base_salary = to_decimal(data.get('base_salary', employee.base_salary))
         if base_salary < 0:
             return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', status=400)
 

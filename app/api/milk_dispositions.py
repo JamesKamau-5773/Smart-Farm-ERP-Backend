@@ -1,7 +1,7 @@
 from decimal import Decimal
 
-from flask import Blueprint, g, jsonify, request
-from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
+from flask import Blueprint, jsonify, request
+from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.models.user import Role
 from app.services.milk_disposition_service import (
@@ -10,28 +10,18 @@ from app.services.milk_disposition_service import (
     MilkDispositionValidationError,
 )
 from app.utils.decorators import role_required
-from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 
 milk_dispositions_bp = Blueprint('milk_dispositions', __name__)
-
-
-def _tenant_id():
-    value = getattr(g, 'tenant_id', None) or (get_jwt() or {}).get('tenant_id')
-    try:
-        return parse_public_int_id(str(value), 'tenant_')
-    except (TypeError, ValueError):
-        return None
 
 
 @milk_dispositions_bp.route('/api/production/milk-dispositions', methods=['POST'])
 @jwt_required()
 @role_required(Role.FARM_HAND, Role.FARMER)
 def create_milk_disposition():
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     try:
         payload = MilkDispositionService.record_calf_feeding(
             tenant_id=tenant_id,
@@ -49,9 +39,7 @@ def create_milk_disposition():
 @jwt_required()
 @role_required(Role.FARM_HAND, Role.FARMER)
 def list_milk_dispositions():
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     try:
         items = MilkDispositionService.list_dispositions(
             tenant_id=tenant_id,

@@ -7,7 +7,7 @@ URL prefix: /api/v1/genetics
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
-from flask_jwt_extended import get_jwt, jwt_required
+from flask_jwt_extended import jwt_required
 
 from app.models.genetics import GeneticProfile, GeneticTraitScore
 from app.models.user import Role
@@ -17,8 +17,8 @@ from app.services.genetic_projection_service import GeneticProjectionService
 from app.services.genetic_reliability_service import GeneticReliabilityService
 from app.tasks.genetic_tasks import recalculate_genetic_reliability
 from app.utils.decorators import require_tenant_context, role_required
-from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 genetics_bp = Blueprint('genetics', __name__)
 
@@ -26,21 +26,6 @@ genetics_bp = Blueprint('genetics', __name__)
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _tenant_id() -> int | None:
-    claims = get_jwt()
-    raw = claims.get('tenant_id')
-    if not raw:
-        return None
-    try:
-        return parse_public_int_id(raw, 'tenant_')
-    except (TypeError, ValueError):
-        return None
-
-
-def _bad_tenant():
-    return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
-
 
 # ---------------------------------------------------------------------------
 # GET /api/v1/genetics/traits
@@ -70,9 +55,7 @@ def list_trait_definitions():
 @jwt_required()
 @require_tenant_context
 def get_animal_profile(cow_id: int):
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return _bad_tenant()
+    tenant_id = require_tenant_id()
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
@@ -106,9 +89,7 @@ def get_animal_profile(cow_id: int):
 @require_tenant_context
 @role_required(Role.FARMER)
 def upsert_animal_profile(cow_id: int):
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return _bad_tenant()
+    tenant_id = require_tenant_id()
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
@@ -190,9 +171,7 @@ def upsert_animal_profile(cow_id: int):
 @require_tenant_context
 @role_required(Role.FARMER)
 def project_calf_scores(calf_cow_id: int):
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return _bad_tenant()
+    tenant_id = require_tenant_id()
 
     calf = CowRepository.get_by_id(calf_cow_id, tenant_id)
     if not calf:
@@ -241,9 +220,7 @@ def project_calf_scores(calf_cow_id: int):
 @require_tenant_context
 @role_required(Role.FARMER)
 def recalculate_reliability(cow_id: int):
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return _bad_tenant()
+    tenant_id = require_tenant_id()
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:
@@ -264,9 +241,7 @@ def recalculate_reliability(cow_id: int):
 @require_tenant_context
 @role_required(Role.FARMER)
 def recalculate_reliability_async(cow_id: int):
-    tenant_id = _tenant_id()
-    if tenant_id is None:
-        return _bad_tenant()
+    tenant_id = require_tenant_id()
 
     cow = CowRepository.get_by_id(cow_id, tenant_id)
     if not cow:

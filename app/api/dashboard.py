@@ -1,7 +1,7 @@
 from decimal import Decimal
 
-from flask import Blueprint, request, jsonify, current_app, g
-from flask_jwt_extended import jwt_required, get_jwt
+from flask import Blueprint, jsonify, current_app
+from flask_jwt_extended import jwt_required
 from sqlalchemy import func
 
 from app import db
@@ -9,61 +9,17 @@ from app.services.finance_service import FinanceService
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog
 from app.models.livestock import Cow
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
-from app.utils.jwt_payload import parse_public_int_id
 from app.utils.clock import farm_day_bounds, farm_today
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 dashboard_bp = Blueprint('dashboard', __name__)
-
-
-def _parse_tenant_header(value):
-    if not value:
-        return None
-
-    try:
-        return parse_public_int_id(value, 'tenant_')
-    except (TypeError, ValueError, AttributeError):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-
-
-def _get_current_tenant_id():
-    claims = get_jwt() or {}
-    candidates = [
-        getattr(g, 'tenant_id', None),
-        claims.get('tenant_id'),
-    ]
-
-    for candidate in candidates:
-        parsed = _parse_tenant_header(candidate)
-        if parsed is not None:
-            return parsed
-    return None
-
-
-def _resolve_tenant_id_from_context_or_header():
-    tenant_id = _get_current_tenant_id()
-    if tenant_id is None:
-        return None, error_response(ErrorCode.FORBIDDEN, "Missing or invalid tenant context.", status=403)
-
-    header_tenant_id = _parse_tenant_header(request.headers.get('X-Tenant-ID'))
-    if request.headers.get('X-Tenant-ID') and header_tenant_id is None:
-        return None, error_response(ErrorCode.VALIDATION_ERROR, "Invalid X-Tenant-ID header.", status=400)
-
-    if header_tenant_id is not None and header_tenant_id != tenant_id:
-        return None, error_response(ErrorCode.FORBIDDEN, "Tenant context mismatch.", status=403)
-
-    return tenant_id, None
 
 
 @dashboard_bp.route('/api/v1/dashboard/summary', methods=['GET'])
 @jwt_required()
 def get_command_center_summary():
-    tenant_id, tenant_error = _resolve_tenant_id_from_context_or_header()
-    if tenant_error:
-        return tenant_error
+    tenant_id = require_tenant_id()
 
     try:
         # Delegate financial calculations to the single source of truth, FinanceService.
@@ -89,9 +45,7 @@ def get_command_center_summary():
 # Served at /api/production/summary by operations_alias (registered first) and at /api/dashboard below.
 @jwt_required()
 def get_production_summary():
-    tenant_id, tenant_error = _resolve_tenant_id_from_context_or_header()
-    if tenant_error:
-        return tenant_error
+    tenant_id = require_tenant_id()
 
     # Delegate financial calculations to the single source of truth.
     financial_summary = FinanceService.get_daily_financial_summary(tenant_id)

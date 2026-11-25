@@ -31,10 +31,10 @@ from app.services.period_resolver import bucket_keys
 from app.services.period_totals_serializer import one_dp
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
-from app.utils import get_tenant_id_from_context
 from app.utils.decorators import role_required
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 
 finance_bp = Blueprint('finance', __name__)
@@ -161,9 +161,7 @@ def _serialize_transaction(transaction_tuple) -> dict:
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_customers():
     """Returns a paginated list of all customers for the tenant."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     customers = db.session.query(Customer).filter_by(tenant_id=tenant_id).order_by(Customer.name).all()
     items = [_serialize_customer(c) for c in customers]
@@ -184,9 +182,7 @@ def get_customers():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_customer(customer_id):
     """Returns a single customer by their ID."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     customer = db.session.query(Customer).filter_by(id=customer_id, tenant_id=tenant_id).first()
     if not customer:
@@ -200,9 +196,7 @@ def get_customer(customer_id):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_buyers():
     """Returns active buyers for the current tenant."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     buyers = db.session.query(Buyer).filter_by(tenant_id=tenant_id, is_active=True).order_by(Buyer.name).all()
     return jsonify([BuyerService.serialize_buyer(buyer) for buyer in buyers]), 200
@@ -213,9 +207,7 @@ def get_buyers():
 @role_required(Role.FARMER)
 def record_customer_payment(customer_id):
     """Records cash received separately from milk sales and delivery corrections."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     income_category = None
@@ -267,9 +259,7 @@ def record_customer_payment(customer_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def record_buyer_payment(buyer_id):
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     try:
         result = BuyerService.allocate_payment(
@@ -304,9 +294,7 @@ def record_buyer_payment(buyer_id):
 @role_required(Role.FARMER)
 def update_customer(customer_id):
     """Updates a customer's details."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     customer = CustomerService.get_for_tenant(tenant_id, customer_id)
 
@@ -332,9 +320,7 @@ def update_customer(customer_id):
 @role_required(Role.FARMER)
 def delete_customer(customer_id):
     """Deletes a customer with no history (BR-007); otherwise 409 CUSTOMER_HAS_HISTORY / CUSTOMER_HAS_BALANCE."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
     return jsonify(CustomerService.delete(tenant_id, customer_id)), 200
 
 
@@ -343,9 +329,7 @@ def delete_customer(customer_id):
 @role_required(Role.FARMER)
 def create_buyer():
     """Creates a buyer. Accepts the frontend aliases rate_per_liter and type."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json(silent=True) or {}
     try:
         buyer = BuyerService.create_buyer(
@@ -375,9 +359,7 @@ def create_buyer():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_buyer(buyer_id):
     """One buyer of this tenant (archived ones too), in the same shape as GET /buyers."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
     return jsonify(BuyerService.serialize_buyer(BuyerService.get_for_tenant(tenant_id, buyer_id))), 200
 
 
@@ -400,9 +382,7 @@ _BUYER_UPDATE_ALIASES = {
 @role_required(Role.FARMER)
 def update_buyer(buyer_id):
     """Updates a buyer's details. Balances and payment status come from the ledger, never the client."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
         return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
@@ -432,9 +412,7 @@ def update_buyer(buyer_id):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_deliveries():
     """Returns a list of deliveries, optionally filtered by customer_id."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     customer_id = request.args.get('customer_id', type=int)
     if not customer_id:
@@ -560,9 +538,7 @@ def get_ledger():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def create_ledger_entry():
     """Records money entering or leaving the farm."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     try:
@@ -733,9 +709,7 @@ def create_ledger_entry():
 @role_required(Role.FARMER)
 def void_and_replace_expense_transaction(transaction_id):
     """Correct an income or expense entry (category, cost class, amount) without deleting the posted record."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     replacement_data = data.get('replacement')
@@ -783,7 +757,7 @@ def ledger_categories():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def upload_transaction_attachment(transaction_id):
     attachment = TransactionAttachmentService.upload(
-        get_tenant_id_from_context(), transaction_id, request.files.get('file'), uploaded_by=int(get_jwt_identity()),
+        require_tenant_id(), transaction_id, request.files.get('file'), uploaded_by=int(get_jwt_identity()),
     )
     return jsonify(TransactionAttachmentSerializer.serialize(attachment)), 201
 
@@ -792,7 +766,7 @@ def upload_transaction_attachment(transaction_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def download_transaction_attachment(transaction_id, attachment_id):
-    attachment, content = TransactionAttachmentService.open(get_tenant_id_from_context(), transaction_id, attachment_id)
+    attachment, content = TransactionAttachmentService.open(require_tenant_id(), transaction_id, attachment_id)
     response = send_file(
         io.BytesIO(content), mimetype=attachment.content_type,
         download_name=attachment.original_filename or os.path.basename(attachment.stored_path),
@@ -806,7 +780,7 @@ def download_transaction_attachment(transaction_id, attachment_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def issue_transaction_receipt(transaction_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     transaction = Transaction.query.filter_by(id=transaction_id, tenant_id=tenant_id).first()
     if not transaction:
         return error_response(ErrorCode.NOT_FOUND, 'Transaction not found.', status=404)
@@ -834,7 +808,7 @@ def issue_transaction_receipt(transaction_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_receipt(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
@@ -847,7 +821,7 @@ def get_receipt(receipt_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def download_receipt_pdf(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
@@ -869,7 +843,7 @@ def download_receipt_pdf(receipt_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def void_receipt(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
@@ -891,7 +865,7 @@ def void_receipt(receipt_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def get_receipt_audit(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
@@ -911,9 +885,7 @@ def get_receipt_audit(receipt_id):
 @role_required(Role.FARMER)
 def create_customer():
     """Creates a new customer record."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json()
     if not data:
@@ -956,9 +928,7 @@ def create_customer():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def create_delivery():
     """Creates a new delivery record, updates customer balance, and logs a transaction."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     current_user_id = get_jwt_identity()
 
@@ -1052,9 +1022,7 @@ def create_delivery():
 @role_required(Role.FARMER)
 def update_delivery(delivery_id):
     """Updates an existing delivery record and adjusts financial records accordingly."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     current_user_id = get_jwt_identity()
     data = request.get_json()
@@ -1148,9 +1116,7 @@ def update_delivery(delivery_id):
 @role_required(Role.FARMER)
 def delete_delivery(delivery_id):
     """Deletes a delivery record and reverses the financial impact."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    tenant_id = require_tenant_id()
 
     current_user_id = get_jwt_identity()
 

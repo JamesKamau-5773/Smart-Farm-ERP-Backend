@@ -1,21 +1,22 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 from sqlalchemy import func
 
 from app import db
+from app.utils.datetimes import parse_iso_date
 from app.models.farm import Farm
 from app.models.finance import Buyer, CostClass, Customer, Delivery, SalesLedger, Transaction, TransactionStatus, TransactionType
 from app.models.supply import MilkLog
 from app.models.user import Role
 from app.services.animal_economics_service import AnimalEconomicsService
-from app.utils import get_tenant_id_from_context
 from app.utils.decorators import require_tenant_context, role_required
 from app.utils.clock import farm_today, local_date_sql
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 reports_bp = Blueprint('reports', __name__)
 
@@ -26,8 +27,8 @@ def _parse_date_param(param_name: str, default: date) -> date:
     if not raw:
         return default
     try:
-        # Handles both 'YYYY-MM-DD' and full ISO 'YYYY-MM-DDTHH:MM:SS'
-        return datetime.fromisoformat(raw.split('T')[0]).date()
+        # Accepts 'YYYY-MM-DD' and a full ISO date-time; an unreadable value falls back to the default.
+        return parse_iso_date(raw, allow_time=True)
     except (ValueError, TypeError):
         return default
 
@@ -307,9 +308,7 @@ def milk_inventory_report():
     """
     Provides a historical report of milk produced vs. sold over a date range.
     """
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=29))
@@ -383,9 +382,7 @@ def milk_inventory_report():
 @role_required(Role.FARMER, Role.FARM_MANAGER, Role.ADMIN)
 def dairy_unit_economics_report():
     """Returns tenant-scoped dairy CAC/LTV/unit economics metrics for a date range."""
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
@@ -418,9 +415,7 @@ def dairy_unit_economics_by_farm_report():
     Note: financial and milk sales tables are currently tenant-scoped, so per-farm
     attribution is a mirrored tenant metric until farm_id is added to source tables.
     """
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
@@ -520,9 +515,7 @@ def dairy_unit_economics_calculator():
 @role_required(Role.FARMER, Role.FARM_MANAGER, Role.ADMIN)
 def animal_economics_report(cow_id: int):
     """Returns lifecycle economics for one animal without altering customer metrics."""
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         report = AnimalEconomicsService().get_animal_economics(tenant_id=tenant_id, cow_id=cow_id)
@@ -538,9 +531,7 @@ def animal_economics_report(cow_id: int):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_buyer_performance():
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant context.', status=400)
+    tenant_id = require_tenant_id()
 
     buyer_id_raw = request.args.get('buyer_id')
     if not buyer_id_raw:

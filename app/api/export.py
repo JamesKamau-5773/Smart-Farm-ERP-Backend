@@ -9,9 +9,9 @@ from weasyprint import HTML
 from app.models.user import Role
 from app.services.export_service import AnimalPassportService
 from app.utils.decorators import require_tenant_context, role_required
-from app.utils import get_tenant_id_from_context
 from app.utils.brand_assets import logo_data_uri
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 export_bp = Blueprint('export', __name__)
 
@@ -21,9 +21,7 @@ export_bp = Blueprint('export', __name__)
 @require_tenant_context
 @role_required(Role.FARMER, Role.VET)
 def export_animal_passport(animal_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant context.", status=400)
+    tenant_id = require_tenant_id()
 
     passport_context = AnimalPassportService.build_passport_context(animal_id=animal_id, tenant_id=tenant_id)
     if passport_context is None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from flask import Blueprint, request, jsonify, g, current_app, Response
-from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.services.livestock_service import LivestockService
 from app.services.production_service import ProductionService
 from app.services.breeding_service import BreedingService
@@ -20,7 +20,6 @@ from datetime import datetime, time as dt_time, timezone, timedelta
 from decimal import Decimal
 import time
 from app.utils.decorators import role_required
-from app.utils.jwt_payload import parse_public_int_id
 from app.models.user import Role, User
 from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticTraitScore
 from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
@@ -35,26 +34,16 @@ from app.services.period_resolver import bucket_keys
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
+from app.utils.context import require_tenant_id
+from app.utils.pagination import page_params
 
 operations_bp = Blueprint('operations', __name__)
 operations_alias_bp = Blueprint('operations_alias', __name__)
 
 
-def _pagination_params():
-    try:
-        page = max(int(request.args.get('page', 1)), 1)
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(request.args.get('per_page', 20))
-    except (TypeError, ValueError):
-        per_page = 20
-    per_page = min(max(per_page, 1), 200)
-    return page, per_page
-
 
 def _paginate_query(query):
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     paginated = query.paginate(page=page, per_page=per_page, error_out=False)
     return paginated
 
@@ -64,11 +53,6 @@ def _age_months(dob):
         return None
     today = farm_today()
     return max((today.year - dob.year) * 12 + (today.month - dob.month), 0)
-
-
-def _get_tenant_id_from_claims():
-    scope = _get_request_scope()
-    return scope['tenant_id']
 
 
 def _resolve_cow_by_identifier(animal_identifier, tenant_id):
@@ -96,28 +80,6 @@ def _serialize_dam_summary(dam_id, tenant_id):
     if not dam:
         return None
     return {'id': dam.id, 'tag_number': dam.tag_number, 'name': dam.name}
-
-
-def _parse_public_or_int(value, prefix):
-    if value is None:
-        return None
-    try:
-        return parse_public_int_id(value, prefix)
-    except (TypeError, ValueError, AttributeError):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-
-
-def _get_request_scope():
-    claims = get_jwt() or {}
-    tenant_raw = getattr(g, 'tenant_id', None) or claims.get('tenant_id')
-    farm_raw = getattr(g, 'farm_id', None) or claims.get('farm_id')
-    return {
-        'tenant_id': _parse_public_or_int(tenant_raw, 'tenant_'),
-        'farm_id': _parse_public_or_int(farm_raw, 'farm_'),
-    }
 
 
 def _milk_log_status(log):
@@ -383,9 +345,7 @@ def _serialize_animal_event(event):
 @role_required(Role.FARM_HAND, Role.FARMER) # Only Farm Hands and Farmer log the daily yield
 def log_milk(cow_id_or_tag):
     user_id = get_jwt_identity() # This is the user ID, not the cow ID
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json()
 
@@ -426,9 +386,7 @@ def log_milk(cow_id_or_tag):
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def add_semen_inventory():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     return BreedingService.add_semen_inventory(tenant_id, data)
@@ -438,9 +396,7 @@ def add_semen_inventory():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
 def list_semen_inventory():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     return BreedingService.list_semen_inventory(tenant_id)
 
@@ -449,9 +405,7 @@ def list_semen_inventory():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def log_insemination():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     user_id = getattr(g, 'actor_id', None)
@@ -482,9 +436,7 @@ def list_insemination_logs():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def update_insemination_log(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     return BreedingService.update_insemination(tenant_id, log_id, request.get_json() or {})
 
@@ -493,9 +445,7 @@ def update_insemination_log(log_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def upload_breeding_certificate(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     file_storage = request.files.get('file') or request.files.get('certificate')
     return BreedingService.attach_certificate_image(tenant_id, log_id, file_storage)
@@ -505,9 +455,7 @@ def upload_breeding_certificate(log_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def update_insemination_status(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     return BreedingService.update_breeding_status(tenant_id, log_id, data)
@@ -517,9 +465,7 @@ def update_insemination_status(log_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def get_bull_performance_summary():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token.", status=400)
+    tenant_id = require_tenant_id()
 
     return BreedingService.bull_performance_summary(tenant_id)
 
@@ -528,9 +474,7 @@ def get_bull_performance_summary():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_herd():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     status = request.args.get('status')
     search = (request.args.get('q') or '').strip()
     # Allow clients to request inactive animals if needed for archival views.
@@ -615,9 +559,7 @@ def list_herd():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_herd_member():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     tag_number = (
@@ -709,9 +651,7 @@ def create_herd_member():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def get_herd_member(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
@@ -750,9 +690,7 @@ def get_herd_member(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER)
 def update_herd_member(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
@@ -848,9 +786,7 @@ def update_herd_member(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER)
 def upload_animal_photo(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
@@ -877,9 +813,7 @@ def upload_animal_photo(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER)
 def remove_animal_photo(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
@@ -901,9 +835,7 @@ def get_herd_genetic_progress():
     Each point is grouped by the daughter's birth year and only includes pairs
     where both animals have a milk_volume trait score.
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         mother = aliased(Cow)
@@ -977,9 +909,7 @@ def get_herd_genetic_progress():
 @jwt_required()
 @role_required(Role.FARMER)
 def delete_herd_member(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
@@ -1003,9 +933,7 @@ def delete_herd_member(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def animal_milk_history(cow_id_or_tag):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     cow = _resolve_cow_by_identifier(cow_id_or_tag, tenant_id)
     if not cow:
         return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
@@ -1074,9 +1002,7 @@ def animal_milk_history(cow_id_or_tag):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def animal_events(animal_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     cow = _resolve_cow_by_identifier(animal_id, tenant_id)
     if not cow:
         return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
@@ -1162,9 +1088,7 @@ def animal_events(animal_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def log_animal_calving(animal_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json(silent=True) or {}
     created_by = get_jwt_identity()
@@ -1191,9 +1115,7 @@ def log_animal_calving(animal_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def production_yield_legacy(log_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     if request.method == 'GET' and log_id is None:
         scope = FarmScope.from_request()
@@ -1364,9 +1286,7 @@ def production_yield_legacy(log_id=None):
 @operations_bp.route('/api/production/yield/<int:log_id>/verify', methods=['PATCH'])
 @jwt_required()
 def verify_production_yield(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     if not _user_can_verify_yield():
         return error_response(ErrorCode.FORBIDDEN, 'Forbidden.', status=403)
@@ -1405,9 +1325,7 @@ def verify_production_yield(log_id):
 def production_summary_alias():
     if 'period' in request.args:
         return production_period_summary()
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     today = farm_today()
     start_of_day, next_day = farm_day_bounds(today)
@@ -1546,9 +1464,7 @@ def list_milkers():
     what the picker needs: no pay, ID or contact details. ``is_me`` marks the caller's own
     employee record, the picker's natural default.
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     try:
         me = int(get_jwt_identity())
     except (TypeError, ValueError):
@@ -1578,9 +1494,7 @@ def list_milkers():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_milk_drop_alerts():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     query = MilkDropAlert.query.filter_by(tenant_id=tenant_id)
     status = request.args.get('status')
     if status:
@@ -1614,9 +1528,7 @@ def list_milk_drop_alerts():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def investigate_milk_drop_alert(alert_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     alert = MilkDropAlert.query.filter_by(id=alert_id, tenant_id=tenant_id).first()
     if not alert:
         return error_response(ErrorCode.NOT_FOUND, 'Milk-drop alert not found.', status=404)
@@ -1640,9 +1552,7 @@ def investigate_milk_drop_alert(alert_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def breeding_alias_list():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     from app.models.livestock import BreedingLog
     query = BreedingLog.query.filter_by(tenant_id=tenant_id)
     status = request.args.get('status')
@@ -1682,9 +1592,7 @@ def breeding_alias_list():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def breeding_alias_create():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     return BreedingService.log_insemination(tenant_id, data)
 
@@ -1693,9 +1601,7 @@ def breeding_alias_create():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def breeding_alias_update(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     return BreedingService.update_breeding_status(tenant_id, log_id, data)
 
@@ -1705,9 +1611,7 @@ def breeding_alias_update(log_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_lab_or_clerk_entries():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     query = MilkLog.query.filter_by(tenant_id=tenant_id).order_by(MilkLog.timestamp.desc(), MilkLog.id.desc())
     paginated = _paginate_query(query)
     rows = [
@@ -1737,7 +1641,7 @@ def create_lab_or_clerk_entry():
     if not cow_identifier or amount is None or not session:
         return error_response(ErrorCode.VALIDATION_ERROR, 'cow_id, amount, and session are required.', status=400)
     user_id = get_jwt_identity()
-    tenant_id = _get_tenant_id_from_claims()
+    tenant_id = require_tenant_id()
     cow = _resolve_cow_by_identifier(cow_identifier, tenant_id)
     if not cow:
         return error_response(ErrorCode.NOT_FOUND, 'Cow not found.', status=404)

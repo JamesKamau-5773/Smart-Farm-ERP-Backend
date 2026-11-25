@@ -14,7 +14,7 @@ class BreedingTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
-        self.cow = Cow(tag_number='COWBR001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COWBR001', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
 
@@ -495,7 +495,7 @@ class BreedingTestCase(BaseTestCase):
         self._login()
 
         with self.client:
-            named_cow = Cow(tag_number='COWBR009', name='Bella', date_of_birth=date(2022, 2, 2))
+            named_cow = Cow(tenant_id=self.tenant.id, tag_number='COWBR009', name='Bella', date_of_birth=date(2022, 2, 2))
             db.session.add(named_cow)
             db.session.commit()
 

@@ -132,3 +132,28 @@ that changed:
 | Update buyer, bad rate, 400 | `Invalid agreed_rate_per_liter: <Python error text>` | `agreed_rate_per_liter must be a positive number.` |
 
 Codes are unchanged, so translations keyed by code keep working.
+
+## B3. One tenant check
+
+Every route reads the farm workspace (tenant) the same way: from the session token, in the form
+the backend issues (`tenant_<n>`), and only while the signed-in user still belongs to it.
+
+- **Missing or invalid tenant: one response everywhere.** Before, the same situation answered
+  `400 VALIDATION_ERROR` with one of "Missing or invalid tenant in token.", "Missing or invalid
+  tenant context.", "Tenant context is missing." or "Missing tenant context." (and `403` on the
+  dashboard summary). Now it is always:
+
+  ```json
+  { "code": "UNAUTHENTICATED", "error": "Missing or invalid tenant in token.", "details": { "reason": "tenant_missing" } }
+  ```
+
+  `details.reason` is `tenant_missing`, `tenant_invalid` or `tenant_changed` (the user was moved
+  to another workspace after signing in). Treat it like the other `401`s: the session has ended.
+  Sessions the backend issues always carry a valid tenant, so this only happens to a stale or
+  tampered session.
+- **`X-Tenant-ID` that disagrees with the session: `403 FORBIDDEN` "Tenant context mismatch." on
+  every route** (before: the dashboard summary only). An unreadable value is `400 VALIDATION_ERROR`
+  "Invalid X-Tenant-ID header.". The frontend sends the session's own `tenant_id`, so nothing
+  changes for it; after switching account, update the header before the next request.
+- Routes that used to find nothing for a token without a tenant (for example a ledger entry's
+  attachments, the inventory standards list) now answer the `401` above.

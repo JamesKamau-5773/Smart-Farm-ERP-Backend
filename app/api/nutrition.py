@@ -1,7 +1,7 @@
 from __future__ import annotations
 import math
 from flask import Blueprint, current_app, jsonify, request
-from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
+from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.models.user import Role
 from app.services.nutrition_service import NutritionService
@@ -15,13 +15,13 @@ from app.services.feed_planning_audit_service import FeedPlanningAuditService
 from app.services.feeding_instruction_service import FeedingInstructionService
 from app.services.ingredient_data_quality_service import IngredientDataQualityService
 from app.utils.decorators import role_required
-from app.utils.jwt_payload import parse_public_int_id
 from app.models.supply import FeedRecipe, RecipeIngredient, Ingredient, FarmMeasurementUnit, InventoryItem
 from app.repositories.supply_repo import InventoryRepository
 from app import db
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 """
 Nutrition API Contracts
@@ -94,17 +94,6 @@ GET /api/v1/nutrition/analytics/active-batch-roi-trend-weekly?saleable_only=true
 
 nutrition_bp = Blueprint('nutrition', __name__, url_prefix='/api/v1/nutrition')
 nutrition_alias_bp = Blueprint('nutrition_alias', __name__)
-
-
-def _get_tenant_id_from_claims():
-    claims = get_jwt()
-    tenant_public_id = claims.get('tenant_id')
-    if not tenant_public_id:
-        return None
-    try:
-        return parse_public_int_id(tenant_public_id, 'tenant_')
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_bool_query(value: str | None, *, default: bool = False) -> bool:
@@ -224,9 +213,7 @@ def _resolve_recipe_type(*, tenant_id: int, ingredient_ids: list[int], feeding_g
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def process_and_save_batch():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     user_id_raw = get_jwt_identity()
     try:
@@ -245,9 +232,7 @@ def process_and_save_batch():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def get_batch_consumption_status(batch_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     return NutritionService.get_batch_consumption_status(tenant_id=tenant_id, batch_id=batch_id)
 
@@ -256,9 +241,7 @@ def get_batch_consumption_status(batch_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def record_batch_consumption_event(batch_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     user_id_raw = get_jwt_identity()
     try:
@@ -282,9 +265,7 @@ def record_batch_consumption_event(batch_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def feed_cost_efficiency():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     saleable_only = _parse_bool_query(request.args.get('saleable_only'), default=False)
     return NutritionService.get_feed_cost_efficiency(tenant_id=tenant_id, saleable_only=saleable_only)
@@ -294,9 +275,7 @@ def feed_cost_efficiency():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def active_batch_roi_trend_weekly():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     saleable_only = _parse_bool_query(request.args.get('saleable_only'), default=False)
     return NutritionService.get_weekly_active_batch_roi_trend(tenant_id=tenant_id, saleable_only=saleable_only)
@@ -306,9 +285,7 @@ def active_batch_roi_trend_weekly():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def feed_cost_by_group():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     return NutritionService.get_feed_cost_by_group(tenant_id=tenant_id)
 
@@ -317,9 +294,7 @@ def feed_cost_by_group():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def nutrition_dashboard():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     active_recipes = FeedRecipe.query.filter_by(tenant_id=tenant_id, is_active=True).count()
     ingredient_count = Ingredient.query.filter_by(tenant_id=tenant_id).count()
     return jsonify({'tenant_id': tenant_id, 'active_recipes': active_recipes, 'ingredient_count': ingredient_count}), 200
@@ -336,9 +311,7 @@ def nutrition_dashboard_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_recipes():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     recipes = FeedRecipe.query.filter_by(tenant_id=tenant_id).order_by(FeedRecipe.id.desc()).all()
     performance = NutritionService.get_recipe_performance(tenant_id=tenant_id)
     return jsonify([
@@ -388,9 +361,7 @@ def list_recipes_alias():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_recipe():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     recipe_name = (data.get('name') or data.get('recipe_name') or '').strip()
     if not recipe_name:
@@ -462,9 +433,7 @@ def create_recipe_alias():
 @jwt_required()
 @role_required(Role.FARMER)
 def update_recipe(recipe_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     recipe = FeedRecipe.query.filter_by(id=recipe_id, tenant_id=tenant_id).first()
     if not recipe:
         return error_response(ErrorCode.NOT_FOUND, 'Recipe not found.', status=404)
@@ -521,9 +490,7 @@ def update_recipe_alias(recipe_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def delete_recipe(recipe_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     recipe = FeedRecipe.query.filter_by(id=recipe_id, tenant_id=tenant_id).first()
     if not recipe:
         return error_response(ErrorCode.NOT_FOUND, 'Recipe not found.', status=404)
@@ -558,9 +525,7 @@ def formulate_feed_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_units_conversions():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     units = FarmMeasurementUnit.query.filter_by(tenant_id=tenant_id).all()
     return jsonify([
         {'id': unit.id, 'item_id': unit.item_id, 'unit_name': unit.unit_name, 'kg_equivalent': float(unit.kg_equivalent)}
@@ -579,9 +544,7 @@ def list_units_conversions_alias():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_unit_conversion():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     if not data.get('item_id') or not data.get('unit_name') or data.get('kg_equivalent') is None:
         return error_response(ErrorCode.VALIDATION_ERROR, 'item_id, unit_name, and kg_equivalent are required.', status=400)
@@ -606,9 +569,7 @@ def create_unit_conversion_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def feed_costing():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     rows = db.session.query(func.coalesce(func.sum(FeedRecipe.target_protein_percentage), 0)).filter(FeedRecipe.tenant_id == tenant_id).scalar() or 0
     return jsonify({'tenant_id': tenant_id, 'feed_costing_total': float(rows)}), 200
 
@@ -645,9 +606,7 @@ def set_cow_yield_target(cow_id):
         "warnings": [str]
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     target_liters = data.get('target_liters')
@@ -687,9 +646,7 @@ def get_cow_yield_target(cow_id):
         "status": "Active"
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         result = AnimalYieldTargetService.get_cow_target(
@@ -726,9 +683,7 @@ def list_herd_yield_targets():
         ]
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         targets = AnimalYieldTargetService.list_herd_targets(tenant_id=tenant_id)
@@ -773,9 +728,7 @@ def calculate_herd_feeding_plan():
         ]
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     # Parse optional query parameters
     try:
@@ -861,9 +814,7 @@ def formulate_recipe_with_protein_target():
         "adjustment_strategy": str
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     try:
@@ -992,9 +943,7 @@ def calculate_recipe_nutrition():
         "average_protein_percent": number
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     batch_size_kg = data.get('batch_size_kg')
@@ -1056,7 +1005,7 @@ def auto_save_recipe():
         "nutrition_summary": {...}
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
+    tenant_id = require_tenant_id()
     user_id = get_jwt_identity()
     if tenant_id is None:
         return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
@@ -1156,9 +1105,7 @@ def get_suggested_feed_mix():
         "message": str
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         from app.services.herd_feeding_plan_service import HerdFeedingPlanService
@@ -1209,9 +1156,7 @@ def get_suggested_feed_mix():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_feeding_group_profiles():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         return jsonify(GroupFeedingPlanService.get_profiles(tenant_id=tenant_id)), 200
@@ -1224,9 +1169,7 @@ def list_feeding_group_profiles():
 @jwt_required()
 @role_required(Role.FARMER)
 def upsert_feeding_group_profile(feeding_group):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     try:
@@ -1251,9 +1194,7 @@ def upsert_feeding_group_profile(feeding_group):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def suggested_batch_size():
     """Batch size covering N days of herd demand for a mix type, minus what is still in store."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     try:
         suggestion = BatchSizingService.suggest(
             tenant_id,
@@ -1270,9 +1211,7 @@ def suggested_batch_size():
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def todays_feeding_instructions():
     """Cost-free feeding instructions per group, for staff with the 'feeding' page."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
     return jsonify(FeedingInstructionService.today(tenant_id)), 200
 
 
@@ -1280,9 +1219,7 @@ def todays_feeding_instructions():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def calculate_herd_feeding_plan_by_group():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         plan = GroupFeedingPlanService.calculate_plan_by_group(tenant_id=tenant_id)
@@ -1296,9 +1233,7 @@ def calculate_herd_feeding_plan_by_group():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def get_suggested_mix_by_group():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     try:
         feeding_group = _parse_feeding_group(request.args.get('feeding_group'), default=None)
@@ -1383,9 +1318,7 @@ def get_suggested_feed_mix_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_mixer_ingredients(recipe_type):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
+    tenant_id = require_tenant_id()
 
     normalized_recipe_type = FeedMixerPolicyService.normalize_recipe_type(recipe_type, default=None)
     if normalized_recipe_type is None:
