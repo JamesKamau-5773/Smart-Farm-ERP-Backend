@@ -157,6 +157,10 @@ class StaticTestCase(unittest.TestCase):
         ('app/services/social_login_service.py', "raise AuthError('VALIDATION_ERROR', str(error), fields={'tenant_type': 'invalid'})"),
         # validate_receipt_upload raises its own texts.
         ('app/services/transaction_attachment_service.py', "raise ApiError('VALIDATION_ERROR', str(exc))"),
+        # validate_certificate_upload, _parse_sire_pta_scores and _parse_service_fee raise their own texts.
+        ('app/services/breeding_service.py', 'raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)'),
+        # EmployeeStatusPolicy.normalize, HRService._parse_date and _parse_int raise their own texts.
+        ('app/services/hr_service.py', 'raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)'),
     }
 
     def test_validation_errors_never_wrap_pythons_error_text(self):

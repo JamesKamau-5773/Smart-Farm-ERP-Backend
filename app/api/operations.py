@@ -389,7 +389,7 @@ def add_semen_inventory():
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return BreedingService.add_semen_inventory(tenant_id, data)
+    return jsonify(BreedingService.add_semen_inventory(tenant_id, data)), 201
 
 
 @operations_bp.route('/semen-inventory', methods=['GET'])
@@ -398,7 +398,7 @@ def add_semen_inventory():
 def list_semen_inventory():
     tenant_id = require_tenant_id()
 
-    return BreedingService.list_semen_inventory(tenant_id)
+    return jsonify(BreedingService.list_semen_inventory(tenant_id)), 200
 
 
 @operations_bp.route('/breeding-logs', methods=['POST'])
@@ -438,7 +438,7 @@ def list_insemination_logs():
 def update_insemination_log(log_id):
     tenant_id = require_tenant_id()
 
-    return BreedingService.update_insemination(tenant_id, log_id, request.get_json() or {})
+    return jsonify(BreedingService.update_insemination(tenant_id, log_id, request.get_json() or {})), 200
 
 
 @operations_bp.route('/breeding-logs/<int:log_id>/certificate', methods=['POST'])
@@ -448,7 +448,7 @@ def upload_breeding_certificate(log_id):
     tenant_id = require_tenant_id()
 
     file_storage = request.files.get('file') or request.files.get('certificate')
-    return BreedingService.attach_certificate_image(tenant_id, log_id, file_storage)
+    return jsonify(BreedingService.attach_certificate_image(tenant_id, log_id, file_storage)), 200
 
 
 @operations_bp.route('/breeding-logs/<int:log_id>/status', methods=['PUT'])
@@ -458,7 +458,7 @@ def update_insemination_status(log_id):
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return BreedingService.update_breeding_status(tenant_id, log_id, data)
+    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data)), 200
 
 
 @operations_bp.route('/breeding/performance', methods=['GET'])
@@ -467,7 +467,7 @@ def update_insemination_status(log_id):
 def get_bull_performance_summary():
     tenant_id = require_tenant_id()
 
-    return BreedingService.bull_performance_summary(tenant_id)
+    return jsonify(BreedingService.bull_performance_summary(tenant_id)), 200
 
 
 @operations_bp.route('/api/herd', methods=['GET'])
@@ -1594,7 +1594,7 @@ def breeding_alias_list():
 def breeding_alias_create():
     tenant_id = require_tenant_id()
     data = request.get_json() or {}
-    return BreedingService.log_insemination(tenant_id, data)
+    return jsonify(BreedingService.log_insemination(tenant_id, data)), 201
 
 
 @operations_bp.route('/api/breeding/<int:log_id>', methods=['PATCH'])
@@ -1603,7 +1603,7 @@ def breeding_alias_create():
 def breeding_alias_update(log_id):
     tenant_id = require_tenant_id()
     data = request.get_json() or {}
-    return BreedingService.update_breeding_status(tenant_id, log_id, data)
+    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data)), 200
 
 
 @operations_bp.route('/api/lab/entries', methods=['GET'])

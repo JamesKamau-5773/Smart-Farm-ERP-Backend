@@ -4,8 +4,6 @@ from datetime import date
 from typing import Optional
 from decimal import Decimal
 
-from flask import jsonify
-
 from app import db
 from app.utils.datetimes import parse_iso_date
 from app.services.audit_service import record_audit
@@ -14,7 +12,7 @@ from app.services.employee_advance_service import EmployeeAdvanceService
 from app.services.employee_status_policy import EmployeeStatusPolicy
 from app.services.hr_serializers import EmployeeSerializer, PayrollRecordSerializer
 from app.utils.clock import farm_today, utc_now
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.numbers import to_decimal
 
 
@@ -50,31 +48,31 @@ class HRService:
         id_number = (data.get('id_number') or '').strip() or None
 
         if not full_name or not hire_date_raw or base_salary_raw is None:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'full_name, hire_date, and base_salary are required.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'full_name, hire_date, and base_salary are required.', 400)
 
         try:
             hire_date = date.fromisoformat(str(hire_date_raw))
         except (TypeError, ValueError):
-            return error_response(ErrorCode.VALIDATION_ERROR, 'hire_date must be in YYYY-MM-DD format.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'hire_date must be in YYYY-MM-DD format.', 400)
 
         if id_number:
             existing = EmployeeRepository.get_by_id_number_for_tenant(tenant_id, id_number)
             if existing:
-                return error_response(ErrorCode.CONFLICT, 'An employee with this id_number already exists for this tenant.', status=409)
+                raise ApiError(ErrorCode.CONFLICT, 'An employee with this id_number already exists for this tenant.', 409)
 
         try:
             base_salary = Decimal(str(base_salary_raw))
             if base_salary < 0:
-                return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
         except (TypeError, ValueError, ArithmeticError):
-            return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400)
 
         role = (data.get('role') or '').strip() or None
         status_raw = data.get('status')
         try:
             status = EmployeeStatusPolicy.normalize(status_raw)
         except ValueError as exc:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         leave_start_date = None
         leave_end_date = None
@@ -105,11 +103,15 @@ class HRService:
         try:
             loan_balance = to_decimal(loan_balance)
             monthly_deduction = to_decimal(monthly_deduction)
+        except (TypeError, ValueError, ArithmeticError):
+            # Python's own text here was "[<class 'decimal.ConversionSyntax'>]".
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'loan_balance and monthly_deduction must be numeric.', 400) from None
+        try:
             unpaid_leave_days_this_month = HRService._parse_int(unpaid_leave_days_this_month, 'unpaid_leave_days_this_month', minimum=0) or 0
-            if loan_balance < 0 or monthly_deduction < 0:
-                return error_response(ErrorCode.VALIDATION_ERROR, 'loan_balance and monthly_deduction cannot be negative.', status=400)
-        except (TypeError, ValueError, ArithmeticError) as exc:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+        except ValueError as exc:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
+        if loan_balance < 0 or monthly_deduction < 0:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'loan_balance and monthly_deduction cannot be negative.', 400)
 
         medical_certifications = data.get('medical_certifications', data.get('medicalCertifications'))
         medical_notes = data.get('medical_notes', data.get('medicalNotes'))
@@ -147,10 +149,10 @@ class HRService:
         EmployeeAdvanceService.stage_opening_balance(employee)
         db.session.commit()
 
-        return jsonify({
+        return {
             'message': 'Employee registered successfully.',
             **EmployeeSerializer.serialize(employee),
-        }), 201
+        }
 
     @staticmethod
     def list_employees(tenant_id: int):
@@ -158,22 +160,22 @@ class HRService:
         if EmployeeStatusPolicy.synchronize(employees):
             db.session.commit()
         payload = [EmployeeSerializer.serialize(employee) for employee in employees]
-        return jsonify(payload), 200
+        return payload
 
     @staticmethod
     def get_employee(tenant_id: int, staff_id: int):
         employee = EmployeeRepository.get_by_id_for_tenant(staff_id, tenant_id)
         if not employee:
-            return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', 404)
         if EmployeeStatusPolicy.synchronize([employee]):
             db.session.commit()
-        return jsonify(EmployeeSerializer.serialize(employee)), 200
+        return EmployeeSerializer.serialize(employee)
 
     @staticmethod
     def update_employee(tenant_id: int, staff_id: int, data: dict, *, actor_id: Optional[int] = None):
         employee = EmployeeRepository.get_by_id_for_tenant(staff_id, tenant_id)
         if not employee:
-            return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', 404)
 
         old_state = EmployeeSerializer.serialize(employee)
 
@@ -193,25 +195,25 @@ class HRService:
             try:
                 employee.hire_date = HRService._parse_date(data.get('hire_date') or data.get('hireDate'), 'hire_date', required=True)
             except ValueError as exc:
-                return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         if 'base_salary' in data or 'baseSalary' in data:
             try:
                 base_salary = to_decimal(data.get('base_salary', data.get('baseSalary')))
                 if base_salary < 0:
-                    return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', status=400)
+                    raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
                 employee.base_salary = base_salary
             except (TypeError, ValueError, ArithmeticError):
-                return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400)
 
         if 'loan_balance' in data or 'loanBalance' in data:
             # Sending the unchanged balance is fine; changing it here would race with concurrent advances.
             try:
                 loan_balance = to_decimal(data.get('loan_balance', data.get('loanBalance')))
             except (TypeError, ValueError, ArithmeticError):
-                return error_response(ErrorCode.VALIDATION_ERROR, 'loan_balance must be numeric.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'loan_balance must be numeric.', 400)
             if loan_balance != to_decimal(employee.loan_balance):
-                return error_response(ErrorCode.BALANCE_CHANGE_REQUIRES_ADVANCE, 'Change the advance balance by issuing an advance or recording a repayment.', status=400)
+                raise ApiError(ErrorCode.BALANCE_CHANGE_REQUIRES_ADVANCE, 'Change the advance balance by issuing an advance or recording a repayment.', 400)
 
         if 'statutory_deductions_enabled' in data or 'statutoryDeductionsEnabled' in data:
             employee.statutory_deductions_enabled = bool(data.get('statutory_deductions_enabled', data.get('statutoryDeductionsEnabled')))
@@ -220,16 +222,16 @@ class HRService:
             try:
                 monthly_deduction = to_decimal(data.get('monthly_deduction', data.get('monthlyDeduction')))
                 if monthly_deduction < 0:
-                    return error_response(ErrorCode.VALIDATION_ERROR, 'monthly_deduction cannot be negative.', status=400)
+                    raise ApiError(ErrorCode.VALIDATION_ERROR, 'monthly_deduction cannot be negative.', 400)
                 employee.monthly_deduction = monthly_deduction
             except (TypeError, ValueError, ArithmeticError):
-                return error_response(ErrorCode.VALIDATION_ERROR, 'monthly_deduction must be numeric.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'monthly_deduction must be numeric.', 400)
 
         if 'status' in data:
             try:
                 employee.status = EmployeeStatusPolicy.normalize(data.get('status'))
             except ValueError as exc:
-                return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         if 'leave_type' in data or 'leaveType' in data:
             employee.leave_type = (data.get('leave_type') or data.get('leaveType') or '').strip() or None
@@ -245,7 +247,7 @@ class HRService:
                 try:
                     parsed = HRService._parse_date(data.get(snake_name, data.get(camel_name)), snake_name)
                 except ValueError as exc:
-                    return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+                    raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
                 setattr(employee, snake_name, parsed)
 
         if 'unpaid_leave_days_this_month' in data or 'unpaidLeaveDaysThisMonth' in data:
@@ -256,7 +258,7 @@ class HRService:
                     minimum=0,
                 ) or 0
             except ValueError as exc:
-                return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         if 'medical_certifications' in data or 'medicalCertifications' in data:
             employee.medical_certifications = data.get('medical_certifications', data.get('medicalCertifications'))
@@ -285,17 +287,17 @@ class HRService:
             )
             db.session.commit()
 
-        return jsonify(EmployeeSerializer.serialize(employee)), 200
+        return EmployeeSerializer.serialize(employee)
 
     @staticmethod
     def verify_return(tenant_id: int, staff_id: int, data: dict, *, actor_id: Optional[int] = None):
         employee = EmployeeRepository.get_by_id_for_tenant(staff_id, tenant_id)
         if not employee:
-            return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', 404)
 
         returned = data.get('returned')
         if returned is None:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'returned is required.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'returned is required.', 400)
 
         if isinstance(returned, str):
             returned = returned.strip().lower() in {'true', '1', 'yes', 'y'}
@@ -337,7 +339,7 @@ class HRService:
             'returnVerificationDecision': payload['returnVerificationDecision'],
             'returnVerificationNote': payload['returnVerificationNote'],
         })
-        return jsonify(payload), 200
+        return payload
 
     @staticmethod
     def create_payroll(tenant_id: int, data: dict):
@@ -347,20 +349,20 @@ class HRService:
         payment_date_raw = data.get('payment_date')
 
         if staff_id is None or payroll_year is None or payroll_month is None:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'staff_id, payroll_year, and payroll_month are required.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'staff_id, payroll_year, and payroll_month are required.', 400)
 
         try:
             staff_id = int(staff_id)
             payroll_year = int(payroll_year)
             payroll_month = int(payroll_month)
             if payroll_month < 1 or payroll_month > 12:
-                return error_response(ErrorCode.VALIDATION_ERROR, 'payroll_month must be between 1 and 12.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'payroll_month must be between 1 and 12.', 400)
         except (TypeError, ValueError):
-            return error_response(ErrorCode.VALIDATION_ERROR, 'staff_id, payroll_year, and payroll_month must be integers.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'staff_id, payroll_year, and payroll_month must be integers.', 400)
 
         employee = EmployeeRepository.get_by_id_for_tenant(staff_id, tenant_id)
         if not employee:
-            return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', 404)
 
         existing = PayrollRepository.get_monthly_snapshot(
             tenant_id=tenant_id,
@@ -369,19 +371,19 @@ class HRService:
             payroll_month=payroll_month,
         )
         if existing:
-            return error_response(ErrorCode.CONFLICT, 'Payroll already exists for this employee and period.', status=409)
+            raise ApiError(ErrorCode.CONFLICT, 'Payroll already exists for this employee and period.', 409)
 
         try:
             bonuses = to_decimal(data.get('bonuses', 0))
             deductions = to_decimal(data.get('deductions', 0))
             if bonuses < 0 or deductions < 0:
-                return error_response(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions cannot be negative.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions cannot be negative.', 400)
         except (TypeError, ValueError, ArithmeticError):
-            return error_response(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions must be numeric.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions must be numeric.', 400)
 
         base_salary = to_decimal(data.get('base_salary', employee.base_salary))
         if base_salary < 0:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
 
         net_pay = base_salary + bonuses - deductions
         if net_pay < 0:
@@ -391,13 +393,13 @@ class HRService:
             try:
                 payment_date = date.fromisoformat(str(payment_date_raw))
             except (TypeError, ValueError):
-                return error_response(ErrorCode.VALIDATION_ERROR, 'payment_date must be in YYYY-MM-DD format.', status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, 'payment_date must be in YYYY-MM-DD format.', 400)
         else:
             payment_date = date(payroll_year, payroll_month, 1)
 
         status = (data.get('status') or 'Pending').strip().title()
         if status not in {'Pending', 'Paid'}:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'status must be Pending or Paid.', status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'status must be Pending or Paid.', 400)
 
         payroll = PayrollRepository.create(
             tenant_id=tenant_id,
@@ -413,13 +415,13 @@ class HRService:
             notes=data.get('notes'),
         )
 
-        return jsonify({
+        return {
             'message': 'Payroll record created successfully.',
             **PayrollRecordSerializer.serialize(payroll),
-        }), 201
+        }
 
     @staticmethod
     def list_payroll(tenant_id: int):
         payroll_entries = PayrollRepository.list_by_tenant(tenant_id)
         payload = [PayrollRecordSerializer.serialize(payroll) for payroll in payroll_entries]
-        return jsonify(payload), 200
+        return payload

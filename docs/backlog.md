@@ -18,3 +18,23 @@ Thin over existing data: no new tables. It supplies what the frontend's WhatsApp
 (`src/lib/billing.js`) reads (`summary` and a per-day `consumption_breakdown`). Numbered invoices,
 PDFs and tax are separate: they need decisions on numbering and tax rules first. The frontend has
 never called the old invoice routes (`/buyers/<id>/invoice/generate`, `/invoices/<id>/send`).
+
+## Services that still build HTTP responses
+
+13 service modules still call `jsonify` / `error_response` (listed in
+`tests/test_service_layer.py`, which only lets the list shrink): account_invitation,
+account_provisioning, auth, breeding_accounting, cooperative, demo_session, medical, mpesa,
+nutrition, page_access, password_reset, production, vet_visit. Convert a few at a time as breeding
+and HR were: pin every response with tests against the old code first (coverage shows which paths
+no test reaches), then return data / raise `ApiError` and let the route build the response.
+
+## Known 500s in staff routes (unchanged so far)
+
+Found while pinning the HR responses; kept as they were because that change had to keep every
+response identical:
+
+- `POST /api/hr/staff` with an unreadable leave date (`leave_start_date` etc.) is a 500: the
+  parse error is not caught. It should be `400 VALIDATION_ERROR` "<field> must be in YYYY-MM-DD
+  format." as on update.
+- `POST /api/hr/payroll` with an unreadable `base_salary` is a 500 for the same reason; it should
+  be `400` "base_salary must be numeric.".

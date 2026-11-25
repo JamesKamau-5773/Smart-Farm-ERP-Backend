@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from flask import current_app, jsonify
+from flask import current_app
 from werkzeug.utils import secure_filename
 from app.services.media_storage import MediaStorage, MediaStorageError
 from app.utils.uploads import validate_certificate_upload
@@ -23,7 +23,7 @@ from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.reproduction_service import ReproductionService
 from app.tasks.breeding_tasks import schedule_pregnancy_check_reminder
 from app.utils.clock import farm_today
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.api_errors import ApiError, ErrorCode
 
 
 class BreedingService:
@@ -209,24 +209,24 @@ class BreedingService:
     def record_heat_observation(tenant_id: int, user_id: int | None, data: dict):
         livestock = BreedingService._resolve_cow(tenant_id, data.get("cow_id", data.get("cowId")))
         if not livestock:
-            return error_response(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", 404)
 
         observed_at_raw = data.get("observed_at", data.get("observedAt"))
         if not observed_at_raw:
-            return error_response(ErrorCode.VALIDATION_ERROR, "observed_at is required.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "observed_at is required.", 400)
         try:
             observed_at = datetime.fromisoformat(str(observed_at_raw).replace("Z", "+00:00"))
         except (TypeError, ValueError):
-            return error_response(ErrorCode.VALIDATION_ERROR, "observed_at must be a valid ISO date-time.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "observed_at must be a valid ISO date-time.", 400)
         if observed_at.tzinfo is None:
             observed_at = observed_at.replace(tzinfo=timezone.utc)
 
         intensity = str(data.get("intensity") or "MEDIUM").strip().upper()
         if intensity not in {"LOW", "MEDIUM", "HIGH"}:
-            return error_response(ErrorCode.VALIDATION_ERROR, "intensity must be LOW, MEDIUM, or HIGH.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "intensity must be LOW, MEDIUM, or HIGH.", 400)
         signs = data.get("signs") or []
         if not isinstance(signs, list) or any(not isinstance(sign, str) or not sign.strip() for sign in signs):
-            return error_response(ErrorCode.VALIDATION_ERROR, "signs must be a list of non-empty strings.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "signs must be a list of non-empty strings.", 400)
         signs = list(dict.fromkeys(sign.strip() for sign in signs))
 
         window_start, window_end = ReproductionService.get_next_heat_window(observed_at.date())
@@ -259,7 +259,7 @@ class BreedingService:
             },
             created_by=user_id,
         )
-        return jsonify(BreedingService._serialize_heat_observation(observation)), 201
+        return BreedingService._serialize_heat_observation(observation)
 
     @staticmethod
     def list_heat_observations(tenant_id: int, cow_identifier=None):
@@ -267,30 +267,30 @@ class BreedingService:
         if cow_identifier not in (None, ""):
             livestock = BreedingService._resolve_cow(tenant_id, cow_identifier)
             if not livestock:
-                return error_response(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", status=404)
+                raise ApiError(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", 404)
             cow_id = livestock.id
         rows = HeatObservationRepository.list_by_tenant(tenant_id, cow_id=cow_id)
-        return jsonify({"items": [BreedingService._serialize_heat_observation(row) for row in rows]}), 200
+        return {"items": [BreedingService._serialize_heat_observation(row) for row in rows]}
 
     @staticmethod
     def attach_certificate_image(tenant_id: int, log_id: int, file_storage):
         if file_storage is None:
-            return error_response(ErrorCode.VALIDATION_ERROR, "No certificate file was provided.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "No certificate file was provided.", 400)
 
         if not getattr(file_storage, 'filename', None):
-            return error_response(ErrorCode.VALIDATION_ERROR, "Invalid certificate file.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "Invalid certificate file.", 400)
 
         log = BreedingLogRepository.get_by_id_for_tenant(log_id, tenant_id)
         if not log:
-            return error_response(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", 404)
 
         filename = secure_filename(file_storage.filename)
         if not filename:
-            return error_response(ErrorCode.VALIDATION_ERROR, "File name is invalid.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "File name is invalid.", 400)
         try:
             extension = validate_certificate_upload(file_storage)
         except ValueError as exc:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         # Public, as before: Cloudinary in production, UPLOAD_ROOT locally (MediaStorage).
         try:
@@ -302,17 +302,17 @@ class BreedingService:
             )
         except MediaStorageError:
             current_app.logger.exception('AI certificate upload failed for breeding log %s.', log.id)
-            return error_response(ErrorCode.UPSTREAM_ERROR, "The certificate couldn't be stored. Try again.", status=502)
+            raise ApiError(ErrorCode.UPSTREAM_ERROR, "The certificate couldn't be stored. Try again.", 502)
         MediaStorage.delete_public(log.certificate_image_url)
 
         log.certificate_image_url = certificate_url
         db.session.commit()
 
-        return jsonify({
+        return {
             "message": "AI certificate uploaded successfully.",
             "breeding_log_id": log.id,
             "certificate_image_url": log.certificate_image_url,
-        }), 200
+        }
 
     @staticmethod
     def add_semen_inventory(tenant_id: int, data: dict):
@@ -321,19 +321,19 @@ class BreedingService:
         breed = (data.get("breed") or "").strip()
 
         if not bull_name or not straw_code or not breed:
-            return error_response(ErrorCode.VALIDATION_ERROR, "bull_name, straw_code, and breed are required.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "bull_name, straw_code, and breed are required.", 400)
 
         existing = SemenInventoryRepository.get_by_straw_code_for_tenant(straw_code, tenant_id)
         if existing:
-            return error_response(ErrorCode.CONFLICT, "straw_code already exists for this tenant.", status=409)
+            raise ApiError(ErrorCode.CONFLICT, "straw_code already exists for this tenant.", 409)
 
         stock_level = data.get("stock_level", 0)
         try:
             stock_level = int(stock_level)
             if stock_level < 0:
-                return error_response(ErrorCode.VALIDATION_ERROR, "stock_level cannot be negative.", status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, "stock_level cannot be negative.", 400)
         except (TypeError, ValueError):
-            return error_response(ErrorCode.VALIDATION_ERROR, "stock_level must be an integer.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "stock_level must be an integer.", 400)
 
         item = SemenInventoryRepository.create(
             tenant_id=tenant_id,
@@ -346,15 +346,13 @@ class BreedingService:
             traits_to_improve=data.get("traits_to_improve"),
         )
 
-        return jsonify(
-            {
+        return {
                 "message": "Semen inventory item created.",
                 "id": item.id,
                 "bull_name": item.bull_name,
                 "straw_code": item.straw_code,
                 "stock_level": item.stock_level,
             }
-        ), 201
 
     @staticmethod
     def list_semen_inventory(tenant_id: int):
@@ -372,7 +370,7 @@ class BreedingService:
             }
             for item in items
         ]
-        return jsonify(payload), 200
+        return payload
 
     @staticmethod
     def log_insemination(tenant_id: int, data: dict):
@@ -393,22 +391,22 @@ class BreedingService:
             insemination_date_raw = data.get("aiDate", data.get("ai_date"))
 
         if provided_by not in BreedingService.VALID_SEMEN_PROVIDERS:
-            return error_response(ErrorCode.VALIDATION_ERROR, "provided_by must be FARM or VET.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "provided_by must be FARM or VET.", 400)
 
         if not cow_identifier or not insemination_date_raw:
-            return error_response(ErrorCode.VALIDATION_ERROR, "cow_id and insemination_date are required.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "cow_id and insemination_date are required.", 400)
 
         if provided_by == "FARM" and not semen_identifier:
-            return error_response(ErrorCode.VALIDATION_ERROR, "semen_id is required when provided_by is FARM.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "semen_id is required when provided_by is FARM.", 400)
 
         try:
             insemination_date = date.fromisoformat(str(insemination_date_raw))
         except (ValueError, TypeError):
-            return error_response(ErrorCode.VALIDATION_ERROR, "Invalid insemination_date format (YYYY-MM-DD).", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "Invalid insemination_date format (YYYY-MM-DD).", 400)
 
         livestock = BreedingService._resolve_cow(tenant_id, cow_identifier)
         if not livestock:
-            return error_response(ErrorCode.NOT_FOUND, "Cow not found.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Cow not found.", 404)
 
         heat_observation = None
         heat_observation_id = data.get("heat_observation_id", data.get("heatObservationId"))
@@ -416,11 +414,11 @@ class BreedingService:
             parsed_observation_id = BreedingService._parse_int(heat_observation_id)
             heat_observation = HeatObservationRepository.get_by_id_for_tenant(parsed_observation_id, tenant_id)
             if not heat_observation:
-                return error_response(ErrorCode.NOT_FOUND, "Heat observation not found for this tenant.", status=404)
+                raise ApiError(ErrorCode.NOT_FOUND, "Heat observation not found for this tenant.", 404)
             if heat_observation.cow_id != livestock.id:
-                return error_response(ErrorCode.VALIDATION_ERROR, "Heat observation belongs to a different cow.", status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, "Heat observation belongs to a different cow.", 400)
             if heat_observation.breeding_log_id is not None:
-                return error_response(ErrorCode.CONFLICT, "Heat observation is already linked to an insemination.", status=409)
+                raise ApiError(ErrorCode.CONFLICT, "Heat observation is already linked to an insemination.", 409)
 
         semen = BreedingService._resolve_semen(tenant_id, semen_identifier, provided_by)
         resolved_external_sire_code = None
@@ -428,7 +426,7 @@ class BreedingService:
 
         if provided_by == "FARM":
             if not semen:
-                return error_response(ErrorCode.NOT_FOUND, "Semen inventory item not found for this tenant.", status=404)
+                raise ApiError(ErrorCode.NOT_FOUND, "Semen inventory item not found for this tenant.", 404)
             if semen.stock_level > 0:
                 semen.stock_level -= 1
             stock_level_remaining = semen.stock_level
@@ -437,17 +435,17 @@ class BreedingService:
         else:
             resolved_external_sire_code = str(external_sire_code or semen_identifier or "").strip()
             if not resolved_external_sire_code:
-                return error_response(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", 400)
 
         try:
             sire_pta_scores = BreedingService._parse_sire_pta_scores(sire_pta_scores_raw)
         except ValueError as exc:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         try:
             service_fee = BreedingService._parse_service_fee(data.get("service_fee", data.get("serviceFee")))
         except ValueError as exc:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         insemination_time = BreedingService._extract_insemination_time(data)
         certificate_number = (data.get("certificate_number") or data.get("certificateNo") or "").strip() or None
@@ -534,49 +532,49 @@ class BreedingService:
             insemination_date=insemination_date,
         )
 
-        return jsonify(response), 201
+        return response
 
     @staticmethod
     def update_insemination(tenant_id: int, log_id: int, data: dict):
         log = BreedingLogRepository.get_by_id_for_tenant(log_id, tenant_id)
         if not log:
-            return error_response(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", 404)
         if log.status != "Pending":
-            return error_response(ErrorCode.CONFLICT, "Only pending insemination records can be edited.", status=409)
+            raise ApiError(ErrorCode.CONFLICT, "Only pending insemination records can be edited.", 409)
 
         cow_identifier = data.get("cow_id", data.get("cowId", data.get("animal_id", log.cow_id)))
         livestock = BreedingService._resolve_cow(tenant_id, cow_identifier)
         if not livestock:
-            return error_response(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", 404)
 
         raw_date = data.get("insemination_date", data.get("inseminationDate", data.get("aiDate", data.get("ai_date"))))
         if raw_date in (None, ""):
-            return error_response(ErrorCode.VALIDATION_ERROR, "insemination_date is required.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "insemination_date is required.", 400)
         try:
             insemination_date = date.fromisoformat(str(raw_date))
         except (TypeError, ValueError):
-            return error_response(ErrorCode.VALIDATION_ERROR, "Invalid insemination_date format (YYYY-MM-DD).", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "Invalid insemination_date format (YYYY-MM-DD).", 400)
 
         provided_by_raw = data.get("provided_by", data.get("providedBy", data.get("semen_source", data.get("semenSource", log.provided_by))))
         provided_by = BreedingService._normalize_provider(provided_by_raw)
         if provided_by not in BreedingService.VALID_SEMEN_PROVIDERS:
-            return error_response(ErrorCode.VALIDATION_ERROR, "provided_by must be FARM or VET.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "provided_by must be FARM or VET.", 400)
 
         semen_identifier = data.get("semen_id", data.get("semenId", data.get("semen_code", data.get("semenCode"))))
         if semen_identifier in (None, "") and log.provided_by == provided_by == "FARM":
             semen_identifier = log.inventory_semen_id
         if provided_by == "FARM" and not semen_identifier:
-            return error_response(ErrorCode.VALIDATION_ERROR, "semen_id is required when provided_by is FARM.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "semen_id is required when provided_by is FARM.", 400)
 
         semen = BreedingService._resolve_semen(tenant_id, semen_identifier, provided_by)
         if provided_by == "FARM" and not semen:
-            return error_response(ErrorCode.NOT_FOUND, "Semen inventory item not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Semen inventory item not found for this tenant.", 404)
 
         external_sire_code = data.get("external_sire_code", data.get("externalSireCode", data.get("sireCode", data.get("sire_code"))))
         if provided_by == "VET":
             external_sire_code = str(external_sire_code or semen_identifier or log.external_sire_code or "").strip()
             if not external_sire_code:
-                return error_response(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", 400)
         else:
             external_sire_code = None
 
@@ -587,7 +585,7 @@ class BreedingService:
                 pta_scores_raw = semen.traits_to_improve
             sire_pta_scores = BreedingService._parse_sire_pta_scores(pta_scores_raw)
         except ValueError as exc:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         next_inventory_id = semen.id if provided_by == "FARM" else None
         inventory_changed = (
@@ -595,7 +593,7 @@ class BreedingService:
             or log.inventory_semen_id != next_inventory_id
         )
         if inventory_changed and semen and semen.stock_level <= 0:
-            return error_response(ErrorCode.CONFLICT, "No semen straws are available for the selected inventory item.", status=409)
+            raise ApiError(ErrorCode.CONFLICT, "No semen straws are available for the selected inventory item.", 409)
 
         heat_observation_id = data.get("heat_observation_id", data.get("heatObservationId", log.heat_observation.id if log.heat_observation else None))
         next_heat_observation = None
@@ -603,11 +601,11 @@ class BreedingService:
             parsed_observation_id = BreedingService._parse_int(heat_observation_id)
             next_heat_observation = HeatObservationRepository.get_by_id_for_tenant(parsed_observation_id, tenant_id)
             if not next_heat_observation:
-                return error_response(ErrorCode.NOT_FOUND, "Heat observation not found for this tenant.", status=404)
+                raise ApiError(ErrorCode.NOT_FOUND, "Heat observation not found for this tenant.", 404)
             if next_heat_observation.cow_id != livestock.id:
-                return error_response(ErrorCode.VALIDATION_ERROR, "Heat observation belongs to a different cow.", status=400)
+                raise ApiError(ErrorCode.VALIDATION_ERROR, "Heat observation belongs to a different cow.", 400)
             if next_heat_observation.breeding_log_id not in (None, log.id):
-                return error_response(ErrorCode.CONFLICT, "Heat observation is already linked to another insemination.", status=409)
+                raise ApiError(ErrorCode.CONFLICT, "Heat observation is already linked to another insemination.", 409)
 
         previous_heat_observation = log.heat_observation
         if previous_heat_observation and previous_heat_observation.id != getattr(next_heat_observation, "id", None):
@@ -660,17 +658,17 @@ class BreedingService:
 
         response = BreedingService._build_insemination_payload(log, milestones)
         response["message"] = "Insemination updated successfully."
-        return jsonify(response), 200
+        return response
 
     @staticmethod
     def update_breeding_status(tenant_id: int, log_id: int, data: dict):
         status = BreedingService._normalize_status_input(data.get("status"))
         if status not in BreedingService.VALID_STATUSES:
-            return error_response(ErrorCode.VALIDATION_ERROR, "status must be one of Pending, Pregnant, Failed, Calved.", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "status must be one of Pending, Pregnant, Failed, Calved.", 400)
 
         log = BreedingLogRepository.get_by_id_for_tenant(log_id, tenant_id)
         if not log:
-            return error_response(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", 404)
 
         log.status = status
 
@@ -688,7 +686,7 @@ class BreedingService:
             event_data={'breeding_log_id': log.id, 'status': status},
         )
 
-        return jsonify({"message": "Breeding status updated.", "id": log.id, "status": log.status}), 200
+        return {"message": "Breeding status updated.", "id": log.id, "status": log.status}
 
     @staticmethod
     def _sync_cow_status_with_outcome(livestock, log) -> None:
@@ -710,17 +708,17 @@ class BreedingService:
     def update_insemination_outcome(tenant_id: int, log_id: int, data: dict):
         status = BreedingService._normalize_status_input(data.get("status"))
         if status not in {"Pregnant", "Failed", "Calved"}:
-            return error_response(ErrorCode.VALIDATION_ERROR, "Invalid outcome status", status=400)
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "Invalid outcome status", 400)
 
         log = BreedingLogRepository.get_by_id_for_tenant(log_id, tenant_id)
         if not log:
-            return error_response(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", 404)
 
         log.status = status
 
         livestock = CowRepository.get_by_livestock_id(log.cow_id, tenant_id=tenant_id)
         if not livestock:
-            return error_response(ErrorCode.NOT_FOUND, "Livestock not found in registry.", status=404)
+            raise ApiError(ErrorCode.NOT_FOUND, "Livestock not found in registry.", 404)
 
         BreedingService._sync_cow_status_with_outcome(livestock, log)
 
@@ -734,7 +732,7 @@ class BreedingService:
             event_data={'breeding_log_id': log.id, 'status': status},
         )
 
-        return jsonify({"message": f"Insemination marked as {status}", "id": log.id, "status": log.status}), 200
+        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status}
 
     @staticmethod
     def bull_performance_summary(tenant_id: int):
@@ -765,12 +763,7 @@ class BreedingService:
                 }
             )
 
-        return (
-            jsonify(
-                {
+        return {
                     "summary": payload,
                     "note": "Performance summary now includes both milk volume and butterfat averages where data exists.",
                 }
-            ),
-            200,
-        )

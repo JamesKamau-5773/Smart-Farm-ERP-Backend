@@ -165,3 +165,13 @@ The demo's buyer sales and payments now follow the app's accounting: each sale i
 `PARTIALLY_PAID` or `UNPAID` accordingly. The cooperative pays monthly (this month is open), the
 hotel weekly (its last payment was partial, so one sale is part-paid). Buyer balances match the
 ledger exactly. Only the numbers change; no field or route changes.
+
+## B5. Breeding and staff routes: responses unchanged
+
+The breeding and HR services no longer build HTTP responses; the routes do. Every status, code,
+message and body is the same (pinned by tests written against the old code), with one exception,
+an internal-detail fix in the spirit of B2:
+
+| Where | Before | After |
+|---|---|---|
+| Register staff, unreadable `loan_balance` or `monthly_deduction`, 400 | `[<class 'decimal.ConversionSyntax'>]` | `loan_balance and monthly_deduction must be numeric.` |

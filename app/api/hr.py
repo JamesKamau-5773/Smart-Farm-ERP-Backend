@@ -63,7 +63,7 @@ def register_staff():
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return HRService.register_employee(tenant_id, data)
+    return jsonify(HRService.register_employee(tenant_id, data)), 201
 
 
 @hr_bp.route('/staff/<staff_id>/account-invite', methods=['POST'])
@@ -125,7 +125,7 @@ def get_staff(staff_id):
     if staff_pk is None:
         return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid staff id.', status=400)
 
-    return HRService.get_employee(tenant_id, staff_pk)
+    return jsonify(HRService.get_employee(tenant_id, staff_pk)), 200
 
 
 @hr_bp.route('/staff/<staff_id>', methods=['PATCH'])
@@ -145,7 +145,7 @@ def update_staff(staff_id):
         actor_id = int(actor_id) if actor_id is not None else None
     except (TypeError, ValueError):
         actor_id = None
-    return HRService.update_employee(tenant_id, staff_pk, data, actor_id=actor_id)
+    return jsonify(HRService.update_employee(tenant_id, staff_pk, data, actor_id=actor_id)), 200
 
 
 @hr_bp.route('/staff/<staff_id>/verify-return', methods=['POST'])
@@ -165,7 +165,7 @@ def verify_staff_return(staff_id):
         actor_id = int(actor_id) if actor_id is not None else None
     except (TypeError, ValueError):
         actor_id = None
-    return HRService.verify_return(tenant_id, staff_pk, data, actor_id=actor_id)
+    return jsonify(HRService.verify_return(tenant_id, staff_pk, data, actor_id=actor_id)), 200
 
 
 @hr_bp.route('/staff', methods=['GET'])
@@ -175,7 +175,7 @@ def verify_staff_return(staff_id):
 def list_staff():
     tenant_id = require_tenant_id()
 
-    return HRService.list_employees(tenant_id)
+    return jsonify(HRService.list_employees(tenant_id)), 200
 
 
 @hr_bp.route('/staffing-recommendations', methods=['GET'])
@@ -196,7 +196,7 @@ def create_payroll():
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return HRService.create_payroll(tenant_id, data)
+    return jsonify(HRService.create_payroll(tenant_id, data)), 201
 
 
 @hr_bp.route('/payroll/runs', methods=['POST'])
@@ -265,7 +265,7 @@ def pay_payroll_run(run_id):
 def list_payroll():
     tenant_id = require_tenant_id()
 
-    return HRService.list_payroll(tenant_id)
+    return jsonify(HRService.list_payroll(tenant_id)), 200
 
 
 @hr_bp.route('/staff/<staff_id>/offboard', methods=['POST'])

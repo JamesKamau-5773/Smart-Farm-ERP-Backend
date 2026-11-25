@@ -16,7 +16,7 @@ breeding_bp = Blueprint('breeding', __name__)
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def record_heat_observation():
     tenant_id = require_tenant_id()
-    return BreedingService.record_heat_observation(tenant_id, get_jwt_identity(), request.get_json() or {})
+    return jsonify(BreedingService.record_heat_observation(tenant_id, get_jwt_identity(), request.get_json() or {})), 201
 
 
 @breeding_bp.route('/heat-observations', methods=['GET'])
@@ -25,7 +25,7 @@ def record_heat_observation():
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_heat_observations():
     tenant_id = require_tenant_id()
-    return BreedingService.list_heat_observations(tenant_id, request.args.get('cow_id'))
+    return jsonify(BreedingService.list_heat_observations(tenant_id, request.args.get('cow_id'))), 200
 
 
 @breeding_bp.route('/insemination/<int:log_id>/outcome', methods=['PATCH'])
@@ -36,7 +36,7 @@ def update_insemination_outcome(log_id):
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return BreedingService.update_insemination_outcome(tenant_id, log_id, data)
+    return jsonify(BreedingService.update_insemination_outcome(tenant_id, log_id, data)), 200
 
 
 @breeding_bp.route('/calving', methods=['POST'])
