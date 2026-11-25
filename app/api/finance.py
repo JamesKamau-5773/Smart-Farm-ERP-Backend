@@ -370,6 +370,63 @@ def create_buyer():
     return jsonify(BuyerService.serialize_buyer(buyer)), 201
 
 
+@finance_bp.route('/buyers/<int:buyer_id>', methods=['GET'])
+@jwt_required()
+@role_required(Role.FARMER, Role.FARM_HAND)
+def get_buyer(buyer_id):
+    """One buyer of this tenant (archived ones too), in the same shape as GET /buyers."""
+    tenant_id = get_tenant_id_from_context()
+    if not tenant_id:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    return jsonify(BuyerService.serialize_buyer(BuyerService.get_for_tenant(tenant_id, buyer_id))), 200
+
+
+# Request fields accepted by PATCH /buyers/<id>, with the frontend's aliases (as on create).
+_BUYER_UPDATE_ALIASES = {
+    'name': ('name',),
+    'contact': ('contact', 'phone_number'),
+    'whatsapp': ('whatsapp',),
+    'buyer_type': ('buyer_type', 'type'),
+    'agreed_rate_per_liter': ('agreed_rate_per_liter', 'rate_per_liter'),
+    'is_active': ('is_active',),
+    'balance': ('balance',),
+    'current_balance': ('current_balance',),
+    'payment_status': ('payment_status',),
+}
+
+
+@finance_bp.route('/buyers/<int:buyer_id>', methods=['PATCH'])
+@jwt_required()
+@role_required(Role.FARMER)
+def update_buyer(buyer_id):
+    """Updates a buyer's details. Balances and payment status come from the ledger, never the client."""
+    tenant_id = get_tenant_id_from_context()
+    if not tenant_id:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Tenant context is missing.', status=400)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
+    changes = {}
+    for field, aliases in _BUYER_UPDATE_ALIASES.items():
+        present = [alias for alias in aliases if alias in data]
+        if present:
+            changes[field] = data[present[0]]
+    if 'is_active' in changes and not isinstance(changes['is_active'], bool):
+        return error_response(ErrorCode.VALIDATION_ERROR, 'is_active must be true or false.', status=400)
+    try:
+        buyer = BuyerService.update_buyer(buyer_id=buyer_id, tenant_id=tenant_id, **changes)
+    except DuplicateBuyerError as error:
+        db.session.rollback()
+        return error_response(ErrorCode.CONFLICT, str(error), status=409)
+    except IntegrityError:
+        db.session.rollback()
+        return error_response(ErrorCode.CONFLICT, 'A buyer with this name already exists.', status=409)
+    except ValueError as error:
+        db.session.rollback()
+        return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
+    return jsonify(BuyerService.serialize_buyer(buyer)), 200
+
+
 @finance_bp.route('/deliveries', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)

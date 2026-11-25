@@ -254,7 +254,10 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `GET /api/finance/receipts/<receipt_id>/audit`
 - `GET /api/finance/buyers`
 - `POST /api/finance/buyers`
-- Not available yet (the frontend asks for them): a single buyer's profile or update (`/api/finance/buyers/<buyer_id>`), and buyer invoices.
+- `GET /api/finance/buyers/<buyer_id>` (also `/api/buyers/<buyer_id>`): the same object as one item of the buyer list; archived buyers too; `404 NOT_FOUND` otherwise
+- `PATCH /api/finance/buyers/<buyer_id>`: `name`, `contact` (or `phone_number`), `whatsapp`, `buyer_type` (or `type`), `agreed_rate_per_liter` (or `rate_per_liter`), `is_active`; `balance`, `current_balance` and `payment_status` are refused (`400`); a name already used is `409 CONFLICT`
+- `POST /api/finance/buyers/<buyer_id>/payments`
+- Not available: buyer invoices and statements (see docs/backlog.md).
 - `GET /statements/<token>`: disabled (BR-016). Always `404 { "code": "STATEMENT_LINK_INVALID" }` until opaque statement links exist.
 - M-Pesa: there is no STK push route, and the STK callback (/mpesa/callback) is not routed until callbacks are verified (Phase 0B).
 

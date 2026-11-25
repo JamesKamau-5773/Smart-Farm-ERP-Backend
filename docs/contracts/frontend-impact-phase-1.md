@@ -98,3 +98,18 @@ Body: `name`, `rate_per_liter` (or `agreed_rate_per_liter`), optional `contact`,
   Between 00:00 and 03:00 EAT these used to show the previous day, and daily totals ran
   03:00–03:00 EAT; they now run 00:00–24:00 EAT.
 - **Every response has an `X-Request-ID` header.** Quote it in support reports.
+
+---
+
+# Phase 1b
+
+## B1. Single buyer: `GET` and `PATCH /api/buyers/<id>` (also `/api/finance/buyers/<id>`)
+
+- `GET` returns the same object as one item of the buyer list (`financeApi.getBuyerProfile`),
+  archived buyers included. Another farm's buyer or an unknown id: `404 NOT_FOUND`
+  "Buyer not found.". Same access as the list.
+- `PATCH` accepts `name`, `contact` (or `phone_number`), `whatsapp`, `buyer_type` (or `type`),
+  `agreed_rate_per_liter` (or `rate_per_liter`) and `is_active` (a boolean), and returns the
+  buyer. `balance`, `current_balance` and `payment_status` are refused (`400`); a name already used
+  by another buyer of the farm, archived ones too, is `409 CONFLICT`. Farm owners and admins only.
+- Not built: buyer invoices and statements (the frontend never called them).

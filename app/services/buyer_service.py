@@ -10,6 +10,7 @@ from flask import g
 from app import db
 from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, TransactionCategory
 from app.services.payment_service import PaymentService
+from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.clock import farm_today
 
@@ -50,9 +51,9 @@ class BuyerService:
 
     @staticmethod
     def _get_performed_by() -> Optional[int]:
-        """Extract user_id from Flask g context if available."""
+        """The signed-in user (set by the request middleware as g.actor_id), if any."""
         try:
-            return int(g.get('user_id', None))
+            return int(g.get('actor_id', None))
         except (TypeError, ValueError):
             return None
 
@@ -201,6 +202,14 @@ class BuyerService:
         return buyer
 
     @staticmethod
+    def get_for_tenant(tenant_id: int, buyer_id: int) -> Buyer:
+        """The tenant's buyer (active or archived); 404 NOT_FOUND for any other id."""
+        buyer = Buyer.query.filter_by(id=buyer_id, tenant_id=tenant_id).first()
+        if buyer is None:
+            raise ApiError(ErrorCode.NOT_FOUND, 'Buyer not found.', 404)
+        return buyer
+
+    @staticmethod
     def update_buyer(
         buyer_id: int,
         tenant_id: int,
@@ -230,9 +239,7 @@ class BuyerService:
                 "Use ledger entries instead."
             )
 
-        buyer = Buyer.query.filter_by(id=buyer_id, tenant_id=tenant_id).first()
-        if not buyer:
-            raise ValueError("Buyer not found for this tenant")
+        buyer = BuyerService.get_for_tenant(tenant_id, buyer_id)
 
         # Track previous values for audit
         previous_values = {
@@ -257,7 +264,7 @@ class BuyerService:
                 Buyer.is_active == True
             ).first()
             if existing:
-                raise ValueError(f"Buyer '{name_str}' already exists for this tenant")
+                raise DuplicateBuyerError(f"Buyer '{name_str}' already exists for this tenant")
             buyer.name = name_str
 
         if contact is not None:
