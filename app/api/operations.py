@@ -1158,7 +1158,9 @@ def production_yield_legacy(log_id=None):
             _serialize_milk_session(log, cow_tag=cow_tag, cow_name=cow_name, context=context.get(log.id))
             for log, cow_tag, cow_name in paginated.items
         ]
-        return jsonify({'items': rows, 'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages}, 'summary': summary}), 200
+        meta = {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total,
+                'pages': paginated.pages, 'farm_today': farm_today().isoformat()}
+        return jsonify({'items': rows, 'meta': meta, 'summary': summary}), 200
     if request.method == 'POST' and log_id is None:
         data = request.get_json() or {}
         cow_identifier = data.get('cow_id')

@@ -7,7 +7,7 @@ from app.services.password_reset_service import PasswordResetService
 from app import limiter
 from app.repositories.user_repo import UserRepository
 from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, parse_public_int_id, public_cooperative_id
-from app.utils.clock import farm_timezone_name
+from app.services.farm_context import farm_context
 from app.services.page_access import normalize_page_access
 from app.services.account_state_service import AccountStateService
 from app.services.session_service import SessionService
@@ -165,10 +165,21 @@ def me():
         # The protected actions this user may take (app/services/access_policy.py); the same rules
         # decide at the routes. docs/contracts/capabilities.md lists them.
         'capabilities': capabilities_for(user),
-        'farm_timezone': farm_timezone_name(),
+        **farm_context(_active_farm(user, claims)),
         'session_expires_at': _session_expires_at(claims),
         **AccountStateService.describe(user, SessionService.auth_method_from_claims(claims), jti=claims.get('jti')),
     }), 200
+
+
+def _active_farm(user, claims):
+    """The session's farm, if it is still one of the user's tenant's farms."""
+    from app.models.farm import Farm
+
+    try:
+        farm_pk = parse_public_int_id(str(claims.get('farm_id')), 'farm_')
+    except (TypeError, ValueError):
+        return None
+    return Farm.query.filter_by(id=farm_pk, tenant_id=user.tenant_id).first()
 
 
 def _staff_profile(user):

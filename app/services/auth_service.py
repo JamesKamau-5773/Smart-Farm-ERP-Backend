@@ -21,6 +21,7 @@ from app.utils.auth_errors import AuthError
 from app.utils.password_policy import PasswordPolicy
 from app.utils.person_name import name_field, require_person_name
 from app.utils.user_display import name_for_user
+from app.services.farm_context import farm_context
 from app.utils.phone import InvalidPhoneNumber, phone_identifier, phone_username, to_e164, try_to_e164
 from app.utils.jwt_payload import (
     build_auth_payload,
@@ -193,8 +194,9 @@ class AuthService:
         if on_issued is not None:
             on_issued(issued['jti'], datetime.fromtimestamp(issued['exp'], tz=timezone.utc))
 
-        # Response-only (not in the token): read live from the database.
+        # Response-only (not in the token): read live from the database and the clock.
         payload.update(AccountStateService.describe(user, auth_method, jti=issued['jti']))
+        payload.update(farm_context(active_farm))
         return access_token, payload
 
     @staticmethod
