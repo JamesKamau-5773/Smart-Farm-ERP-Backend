@@ -54,3 +54,25 @@ role first as `tests/test_access_matrix.py` does.
 `/api/units/conversions` and `/api/v1/nutrition/units/conversions` serve the same feature
 through two route functions each (GET and POST). Both now follow the same rules
 (`units.list`, `units.save`); keep one path, point the frontend at it and retire the other.
+
+## Milk list litre figures as decimal strings
+
+Convert /api/production/yield litre figures to decimal strings to match /yield/daily.
+
+## Production group totals per cow-day and per session (BR-034 §3, BR-029)
+
+`GET /api/production/group-totals`: `cow_days` next to `entries` (so a day's count matches its
+`/yield/daily` rows), `cow_count` on the day level, a `session` level under `day`, and
+`recorded_at` (the entry time) on milk rows. Not built in Phase 1c.
+
+## Milk records only for the farm's sessions
+
+`farms.milking_sessions` decides the columns and the record form's choices, but
+`POST /api/production/yield` still accepts any of Morning, Midday, Evening. Decide whether a
+session the farm does not milk is refused (and how old records of it are shown).
+
+## Typed technician names
+
+`breeding_logs.technician_name` is typed text (often an AI service's name), not a person's
+account, so the name rule (app/utils/person_name.py) does not apply to it. Decide whether a
+phone number typed there should be refused or hidden too.

@@ -252,3 +252,161 @@ A refusal is `403 FORBIDDEN`, and `capabilities` on `GET /api/auth/me` drops `mi
 for these users, so a button gated by `capabilities.includes('milk.release')` follows on its own.
 Vets now see the release button; the old FARMER-only role check hid it from them. In a
 cooperative, every member FARMER may release milk for any cow in the workspace, as before.
+
+# Phase 1c
+
+Backend requests BR-002, BR-012, BR-033, BR-034, BR-035, and two HR fixes. New codes:
+`NAME_REQUIRED`, `NAME_IS_PHONE` (both 400). New reason code: `is_phone`. New capability:
+`farm.settings.update`. New endpoints: `GET /api/production/yield/daily`,
+`GET` / `PATCH /api/farm/settings`.
+
+## C1. Error envelope: `fields`
+
+The envelope is `{code, error, details?, fields?}`. `fields` (top level) is the one place for
+per-field errors on validation failures: request field → reason code, e.g.
+`{"full_name": "required"}`. Reason codes sent today: `required`, `invalid`, `too_long`,
+`too_large`, `is_phone` (new: word it, e.g. "Enter a name, not a phone number"). Existing `fields`
+stay where they were. See [errors.md](errors.md).
+
+## C2. Names are never phone numbers (BR-033)
+
+**Shown names are `null` when a person has no real name** (empty, or a phone number: only digits,
+spaces, `+ - ( )`, with 9 or more digits). Never a role label, a username or "Team member": word
+the fallback from the role code, in the user's language. This applies to:
+
+| Where | Field |
+|---|---|
+| `GET /api/auth/me`, login / demo / switch-farm payloads, the token's `name` claim | `name` |
+| `GET /api/auth/me` | `staff_profile.full_name` |
+| Milk rows (`/api/production/yield`, `/yield/daily` sessions) | `milker_name`, `recorded_by_name` |
+| `/yield/daily` rows | `milker_names` (names only; a nameless milker is left out) |
+| `GET /api/production/milkers` | `name` |
+| Safety board, milk tests | `vet_name`, `updated_by`, `recorded_by_name` |
+| HR staff, payroll, payroll run lines, payslips | `name`, `staff_name` (`full_name` stays the stored value the staff form edits) |
+| Invitations, receipts (`issuer.name`), staff password reset (`user.name`), cooperative members | `name` |
+
+`milker_name` with no milker on record still falls back to the person who entered the record (as
+before), and both are null when that person has no real name. No milk or production response
+carries a phone number, for any role.
+
+**A real name is required where one is set.** Missing: `400 NAME_REQUIRED`,
+`fields: {<field>: "required"}`. A phone number: `400 NAME_IS_PHONE`, `fields: {<field>: "is_phone"}`.
+`<field>` is the key the request used (`full_name` or `name`):
+
+- `POST /api/auth/register` (also the super admin bootstrap): before, a missing name stored the
+  phone number. The register form must now require `full_name` for every sign-up.
+- `POST /api/auth/google/signup`: `full_name` / `name`, else Google's name; refused if neither.
+- `PATCH /api/auth/me` with `name`: an empty `name` was silently ignored and is now `NAME_REQUIRED`.
+- Cooperative admin (`admin_name`) and member invite (`full_name`): a missing name was
+  `VALIDATION_ERROR` and is now `NAME_REQUIRED`. CSV import rows: a phone-number name is a row
+  error `{row, code: "NAME_IS_PHONE", error}`.
+- `POST` / `PATCH /api/hr/staff` `full_name`: a phone number is `NAME_IS_PHONE` (a missing name on
+  create is unchanged: `VALIDATION_ERROR`; an empty one on edit still keeps the old name).
+- A staff login created from a staff record whose name is a phone number gets no name.
+
+**Existing accounts are not renamed.** `account_flags.name_required: true` (on `/me`, the session
+payload and the `PATCH /me` answer) while the account has no real name; ask for one and send
+`PATCH /api/auth/me {"name": "..."}`. The flag is false in the answer once it is set.
+
+## C3. `farm_today` (BR-035)
+
+`GET /api/auth/me` and the login, demo and switch-farm payloads send
+`"farm_timezone": "Africa/Nairobi", "farm_today": "2026-11-26"` (the login payload had no
+`farm_timezone` before). `GET /api/production/yield` and `/yield/daily` send `meta.farm_today`.
+It is the farm's day when the response was made: **do not keep it across the farm's midnight.**
+Label "Today" from the `meta.farm_today` of the response that carries the rows, or re-read `/me`
+(for example when the tab regains focus).
+
+## C4. One row per cow per day, and the farm's milking sessions (BR-034)
+
+**`GET /api/production/yield/daily`**: same query parameters, access (`production` page) and
+paging as `GET /api/production/yield`, newest day first, then by tag. `meta` adds `farm_today`.
+
+```json
+{
+  "items": [{
+    "key": "2026-11-25|42", "cow_id": 42, "cow_tag": "SF-009", "cow_name": "Upendo", "day": "2026-11-25",
+    "bucket": { "year": "2026", "month": "2026-11", "day": "2026-11-25" },
+    "sessions": {
+      "Morning": { "id": 9812, "litres": "6.0", "status": "VERIFIED", "timestamp": "2026-11-25T03:10:00+00:00",
+                   "milker_id": 7, "milker_name": "Wanjiru Kamau", "recorded_by": 4, "recorded_by_name": "Wanjiru Kamau",
+                   "recorded_by_is_milker": true, "recorded_via": "app",
+                   "avg_litres": "6.3", "vs_avg_litres": "-0.3", "significant_drop": false, "…": "every milk-list field" },
+      "Evening": null
+    },
+    "total_litres": "6.0", "avg_litres": "12.4", "vs_avg_litres": "-6.4", "significant_drop": false,
+    "status": "VERIFIED", "milker_names": ["Wanjiru Kamau"]
+  }],
+  "meta": { "page": 1, "per_page": 100, "total": 433, "pages": 5, "farm_today": "2026-11-26" },
+  "summary": { "…": "as GET /api/production/yield", "session_counts": { "Morning": 431, "Midday": 0, "Evening": 402 } }
+}
+```
+
+- `sessions`: a key for every session the farm milks (`null` without a record) and for any other
+  session with a record that day. **JSON keys carry no order: order the columns by
+  `milking_sessions`.** Each entry is the milk-list row (same fields, its record `id` for verify,
+  edit and delete) with litre figures as 1-dp strings, and `litres` in place of `amount`.
+- Filters: dates and search choose the cow-days; a `session` or `status` filter keeps a cow-day
+  when any of its milkings match, and the row still shows the whole day. `summary` counts the
+  matching milkings, as on the list.
+- `total_litres`: the day's litres. `avg_litres` / `vs_avg_litres`: against the cow's average
+  daily total over the 7 days before (days with records), null when there are none.
+- `significant_drop`: the milk-drop rule's own verdict, true when it flagged any of the day's
+  milkings (no second rule). `status`: the most serious of the day's, ISOLATED > FLAGGED >
+  RECORDED > VERIFIED.
+- Records saved before duplicates were refused may have two milkings in one session: the session
+  shows the later one, `total_litres` counts both, and `/yield` lists both.
+- Litre figures here are strings; `/yield` keeps numbers for now (backlog: the same strings there).
+
+**`recorded_by_is_milker`** on each session and on each `/yield` row: `true` only when the
+milker on record is known to be the person who entered it (the milker's login is the recorder),
+`false` when the milker's login is someone else, `null` when unknown (no milker on record, a
+milker without a login, or no recorder).
+
+**Milking sessions.** `GET /api/farm/settings` → `{"farm_id": "farm_3", "milking_sessions": ["Morning", "Evening"]}`
+for the session's farm (default Morning and Evening). `PATCH /api/farm/settings`
+`{"milking_sessions": [...]}`: sessions from Morning, Midday, Evening, each once, stored in the day's
+order (`fields.milking_sessions`: `required` for an empty list, `invalid` otherwise). Needs
+`farm.settings.update` (FARMER, FARM_ADMIN, ADMIN; a FARMER only on a single-farm workspace);
+others get `403 FORBIDDEN`. Every session payload (`/me`, login, demo, switch farm) sends
+`milking_sessions`. Both milk lists send `summary.session_counts` (records per session for the
+filters).
+
+## C5. Buyer totals (BR-002, BR-012)
+
+**`GET /api/finance/customers`** adds
+`"summary": {"customer_count": 12, "total_outstanding_kes": "18450.00", "settled_count": 7, "unknown_balance_count": 0}`
+over the listed customers: outstanding sums positive balances only (a credit never reduces what
+others owe); settled is a balance of 0 or less. Read it and delete the sums in `BuyersList.jsx`.
+
+**`GET /api/reports/buyer-performance`** takes several buyers (`buyer_id=1,2,3` or a repeated
+`buyer_id`) and combines them on the server:
+
+- `buyers`: `[{id, name, outstanding_balance_kes}]`, always sent. `buyer` is the buyer for one id
+  and `null` for several.
+- `summary`: the combined totals. Several buyers' `outstanding_balance_kes` sums what each owes
+  (credits not subtracted); one buyer's is its own balance, as before.
+- `daily_records`: one record per date, the buyers' figures added together.
+- Errors: `VALIDATION_ERROR` with `fields.buyer_id` `required`, `invalid`, or `too_large` (more than
+  100); an unknown id is `404 NOT_FOUND` with `details.missing_ids`.
+- A missing `start_date` or `end_date` leaves that side of the period open (it was a 500).
+- **Legacy buyers** (ids found in `buyers`, not `customers`): `outstanding_balance_kes` was the
+  sales' full amount, ignoring payments; it is now what the ledger still owes. On the local
+  development database two buyers change (production's values: checklist Phase 1c step 3):
+
+  | Tenant | Buyer | Before (KES) | After (KES) |
+  |---|---|---|---|
+  | 10 | 40 | 129526.80 | 47423.40 |
+  | 10 | 41 | 6825.00 | 487.00 |
+
+  Nine other legacy buyers (tenant 1) have no sales: 0 before and after.
+
+Replace the browser's combining in `OperationsReportsPage.jsx` with one call.
+
+## C6. Staff input that was a 500
+
+- `POST /api/hr/staff` with an unreadable `leave_start_date`, `leave_end_date`,
+  `expected_return_date` or `actual_return_date` (snake or camel case): `400 VALIDATION_ERROR`
+  "`<field>` must be in YYYY-MM-DD format.", `fields: {<field>: "invalid"}`.
+- `POST /api/hr/payroll` with an unreadable `base_salary`: `400 VALIDATION_ERROR`
+  "base_salary must be numeric.", `fields: {"base_salary": "invalid"}`.

@@ -225,6 +225,30 @@ No migrations and no new environment variables.
    column `farms.milking_sessions`; no rows change, so every farm keeps the default Morning and
    Evening until its owner changes it in settings). No new environment variables.
 
+3. [once] Read-only, to tell the frontend what changes: legacy buyers whose
+   `outstanding_balance_kes` in the buyer performance report changes (it was the sales' full
+   amount; it is now what the ledger still owes). Ids only, no names.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   SELECT b.tenant_id, b.id AS buyer_id,
+          coalesce(sum(s.total_cost), 0) AS before_kes,
+          coalesce(sum(CASE WHEN s.payment_status = 'PAID' THEN 0 ELSE s.total_cost - s.amount_paid END), 0) AS after_kes
+   FROM buyers b
+   LEFT JOIN sales_ledger s ON s.buyer_id = b.id AND s.tenant_id = b.tenant_id
+   WHERE NOT EXISTS (SELECT 1 FROM customers c WHERE c.id = b.id AND c.tenant_id = b.tenant_id)
+   GROUP BY b.tenant_id, b.id
+   HAVING coalesce(sum(s.total_cost), 0)
+          <> coalesce(sum(CASE WHEN s.payment_status = 'PAID' THEN 0 ELSE s.total_cost - s.amount_paid END), 0)
+   ORDER BY b.tenant_id, b.id;
+
+   ROLLBACK;
+   ```
+4. [once] Tell the frontend the changes in
+   [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1c): the
+   register form must send `full_name`, and names can now be `null`.
+
 ## Runbook: the platform admin lost their password (Phase 1b)
 
 1. Render → the web service → Shell (never over HTTP; there is no route for this).

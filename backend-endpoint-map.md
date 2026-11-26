@@ -14,7 +14,8 @@ This is the current backend contract for the frontend integration.
 - `404` means a referenced tenant-scoped record does not exist.
 - `409` means the create or update hits a tenant-scoped uniqueness conflict.
 - Frontend create flows should treat `409` as a business conflict and allow the user to retry with new data.
-- Every error body is `{"code": "STRING_CODE", "error": "message", "details"?: {}}`; the codes are in
+- Every error body is `{"code": "STRING_CODE", "error": "message", "details"?: {}, "fields"?: {}}`
+  (`fields`: per-field reason codes on validation errors); the codes are in
   [docs/contracts/errors.md](docs/contracts/errors.md). Token errors are `401 UNAUTHENTICATED` with
   `details.reason` (`missing`, `invalid`, `expired`, `revoked`).
 
@@ -50,8 +51,10 @@ Where implemented, filtering supports `q` and route-specific keys such as `statu
 
 - `GET /api/auth/me`: the signed-in user. Besides the account and farm fields it sends `role_label`
   (the role in words), `member_since` (`YYYY-MM-DD`) and `staff_profile`
-  (`{employee_id, full_name, job_title, hire_date, status}`, or null when the login has no employee record).
-- `PATCH /api/auth/me`: edit `name`, `farm_location`, `phone_number`, `email` (send only what changes; `''` or
+  (`{employee_id, full_name, job_title, hire_date, status}`, or null when the login has no employee record),
+  and `farm_timezone`, `farm_today` (`YYYY-MM-DD`, the farm's day now) and `milking_sessions`. `name` is null
+  while the account has no real name (`account_flags.name_required`).
+- `PATCH /api/auth/me`: edit `name` (a real name: `NAME_REQUIRED` / `NAME_IS_PHONE` otherwise), `farm_location`, `phone_number`, `email` (send only what changes; `''` or
   null clears phone or email). A changed phone or email is unverified again; a new email is sent a
   verification link. Errors: `PHONE_IN_USE` / `EMAIL_IN_USE` (409), `INVALID_PHONE` (400), and
   `400 VALIDATION_ERROR` with `fields.name` / `fields.farm_location` = `too_long` (120 / 150 characters).
@@ -165,6 +168,8 @@ The browser payload `{ id, name, breed, dob, hasCalved }` is accepted because `i
 - `POST /api/production/yield`
 - `GET /api/production/yield/<log_id>`
 - `DELETE /api/production/yield/<log_id>`
+- `GET /api/production/yield/daily` (one row per cow per farm day; same filters, paging and summary as the list)
+- `GET /api/farm/settings`, `PATCH /api/farm/settings` (`milking_sessions`; changing them needs `farm.settings.update`)
 - `GET /api/production/summary` (with `period=week|month|year`: period totals, see `docs/contracts/period-totals.md`)
 - `GET /api/production/group-totals`
 - `GET /api/breeding`
