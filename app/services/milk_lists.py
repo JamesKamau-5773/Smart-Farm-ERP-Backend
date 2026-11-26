@@ -116,7 +116,11 @@ def _row(key, entries, context, average, farm_sessions, serialize_log) -> dict:
     statuses, milkers, any_drop = [], [], False
     for log, tag, name in entries:  # oldest first: a later duplicate of a session replaces an earlier one
         entry = _session_entry(serialize_log(log, cow_tag=tag, cow_name=name, context=context.get(log.id)))
-        sessions[MilkSession.normalize(log.session) or log.session] = entry
+        slot = MilkSession.normalize(log.session) or log.session
+        # Records in this slot: 1, or more for duplicates saved before they were refused. The entry
+        # shows the latest; total_litres counts them all.
+        entry['record_count'] = (sessions[slot]['record_count'] + 1) if sessions.get(slot) else 1
+        sessions[slot] = entry
         total += Decimal(str(log.amount_liters))
         statuses.append(entry['status'])
         any_drop = any_drop or entry['significant_drop']

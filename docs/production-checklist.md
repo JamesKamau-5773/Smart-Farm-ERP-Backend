@@ -204,6 +204,11 @@ No migrations and no new environment variables.
    one (`PATCH /api/auth/me` with `name`). Note the counts; the numbers say how many people the
    app will ask for a name.
 
+   **C7**, in the same block: per farm (tenant id), the cow-day-session slots that hold more than
+   one milk record (duplicates saved before the app refused them) and how many records they hold.
+   `/yield/daily` shows the latest record of such a slot with `record_count`; nothing is merged or
+   deleted. Ids and counts only.
+
    ```sql
    BEGIN READ ONLY;
 
@@ -217,6 +222,19 @@ No migrations and no new environment variables.
    SELECT count(*) AS staff_named_by_phone
    FROM employees e
    WHERE (btrim(e.full_name) ~ '^[0-9[:space:]+()-]+$' AND length(regexp_replace(e.full_name, '[^0-9]', '', 'g')) >= 9);
+
+   -- C7. Cow-day-session slots with more than one milk record, by farm (the farm day as the app
+   -- counts it: Africa/Nairobi).
+   SELECT tenant_id, count(*) AS slots_with_duplicates, sum(records) AS records_in_them
+   FROM (
+     SELECT tenant_id, cow_id, CAST(timezone('Africa/Nairobi', "timestamp") AS DATE) AS day,
+            lower(btrim(session)) AS session, count(*) AS records
+     FROM milk_logs
+     GROUP BY 1, 2, 3, 4
+     HAVING count(*) > 1
+   ) slots
+   GROUP BY tenant_id
+   ORDER BY tenant_id;
 
    ROLLBACK;
    ```

@@ -78,6 +78,16 @@ class DailyRowsTestCase(BaseTestCase):
         self.assertEqual(body['summary']['session_counts'], {'Morning': 2, 'Midday': 0, 'Evening': 1})
         self.assertEqual(body['summary']['total_records'], 3)
 
+    def test_an_older_duplicate_is_counted_in_its_session(self):
+        self.assertEqual(self._daily()['items'][0]['sessions']['Morning']['record_count'], 1)
+        # Saved directly: the API refuses a second record for the same cow, day and session.
+        later = make_milk_log(tenant=self.tenant, cow_id=self.a.id, amount_liters=2, timestamp=_at(24, 4),
+                              recorded_by=self.owner.id)
+        db.session.commit()
+        a = self._daily()['items'][0]
+        self.assertEqual((a['sessions']['Morning']['id'], a['sessions']['Morning']['record_count']), (later.id, 2))
+        self.assertEqual((a['sessions']['Evening']['record_count'], a['total_litres']), (1, '14.0'))
+
     def test_recorded_by_is_milker_is_true_only_when_known(self):
         a, b = self._daily()['items']
         self.assertIs(a['sessions']['Morning']['recorded_by_is_milker'], True)

@@ -355,7 +355,9 @@ paging as `GET /api/production/yield`, newest day first, then by tag. `meta` add
   milkings (no second rule). `status`: the most serious of the day's, ISOLATED > FLAGGED >
   RECORDED > VERIFIED.
 - Records saved before duplicates were refused may have two milkings in one session: the session
-  shows the later one, `total_litres` counts both, and `/yield` lists both.
+  shows the latest, `total_litres` counts them all, and `/yield` lists each. Every session entry
+  has `record_count` (1 normally, 2 or more for such duplicates), so the row can explain why its
+  sessions don't add up to `total_litres`.
 - Litre figures here are strings; `/yield` keeps numbers for now (backlog: the same strings there).
 
 **`recorded_by_is_milker`** on each session and on each `/yield` row: `true` only when the
