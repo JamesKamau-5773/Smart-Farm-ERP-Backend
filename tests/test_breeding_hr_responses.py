@@ -263,7 +263,10 @@ class HrResponsesTestCase(_Case):
             ('bad loan', ('patch', url, {'json': {'loan_balance': 'x'}}), err(400, 'VALIDATION_ERROR', 'loan_balance must be numeric.')),
             ('negative deduction', ('patch', url, {'json': {'monthly_deduction': -1}}), err(400, 'VALIDATION_ERROR', 'monthly_deduction cannot be negative.')),
             ('bad deduction', ('patch', url, {'json': {'monthly_deduction': 'x'}}), err(400, 'VALIDATION_ERROR', 'monthly_deduction must be numeric.')),
-            ('bad leave date', ('patch', url, {'json': {'leave_start_date': 'x'}}), err(400, 'VALIDATION_ERROR', 'leave_start_date must be in YYYY-MM-DD format.')),
+            # Changed in Phase 1c: the same answer as on register, with the field's reason.
+            ('bad leave date', ('patch', url, {'json': {'leave_start_date': 'x'}}),
+             (400, {'code': 'VALIDATION_ERROR', 'error': 'leave_start_date must be in YYYY-MM-DD format.',
+                    'fields': {'leave_start_date': 'invalid'}})),
             ('bad leave days', ('patch', url, {'json': {'unpaid_leave_days_this_month': -1}}),
              err(400, 'VALIDATION_ERROR', 'unpaid_leave_days_this_month must be greater than or equal to 0.')),
         ])

@@ -30,6 +30,18 @@ class HRService:
             raise ValueError(f'{field_name} must be in YYYY-MM-DD format.')
 
     @staticmethod
+    def _optional_date(value, field_name: str):
+        """A leave or return date from a staff form: the date, None when blank, or
+        VALIDATION_ERROR with ``fields: {field_name: "invalid"}`` (register and edit alike)."""
+        if value in (None, ''):
+            return None
+        try:
+            return parse_iso_date(value)
+        except (TypeError, ValueError):
+            raise ApiError(ErrorCode.VALIDATION_ERROR, f'{field_name} must be in YYYY-MM-DD format.', 400,
+                           fields={field_name: 'invalid'}) from None
+
+    @staticmethod
     def _parse_int(value, field_name: str, *, minimum: Optional[int] = None):
         if value in (None, ''):
             return None
@@ -88,11 +100,7 @@ class HRService:
         ):
             if raw_value is None:
                 continue
-            try:
-                parsed_value = HRService._parse_date(raw_value, field_name)
-            except ValueError:
-                raise ApiError(ErrorCode.VALIDATION_ERROR, f'{field_name} must be in YYYY-MM-DD format.', 400,
-                               fields={field_name: 'invalid'}) from None
+            parsed_value = HRService._optional_date(raw_value, field_name)
             if field_name == 'leave_start_date':
                 leave_start_date = parsed_value
             elif field_name == 'leave_end_date':
@@ -252,11 +260,7 @@ class HRService:
         )
         for snake_name, camel_name in date_fields:
             if snake_name in data or camel_name in data:
-                try:
-                    parsed = HRService._parse_date(data.get(snake_name, data.get(camel_name)), snake_name)
-                except ValueError as exc:
-                    raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
-                setattr(employee, snake_name, parsed)
+                setattr(employee, snake_name, HRService._optional_date(data.get(snake_name, data.get(camel_name)), snake_name))
 
         if 'unpaid_leave_days_this_month' in data or 'unpaidLeaveDaysThisMonth' in data:
             try:

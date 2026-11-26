@@ -29,3 +29,11 @@ class HrBadInputTestCase(BaseTestCase):
         response = self.client.post('/api/hr/payroll', headers=self.headers, json={
             'staff_id': staff.get_json()['id'], 'payroll_year': 2026, 'payroll_month': 11, 'base_salary': 'fifteen thousand'})
         self._assert_invalid(response, 'base_salary', 'base_salary must be numeric.')
+
+    def test_edit_with_an_unreadable_leave_date_answers_as_register_does(self):
+        staff_id = self.client.post('/api/hr/staff', headers=self.headers, json=STAFF).get_json()['id']
+        for field in ('leave_start_date', 'leave_end_date', 'expected_return_date', 'actual_return_date'):
+            response = self.client.patch(f'/api/hr/staff/{staff_id}', headers=self.headers, json={field: '31/02/2026'})
+            self._assert_invalid(response, field, f'{field} must be in YYYY-MM-DD format.')
+        cleared = self.client.patch(f'/api/hr/staff/{staff_id}', headers=self.headers, json={'leave_start_date': ''})
+        self.assertEqual(cleared.status_code, 200, cleared.get_json())

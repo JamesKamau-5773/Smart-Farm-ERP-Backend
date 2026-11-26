@@ -409,6 +409,8 @@ Replace the browser's combining in `OperationsReportsPage.jsx` with one call.
 
 - `POST /api/hr/staff` with an unreadable `leave_start_date`, `leave_end_date`,
   `expected_return_date` or `actual_return_date` (snake or camel case): `400 VALIDATION_ERROR`
-  "`<field>` must be in YYYY-MM-DD format.", `fields: {<field>: "invalid"}`.
+  "`<field>` must be in YYYY-MM-DD format.", `fields: {<field>: "invalid"}`. It was a 500.
+- `PATCH /api/hr/staff/<id>` with one of those dates unreadable: the same answer. It was already
+  `400 VALIDATION_ERROR` with that message; `fields` is new.
 - `POST /api/hr/payroll` with an unreadable `base_salary`: `400 VALIDATION_ERROR`
   "base_salary must be numeric.", `fields: {"base_salary": "invalid"}`.
