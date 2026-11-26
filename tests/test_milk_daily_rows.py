@@ -83,6 +83,8 @@ class DailyRowsTestCase(BaseTestCase):
         self.assertIs(a['sessions']['Morning']['recorded_by_is_milker'], True)
         self.assertIs(a['sessions']['Evening']['recorded_by_is_milker'], False)
         self.assertIsNone(b['sessions']['Morning']['recorded_by_is_milker'])  # no milker on record
+        self.assertIsNone(b['sessions']['Morning']['milker_name'])  # not recorded: never the recorder
+        self.assertEqual(b['milker_names'], [])
         rows = self.client.get('/api/production/yield', headers=self.headers).get_json()['items']
         self.assertEqual({r['id']: r['recorded_by_is_milker'] for r in rows}[self.a_morning.id], True)
 

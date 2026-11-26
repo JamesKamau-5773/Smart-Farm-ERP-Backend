@@ -40,11 +40,13 @@ class MilkRowPeopleTestCase(BaseTestCase):
         self.assertEqual(row['recorded_by_name'], 'Wanjiru')
         self.assertEqual(row['recorded_via'], 'app')
 
-    def test_without_a_named_milker_the_recorder_is_the_milker(self):
+    def test_without_a_named_milker_no_milker_is_shown(self):
+        # A blank milker means the milker wasn't recorded: never assume it was the recorder.
         self.assertEqual(self._post().status_code, 201)
         row = self._rows()[0]
         self.assertIsNone(row['milker_id'])
-        self.assertEqual(row['milker_name'], 'Wanjiru')
+        self.assertIsNone(row['milker_name'])
+        self.assertIsNone(row['recorded_by_is_milker'])
         self.assertEqual(row['recorded_by_name'], 'Wanjiru')
 
     def test_milker_must_be_an_employee_of_this_farm(self):
@@ -67,7 +69,7 @@ class MilkRowPeopleTestCase(BaseTestCase):
         self.assertEqual(patch({'milker_id': self.milker.id}).get_json()['milker_id'], self.milker.id)
         self.assertEqual(self._rows()[0]['milker_name'], 'Otieno')
         self.assertIsNone(patch({'milker_id': None}).get_json()['milker_id'])
-        self.assertEqual(self._rows()[0]['milker_name'], 'Wanjiru')
+        self.assertIsNone(self._rows()[0]['milker_name'])
         self.assertEqual(patch({'milker_id': 'x'}).status_code, 400)
 
 

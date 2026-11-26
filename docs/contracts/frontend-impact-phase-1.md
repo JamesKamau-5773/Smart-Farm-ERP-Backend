@@ -285,9 +285,9 @@ the fallback from the role code, in the user's language. This applies to:
 | HR staff, payroll, payroll run lines, payslips | `name`, `staff_name` (`full_name` stays the stored value the staff form edits) |
 | Invitations, receipts (`issuer.name`), staff password reset (`user.name`), cooperative members | `name` |
 
-`milker_name` with no milker on record still falls back to the person who entered the record (as
-before), and both are null when that person has no real name. No milk or production response
-carries a phone number, for any role.
+milker_name null means the milker wasn't recorded; show 'Not recorded'. (Before, a record without
+a milker sent the name of the person who entered it; it no longer does: `recorded_by_name` says
+who entered it.) No milk or production response carries a phone number, for any role.
 
 **A real name is required where one is set.** Missing: `400 NAME_REQUIRED`,
 `fields: {<field>: "required"}`. A phone number: `400 NAME_IS_PHONE`, `fields: {<field>: "is_phone"}`.

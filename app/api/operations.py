@@ -142,7 +142,7 @@ def _serialize_milk_session(log, cow_tag=None, cow_name=None, context=None):
         'milkingDate': milking_date,
         'status': _milk_log_status(log),
         'milker': log.recorded_by,
-        # Who milked: the employee named on the record, else the person who entered it.
+        # Who milked: the employee named on the record; null when none was recorded.
         'milker_id': context.get('milker_id'),
         'milker_name': context.get('milker_name'),
         # Who entered it, and how ("WhatsApp" when there's no name to show).

@@ -76,3 +76,7 @@ session the farm does not milk is refused (and how old records of it are shown).
 `breeding_logs.technician_name` is typed text (often an AI service's name), not a person's
 account, so the name rule (app/utils/person_name.py) does not apply to it. Decide whether a
 phone number typed there should be refused or hidden too.
+
+## Always save the milker
+
+Recording form: default the milker to the signed-in user's employee so the milker is always saved explicitly (frontend + backend).

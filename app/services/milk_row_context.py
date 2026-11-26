@@ -20,8 +20,8 @@ def milk_row_context(logs) -> dict[int, dict]:
     """``{log.id: {milker_id, milker_name, recorded_by_name, recorded_by_is_milker, avg_litres,
     vs_avg_litres}}``.
 
-    * ``milker_name``: the employee recorded as the milker, else the person who entered it. Names
-      follow app/utils/person_name.py: None when the person has no real name.
+    * ``milker_name``: the employee recorded as the milker; None when no milker was recorded (never
+      the person who entered it) or the milker has no real name (app/utils/person_name.py).
     * ``recorded_by_is_milker``: see ``_recorded_by_is_milker``.
     * ``avg_litres`` / ``vs_avg_litres``: the cow's average for the same session over the
       ``ProductionService.ANOMALY_WINDOW_DAYS`` before this record, the same baseline the
@@ -51,7 +51,7 @@ def milk_row_context(logs) -> dict[int, dict]:
         average = averages.get(log.id)
         context[log.id] = {
             'milker_id': employee.id if employee else None,
-            'milker_name': name_for_employee(employee) if employee else recorded_by_name,
+            'milker_name': name_for_employee(employee),
             'recorded_by_name': recorded_by_name,
             'recorded_by_is_milker': _recorded_by_is_milker(log, employee),
             'avg_litres': round(float(average), 1) if average is not None else None,
