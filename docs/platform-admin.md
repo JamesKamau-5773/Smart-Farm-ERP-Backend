@@ -79,6 +79,7 @@ audit entry (`audit_logs`, with the reason, the OS user and the host).
 | Command | What it does |
 |---|---|
 | `flask platform status` | Read-only: the super admin, its tenant, 2FA state, and what that tenant holds. |
+| `flask platform reset-password --reason "…" [--dry-run]` | For a super admin who has lost the password. Asks for the new password twice at a hidden prompt and enforces the password policy; ends every session of the account and deletes its verified-session records. Two-factor authentication stays enrolled, so the next sign-in asks for the authenticator code as usual. Audit entry `SUPER_ADMIN_PASSWORD_RESET` with the reason; the password is never shown, logged or audited. There is no HTTP route for it. |
 | `flask platform reset-2fa --reason "…" [--dry-run]` | Deletes the super admin's authenticator secret, recovery codes and verified sessions; ends all their sessions. They enrol again at next sign-in. |
 | `flask platform transfer-super-admin --to <phone> --reason "…" [--dry-run]` | Atomically demotes the current super admin (deactivated, stays in the platform tenant) and moves the account with that phone into the platform tenant as super admin. Ends both accounts' sessions. You type the phone number to confirm. Refuses demo, deactivated or staff-linked accounts and a farm's last owner. |
 | `flask platform move-super-admin --reason "…" [--dry-run]` | For a super admin created before the platform tenant existed: moves the account into the platform tenant. Refuses if its current tenant holds any farm data. Changes only the account. |

@@ -177,10 +177,15 @@ class MfaService:
         removed = {
             'credential': UserMfaCredential.query.filter_by(user_id=user.id).delete(),
             'recovery_codes': UserMfaRecoveryCode.query.filter_by(user_id=user.id).delete(),
-            'verified_sessions': MfaSession.query.filter_by(user_id=user.id).delete(),
+            'verified_sessions': MfaService.end_verified_sessions(user),
         }
         db.session.flush()
         return removed
+
+    @staticmethod
+    def end_verified_sessions(user: User) -> int:
+        """Deletes the records of sessions that passed 2FA; the enrolment itself stays. The caller commits."""
+        return MfaSession.query.filter_by(user_id=user.id).delete()
 
     # -- helpers ----------------------------------------------------------------------------
     @staticmethod

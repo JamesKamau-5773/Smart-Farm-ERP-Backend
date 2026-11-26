@@ -171,6 +171,24 @@ def split_super_admin(reason, username, name, email, dry_run):
     _run_plan(plan, dry_run=False, typed_confirmation=username.strip())
 
 
+@platform_cli.command('reset-password')
+@click.option('--reason', required=True, help=_REASON_HELP)
+@click.option('--dry-run', is_flag=True, help='Show what would change and stop.')
+def reset_password(reason, dry_run):
+    """Set a new password for the super admin (typed twice at a hidden prompt).
+
+    Ends every session; two-factor authentication stays enrolled. Server only: never over HTTP.
+    """
+    from app.services.platform_account_service import PlatformAccountService
+
+    preview = PlatformAccountService.plan_reset_password(reason)
+    if dry_run or preview.refused:
+        _run_plan(preview, dry_run=True)
+        return
+    password = click.prompt('New password for the super admin', hide_input=True, confirmation_prompt=True)
+    _run_plan(PlatformAccountService.plan_reset_password(reason, password), dry_run=False)
+
+
 jobs_cli = AppGroup('jobs', help='Scheduled jobs (Render Cron Jobs run `flask jobs run <name>`).')
 
 

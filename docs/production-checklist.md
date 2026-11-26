@@ -79,3 +79,13 @@ No migrations and no new environment variables.
 1. [optional, after deploying] Render Shell: `flask --app run:app demo seed` rebuilds the public
    demo on the current accounting (charged sales, allocated buyer payments) right away. Without it
    the demo changes at its next daily refresh. It touches only the demo workspace.
+
+## Runbook: the platform admin lost their password (Phase 1b)
+
+1. Render → the web service → Shell (never over HTTP; there is no route for this).
+2. `flask --app run:app platform reset-password --reason "<who asked, and why>" --dry-run` to see
+   the plan, then the same command without `--dry-run`.
+3. Type the new password twice at the hidden prompt (the password policy applies), then confirm.
+4. Every session of the account ends. Sign in with the new password; two-factor authentication
+   is unchanged, so enter the authenticator code as usual.
+5. If the authenticator is lost too, also run `flask --app run:app platform reset-2fa` (Phase 0A).

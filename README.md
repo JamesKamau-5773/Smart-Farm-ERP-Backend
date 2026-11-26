@@ -219,6 +219,7 @@ the server only:
 
 ```bash
 flask platform status
+flask platform reset-password --reason "…" [--dry-run]
 flask platform reset-2fa --reason "…" [--dry-run]
 flask platform transfer-super-admin --to <phone> --reason "…" [--dry-run]
 flask platform move-super-admin --reason "…" [--dry-run]
