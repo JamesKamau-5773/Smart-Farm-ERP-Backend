@@ -10,7 +10,7 @@ from app.utils.current_user import require_current_user
 from app.utils.rate_limiting import authenticated_user_key
 from app.services.platform_access_service import PlatformAccessService
 from app.utils.decorators import platform_admin_required
-from app.utils.jwt_payload import normalize_tenant_type
+from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, public_cooperative_id, public_tenant_id
 from app.utils.api_errors import ErrorCode, error_response
 from app.services.access_policy import MEMBERS_INVITE, role_allows
 
@@ -57,19 +57,20 @@ def profile():
         except ValueError:
             tenant_type = 'single'
 
+        is_cooperative = tenant_type == 'cooperative'
         return jsonify({
             "tenant_id": claims.get('tenant_id'),
-            "cooperative_id": claims.get('cooperative_id') or claims.get('tenant_id'),
+            "cooperative_id": claims.get('tenant_id') if is_cooperative else None,
             "tenant_name": claims.get('tenant_name'),
-            "cooperative_name": claims.get('cooperative_name') or claims.get('tenant_name'),
+            "cooperative_name": claims.get('tenant_name') if is_cooperative else None,
             "tenant_type": tenant_type,
         }), 200
 
     return jsonify({
-        "tenant_id": f"tenant_{tenant.id}",
-        "cooperative_id": f"tenant_{tenant.id}",
+        "tenant_id": public_tenant_id(tenant.id),
+        "cooperative_id": public_cooperative_id(tenant.id, tenant.tenant_type),
         "tenant_name": tenant.name,
-        "cooperative_name": tenant.name,
+        "cooperative_name": cooperative_name(tenant.name, tenant.tenant_type),
         "tenant_type": normalize_tenant_type(getattr(tenant, 'tenant_type', None)),
         "region": getattr(tenant, 'region', None),
         "registration_number": getattr(tenant, 'registration_number', None),

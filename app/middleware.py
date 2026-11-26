@@ -57,7 +57,6 @@ def set_tenant_context():
     g.actor_id = None
     g.auth_method = None
     g.tenant_id = None
-    g.cooperative_id = None
     g.farm_id = None
 
     _drop_invalid_authorization_header()
@@ -84,7 +83,6 @@ def set_tenant_context():
     g.actor_id = identity
     g.auth_method = claims.get("amr")
     g.tenant_id = tenant_id
-    g.cooperative_id = tenant_id
     g.farm_id = farm_id
 
     if tenant_id:

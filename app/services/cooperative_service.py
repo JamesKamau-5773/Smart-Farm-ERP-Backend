@@ -16,7 +16,7 @@ from app.services.audit_service import record_audit
 from app.services.auth_service import AuthService
 from app.services.account_invitation_service import AccountInvitationService
 from app.services.page_access import normalize_page_access
-from app.utils.jwt_payload import normalize_tenant_type, public_farm_id, public_tenant_id
+from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, public_cooperative_id, public_farm_id, public_tenant_id
 from app.utils.phone import phone_identifier, phone_username
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
@@ -40,9 +40,9 @@ class CooperativeService:
     @staticmethod
     def _serialize_cooperative(tenant: Tenant) -> dict:
         return {
-            'cooperative_id': public_tenant_id(tenant.id),
+            'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type),
             'tenant_id': public_tenant_id(tenant.id),
-            'cooperative_name': tenant.name,
+            'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type),
             'tenant_name': tenant.name,
             'tenant_type': normalize_tenant_type(getattr(tenant, 'tenant_type', None)),
             'region': getattr(tenant, 'region', None),
@@ -217,8 +217,8 @@ class CooperativeService:
             },
             'invite_token': invite_token,
             'invite_url': invite_url,
-            'cooperative_id': public_tenant_id(tenant.id),
-            'cooperative_name': tenant.name,
+            'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type),
+            'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type),
         }), 201
 
     @staticmethod
@@ -324,8 +324,8 @@ class CooperativeService:
         status_code = 201 if not errors else 207
         return jsonify({
             'message': 'CSV member import completed.',
-            'cooperative_id': public_tenant_id(tenant.id),
-            'cooperative_name': tenant.name,
+            'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type),
+            'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type),
             'created_count': len(created_members),
             'error_count': len(errors),
             'members': created_members,

@@ -24,6 +24,15 @@ def public_farm_id(farm_pk: int) -> str:
     return f"farm_{farm_pk}"
 
 
+def public_cooperative_id(tenant_pk: int, tenant_type: Optional[str]) -> Optional[str]:
+    """The tenant's public id when it is a cooperative; None for a single farm."""
+    return public_tenant_id(tenant_pk) if normalize_tenant_type(tenant_type) == 'cooperative' else None
+
+
+def cooperative_name(tenant_name: Optional[str], tenant_type: Optional[str]) -> Optional[str]:
+    return tenant_name if normalize_tenant_type(tenant_type) == 'cooperative' else None
+
+
 def parse_public_id(value: str, prefix: str) -> str:
     value = str(value or "").strip()
     if value.startswith(prefix):
@@ -55,8 +64,6 @@ def build_auth_payload(*,
     tenant_type = normalize_tenant_type(tenant_type)
 
     farms_payload = [{"id": public_farm_id(fid), "name": fname} for fid, fname in available_farms]
-    cooperative_id = public_tenant_id(tenant_pk)
-
     return {
         "sub": str(user_id),
         "name": name,
@@ -64,10 +71,11 @@ def build_auth_payload(*,
         "phone_number": phone_number,
         "role": role,
         "requires_password_reset": requires_password_reset,
-        "tenant_id": cooperative_id,
-        "cooperative_id": cooperative_id,
+        "tenant_id": public_tenant_id(tenant_pk),
+        # Set only for a cooperative tenant; a single farm has none (tell them apart by tenant_type).
+        "cooperative_id": public_cooperative_id(tenant_pk, tenant_type),
         "tenant_name": tenant_name,
-        "cooperative_name": tenant_name,
+        "cooperative_name": cooperative_name(tenant_name, tenant_type),
         "tenant_type": tenant_type,
         "farm_location": farm_location,
         # None only for platform sessions, whose tenant has no farm.

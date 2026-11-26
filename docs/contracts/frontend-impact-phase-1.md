@@ -215,3 +215,22 @@ page, and saving needs the `feed` page (or a farm administrator), the same as th
 With default page access, vets no longer see the unit list on that path (they have no feeding
 page); farm managers and supervisors may now save there (they have the feed page); farm hands
 keep the list.
+
+## B8. `cooperative_id` only for cooperatives
+
+`cooperative_id` and `cooperative_name` are now `null` for a single-farm workspace and set only
+when `tenant_type` is `"cooperative"`: in the login response and session claims, in
+`GET /api/auth/me` (which now has them, read live, together with a live `tenant_type`), in
+`GET /api/tenant/profile`, and in the member invite and CSV import responses. Before, every
+workspace had `cooperative_id` equal to its `tenant_id`.
+
+What this means for the frontend:
+
+- `normalizeSessionUser` and `normalizeTenantProfile` (`backendApi.js`) refill a missing
+  `cooperative_id` from `tenant_id`, so nothing visible changes until those fallbacks go.
+- `TenantContext.isCooperative` is `tenant_type === 'cooperative' || Boolean(cooperative_id)`,
+  which is true for every user today, so the farm switcher shows for single-farm workspaces.
+  **Single-farm workspaces should not see the farm switcher:** decide "cooperative" by
+  `tenant_type` alone and drop the `cooperative_id` fallbacks (agreed; the frontend will switch).
+- Use `tenant_id` for scoping everywhere (`X-Tenant-ID`, cache keys, the offline store), never
+  `cooperative_id`.

@@ -6,7 +6,7 @@ from app.services.cooperative_service import CooperativeService
 from app.services.password_reset_service import PasswordResetService
 from app import limiter
 from app.repositories.user_repo import UserRepository
-from app.utils.jwt_payload import parse_public_int_id
+from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, parse_public_int_id, public_cooperative_id
 from app.utils.clock import farm_timezone_name
 from app.services.page_access import normalize_page_access
 from app.services.account_state_service import AccountStateService
@@ -153,7 +153,10 @@ def me():
         'farm_location': getattr(user, 'farm_location', None),
         'tenant_id': claims.get('tenant_id') or (f'tenant_{tenant.id}' if tenant else None),
         'tenant_name': claims.get('tenant_name') or (tenant.name if tenant else None),
-        'tenant_type': claims.get('tenant_type') or (getattr(tenant, 'tenant_type', None) if tenant else None),
+        # Live from the tenant: cooperative_id / cooperative_name only for a cooperative.
+        'tenant_type': normalize_tenant_type(tenant.tenant_type) if tenant else claims.get('tenant_type'),
+        'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type) if tenant else None,
+        'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type) if tenant else None,
         'farm_id': claims.get('farm_id'),
         'farm_name': claims.get('farm_name'),
         'available_farms': claims.get('available_farms', []),
