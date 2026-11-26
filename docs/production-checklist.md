@@ -6,6 +6,9 @@ current: each phase adds its steps here.
 
 Conventions: **[once]** a one-time step; **[each deploy]** repeated on every deploy.
 
+> **Open hole in production:** `/mpesa/callback` is public on origin/main and lets anyone record a
+> fake customer payment. Closed by 287f39c (Phase 0A); deploy it alone if 0A is delayed.
+
 ## Before any deploy [each deploy]
 
 1. Take a Neon backup branch of the production database (Neon console → Branches → New

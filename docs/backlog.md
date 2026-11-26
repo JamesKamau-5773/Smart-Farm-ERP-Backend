@@ -19,6 +19,12 @@ Thin over existing data: no new tables. It supplies what the frontend's WhatsApp
 PDFs and tax are separate: they need decisions on numbering and tax rules first. The frontend has
 never called the old invoice routes (`/buyers/<id>/invoice/generate`, `/invoices/<id>/send`).
 
+## Phase 0B M-Pesa rebuild
+
+Phase 0B M-Pesa rebuild (per-farm credentials, STK query verification, idempotent callbacks,
+reconciliation); Phase 4 depends on it. Paused: it is a later feature, not part of the current
+phases. Until then the callback stays unrouted (287f39c, Phase 0A).
+
 ## Services that still build HTTP responses
 
 13 service modules still call `jsonify` / `error_response` (listed in
