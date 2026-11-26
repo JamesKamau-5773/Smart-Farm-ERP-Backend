@@ -10,7 +10,8 @@ database (security-relevant state is read live, never trusted from the token alo
 * ``tenant_scope(tenant_id)`` for repositories: the explicit tenant, else the request's; never an
   unscoped query.
 * ``check_tenant_header()`` (a before-request hook): an ``X-Tenant-ID`` header that disagrees
-  with the token is ``403 FORBIDDEN``.
+  with the token is ``403 FORBIDDEN`` with ``details.reason`` ``tenant_mismatch``
+  (``tenant_mismatch_response()``, also used where a request body names another tenant).
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from app.utils.api_errors import ApiError, ErrorCode, error_response
 TENANT_MISSING = 'tenant_missing'
 TENANT_INVALID = 'tenant_invalid'
 TENANT_CHANGED = 'tenant_changed'
+TENANT_MISMATCH = 'tenant_mismatch'
 TENANT_ERROR_MESSAGE = 'Missing or invalid tenant in token.'
 TENANT_HEADER = 'X-Tenant-ID'
 
@@ -114,5 +116,11 @@ def check_tenant_header():
         return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid X-Tenant-ID header.', status=400)
     tenant_id = current_tenant_id()
     if tenant_id is not None and int(match.group(1)) != tenant_id:
-        return error_response(ErrorCode.FORBIDDEN, 'Tenant context mismatch.', status=403)
+        return tenant_mismatch_response()
     return None
+
+
+def tenant_mismatch_response():
+    """The request names a tenant other than the session's: 403, told apart by its reason."""
+    return error_response(ErrorCode.FORBIDDEN, 'Tenant context mismatch.', status=403,
+                          details={'reason': TENANT_MISMATCH})

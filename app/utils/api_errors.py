@@ -54,7 +54,7 @@ class ErrorCode:
     # -- General: one per HTTP status ------------------------------------------------------
     VALIDATION_ERROR = _register('VALIDATION_ERROR', 400, 'The request is missing a field or has an invalid value.', 'General')
     UNAUTHENTICATED = _register('UNAUTHENTICATED', 401, 'No valid session: the token is missing, malformed, expired or revoked (`details.reason`).', 'General')
-    FORBIDDEN = _register('FORBIDDEN', 403, 'Signed in, but this account may not do this.', 'General')
+    FORBIDDEN = _register('FORBIDDEN', 403, 'Signed in, but this account may not do this (`details.reason`: `tenant_mismatch` when the request names another farm than the session\'s).', 'General')
     NOT_FOUND = _register('NOT_FOUND', 404, 'The resource does not exist, or belongs to another farm.', 'General')
     METHOD_NOT_ALLOWED = _register('METHOD_NOT_ALLOWED', 405, 'The path exists but not with this HTTP method.', 'General')
     CONFLICT = _register('CONFLICT', 409, 'The change conflicts with existing data (for example a duplicate).', 'General')

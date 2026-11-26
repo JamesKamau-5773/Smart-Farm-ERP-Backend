@@ -100,7 +100,15 @@ class TenantHeaderTestCase(BaseTestCase):
             for path in SAMPLE_ROUTES:
                 response = self.client.get(path, headers={**self.headers, 'X-Tenant-ID': value})
                 self.assertEqual(response.status_code, 403, path)
-                self.assertEqual(response.get_json(), {'code': 'FORBIDDEN', 'error': 'Tenant context mismatch.'})
+                self.assertEqual(response.get_json(), {'code': 'FORBIDDEN', 'error': 'Tenant context mismatch.',
+                                                       'details': {'reason': 'tenant_mismatch'}})
+
+    def test_a_body_naming_another_tenant_has_the_same_reason(self):
+        other = make_tenant(name='Other Farm')
+        db.session.commit()
+        response = self.client.post('/api/v1/tasks/1/complete', headers=self.headers,
+                                    json={'tenant_id': other.id, 'user_id': self.auth_user.id})
+        self.assertEqual((response.status_code, response.get_json()['details']), (403, {'reason': 'tenant_mismatch'}))
 
     def test_matching_header_is_fine_and_garbage_is_rejected(self):
         for value in (public_tenant_id(self.tenant.id), str(self.tenant.id)):

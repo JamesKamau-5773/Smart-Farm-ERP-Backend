@@ -32,7 +32,7 @@ Every error response has this shape:
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | The request is missing a field or has an invalid value. |
 | `UNAUTHENTICATED` | 401 | No valid session: the token is missing, malformed, expired or revoked (`details.reason`). |
-| `FORBIDDEN` | 403 | Signed in, but this account may not do this. |
+| `FORBIDDEN` | 403 | Signed in, but this account may not do this (`details.reason`: `tenant_mismatch` when the request names another farm than the session's). |
 | `NOT_FOUND` | 404 | The resource does not exist, or belongs to another farm. |
 | `METHOD_NOT_ALLOWED` | 405 | The path exists but not with this HTTP method. |
 | `CONFLICT` | 409 | The change conflicts with existing data (for example a duplicate). |

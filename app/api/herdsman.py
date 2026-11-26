@@ -7,7 +7,7 @@ from app.models.user import User
 from app.services.access_policy import TASKS_COMPLETE, role_allows
 from app.utils.decorators import require_tenant_context
 from app.utils.api_errors import ErrorCode, error_response
-from app.utils.context import require_tenant_id
+from app.utils.context import require_tenant_id, tenant_mismatch_response
 
 herdsman_bp = Blueprint('herdsman', __name__)
 
@@ -33,7 +33,7 @@ def mark_task_complete(routine_id):
     current_tenant_id = require_tenant_id()
 
     if tenant_id != current_tenant_id:
-        return error_response(ErrorCode.FORBIDDEN, "Tenant context mismatch.", status=403)
+        return tenant_mismatch_response()
 
     user = db.session.get(User, user_id)
     if not user or user.tenant_id != tenant_id or not user.is_active:
