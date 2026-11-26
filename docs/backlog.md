@@ -25,6 +25,13 @@ Phase 0B M-Pesa rebuild (per-farm credentials, STK query verification, idempoten
 reconciliation); Phase 4 depends on it. Paused: it is a later feature, not part of the current
 phases. Until then the callback stays unrouted (287f39c, Phase 0A).
 
+## Cooperative member ownership
+
+Cows have no owner/member column, so in a cooperative workspace every member FARMER can view and
+change every member's cows (edit, milk, treatments, hold/release, delete). Needs a product
+decision on how cooperatives use the app before any change. Production check C6
+(`production-checklist.md`, Phase 1b) counts the cooperatives and their members.
+
 ## Services that still build HTTP responses
 
 13 service modules still call `jsonify` / `error_response` (listed in

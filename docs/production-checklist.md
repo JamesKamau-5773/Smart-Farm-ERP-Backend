@@ -100,6 +100,10 @@ No migrations and no new environment variables.
      `M-Pesa payment from <phone>`). M-Pesa payments have never been run in production, so
      **every row is suspect**. The two last columns say which mark matched; a payment that user 1
      recorded by hand without a method also matches the second one.
+   - **C6**: how cooperatives are used: the number of cooperative tenants, then for each one its
+     cows and its users by role (ids and counts only). In a cooperative every member FARMER can
+     change every member's cows (see "Cooperative member ownership" in the backlog); this shows
+     how many workspaces and people that affects.
 
    ```sql
    BEGIN READ ONLY;
@@ -175,6 +179,18 @@ No migrations and no new environment variables.
    WHERE t.category = 'PAYMENT' AND t.customer_id IS NOT NULL
      AND (t.description LIKE 'M-Pesa payment from %' OR (t.recorded_by = 1 AND t.payment_method IS NULL))
    ORDER BY t.timestamp;
+
+   -- C6. Cooperative tenants: how many, then per tenant its cows and its users by role.
+   SELECT count(*) AS cooperative_tenants
+   FROM tenants WHERE lower(trim(tenant_type)) = 'cooperative';
+
+   SELECT t.id AS tenant_id,
+          (SELECT count(*) FROM cows c WHERE c.tenant_id = t.id) AS cows,
+          u.role, count(u.id) AS users
+   FROM tenants t LEFT JOIN users u ON u.tenant_id = t.id
+   WHERE lower(trim(t.tenant_type)) = 'cooperative'
+   GROUP BY t.id, u.role
+   ORDER BY t.id, u.role;
 
    ROLLBACK;
    ```
