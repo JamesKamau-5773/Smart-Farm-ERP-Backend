@@ -175,3 +175,11 @@ an internal-detail fix in the spirit of B2:
 | Where | Before | After |
 |---|---|---|
 | Register staff, unreadable `loan_balance` or `monthly_deduction`, 400 | `[<class 'decimal.ConversionSyntax'>]` | `loan_balance and monthly_deduction must be numeric.` |
+
+## B6. Readable `Retry-After` and `X-Request-ID`
+
+Cross-origin responses to the frontend's origins now send
+`Access-Control-Expose-Headers: Retry-After, X-Request-ID`, so the browser lets JavaScript read
+them: the wait countdown on a `429` (`authErrorMessages.js`) gets its seconds from `Retry-After`
+instead of falling back, and support screens can show the request id. `X-RateLimit-*` stay
+unexposed.
