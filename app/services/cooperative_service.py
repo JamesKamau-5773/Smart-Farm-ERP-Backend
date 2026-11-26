@@ -20,7 +20,9 @@ from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, publi
 from app.utils.phone import phone_identifier, phone_username
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.person_name import name_field, require_person_name
+from app.utils.user_display import name_for_user
+from app.utils.api_errors import ApiError, ErrorCode, error_response
 
 
 class CooperativeService:
@@ -78,8 +80,10 @@ class CooperativeService:
             return error_response(ErrorCode.VALIDATION_ERROR, 'region is required.', status=400)
         if not registration_number:
             return error_response(ErrorCode.VALIDATION_ERROR, 'registration_number is required.', status=400)
-        if not admin_name:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'admin_name is required.', status=400)
+        try:
+            admin_name = require_person_name(admin_name, 'admin_name')
+        except ApiError as error:
+            return error.to_response()
         if not admin_username:
             return error_response(ErrorCode.VALIDATION_ERROR, 'admin_username or admin_phone_number is required.', status=400)
         violations = PasswordPolicy.violations(admin_password, personal_values=[admin_username, admin_phone, admin_email])
@@ -136,7 +140,7 @@ class CooperativeService:
             'farm': {'id': public_farm_id(farm.id), 'name': farm.name},
             'admin': {
                 'id': admin_user.id,
-                'name': admin_user.name,
+                'name': name_for_user(admin_user),
                 'username': admin_user.username,
                 'role': admin_user.role,
             },
@@ -153,7 +157,7 @@ class CooperativeService:
         if not tenant:
             return error_response(ErrorCode.NOT_FOUND, 'Tenant not found.', status=404)
 
-        full_name = (data.get('full_name') or data.get('name') or '').strip()
+        raw_name, name_key = name_field(data, 'full_name', 'name')
         phone_number = AuthService._normalize_phone_number(data.get('phone_number') or data.get('phoneNumber'))
         email = (data.get('email') or '').strip() or None
         role = (data.get('role') or Role.FARMER).strip().upper() or Role.FARMER
@@ -162,8 +166,10 @@ class CooperativeService:
         except ValueError as error:
             return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
 
-        if not full_name:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'full_name is required.', status=400)
+        try:
+            full_name = require_person_name(raw_name, name_key)
+        except ApiError as error:
+            return error.to_response()
         if not phone_number:
             return error_response(ErrorCode.VALIDATION_ERROR, 'phone_number is required and must be a valid phone number.', status=400)
         allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
@@ -209,7 +215,7 @@ class CooperativeService:
             'message': 'Member invite created successfully.',
             'member': {
                 'id': member.id,
-                'name': member.name,
+                'name': name_for_user(member),
                 'username': member.username,
                 'role': member.role,
                 'is_active': member.is_active,
@@ -265,6 +271,11 @@ class CooperativeService:
             if not full_name or not phone_number:
                 errors.append({'row': row_number, 'error': 'full_name and phone_number are required.'})
                 continue
+            try:
+                full_name = require_person_name(full_name, 'full_name')
+            except ApiError as error:
+                errors.append({'row': row_number, 'code': error.code, 'error': error.message})
+                continue
             if not normalized_phone:
                 errors.append({'row': row_number, 'error': 'phone_number must be a valid phone number.'})
                 continue
@@ -301,7 +312,7 @@ class CooperativeService:
 
                     created_members.append({
                         'id': member.id,
-                        'name': member.name,
+                        'name': name_for_user(member),
                         'username': member.username,
                         'phone_number': normalized_phone,
                         'farm_location': farm_location,

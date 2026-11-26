@@ -38,7 +38,7 @@
   </header>
 
   <div class="metadata">
-    <div class="metadata-item"><div class="label">Employee</div><div class="metadata-value">{{ slip.staff_name }}</div></div>
+    <div class="metadata-item"><div class="label">Employee</div><div class="metadata-value">{{ slip.staff_name or '—' }}</div></div>
     <div class="metadata-item"><div class="label">Role</div><div class="metadata-value">{{ slip.role or 'Not recorded' }}</div></div>
     <div class="metadata-item"><div class="label">ID number</div><div class="metadata-value">{{ slip.id_number or 'Not recorded' }}</div></div>
   </div>

@@ -14,6 +14,7 @@ from app.services.hr_serializers import EmployeeSerializer, PayrollRecordSeriali
 from app.utils.clock import farm_today, utc_now
 from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.numbers import to_decimal
+from app.utils.person_name import name_field, require_person_name
 
 
 class HRService:
@@ -49,6 +50,7 @@ class HRService:
 
         if not full_name or not hire_date_raw or base_salary_raw is None:
             raise ApiError(ErrorCode.VALIDATION_ERROR, 'full_name, hire_date, and base_salary are required.', 400)
+        full_name = require_person_name(full_name, name_field(data, 'full_name', 'name')[1])
 
         try:
             hire_date = date.fromisoformat(str(hire_date_raw))
@@ -180,7 +182,9 @@ class HRService:
         old_state = EmployeeSerializer.serialize(employee)
 
         if 'full_name' in data or 'name' in data:
-            employee.full_name = (data.get('full_name') or data.get('name') or employee.full_name).strip()
+            raw_name, name_key = name_field(data, 'full_name', 'name')
+            if isinstance(raw_name, str) and raw_name.strip():
+                employee.full_name = require_person_name(raw_name, name_key)
 
         if 'role' in data:
             employee.role = (data.get('role') or '').strip() or None

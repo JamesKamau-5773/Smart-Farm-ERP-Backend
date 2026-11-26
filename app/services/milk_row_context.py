@@ -13,13 +13,16 @@ from app.models.hr import Employee
 from app.models.supply import MilkLog
 from app.models.user import User
 from app.services.production_service import ProductionService
-from app.utils.user_display import name_for_user
+from app.utils.user_display import name_for_employee, name_for_user
 
 
 def milk_row_context(logs) -> dict[int, dict]:
-    """``{log.id: {milker_id, milker_name, recorded_by_name, avg_litres, vs_avg_litres}}``.
+    """``{log.id: {milker_id, milker_name, recorded_by_name, recorded_by_is_milker, avg_litres,
+    vs_avg_litres}}``.
 
-    * ``milker_name``: the employee recorded as the milker, else the person who entered it.
+    * ``milker_name``: the employee recorded as the milker, else the person who entered it. Names
+      follow app/utils/person_name.py: None when the person has no real name.
+    * ``recorded_by_is_milker``: see ``_recorded_by_is_milker``.
     * ``avg_litres`` / ``vs_avg_litres``: the cow's average for the same session over the
       ``ProductionService.ANOMALY_WINDOW_DAYS`` before this record, the same baseline the
       milk-drop rule uses, and this record's litres minus it. Null when the cow has no record of
@@ -48,14 +51,24 @@ def milk_row_context(logs) -> dict[int, dict]:
         average = averages.get(log.id)
         context[log.id] = {
             'milker_id': employee.id if employee else None,
-            'milker_name': employee.full_name if employee else recorded_by_name,
+            'milker_name': name_for_employee(employee) if employee else recorded_by_name,
             'recorded_by_name': recorded_by_name,
+            'recorded_by_is_milker': _recorded_by_is_milker(log, employee),
             'avg_litres': round(float(average), 1) if average is not None else None,
             'vs_avg_litres': (
                 round(float(Decimal(str(log.amount_liters)) - average), 1) if average is not None else None
             ),
         }
     return context
+
+
+def _recorded_by_is_milker(log, employee):
+    """True only when the milker on record is known to be the person who entered the record (the
+    milker's login is the recorder); False when the milker's login is someone else; None when
+    unknown: no milker on record, a milker without a login, or no recorder."""
+    if employee is None or employee.user_id is None or log.recorded_by is None:
+        return None
+    return employee.user_id == log.recorded_by
 
 
 def _window_averages(logs) -> dict[int, Decimal]:

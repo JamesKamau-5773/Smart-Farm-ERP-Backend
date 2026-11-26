@@ -19,6 +19,8 @@ from app.services.session_service import AuthMethod, SessionService
 from app.services.workspace_provisioning_service import WorkspaceProvisioningService, WorkspaceRequest
 from app.utils.auth_errors import AuthError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.person_name import name_field, require_person_name
+from app.utils.user_display import name_for_user
 from app.utils.phone import InvalidPhoneNumber, phone_identifier, phone_username, to_e164, try_to_e164
 from app.utils.jwt_payload import (
     build_auth_payload,
@@ -162,7 +164,7 @@ class AuthService:
 
         payload = build_auth_payload(
             user_id=user.id,
-            name=(user.name or user.username),
+            name=name_for_user(user),
             username=user.username,
             phone_number=phone_number,
             role=user.role,
@@ -262,9 +264,11 @@ class AuthService:
         }
         if too_long:
             return error_response(ErrorCode.VALIDATION_ERROR, "name is limited to 120 characters and farm_location to 150.", status=400, extra={'fields': too_long})
+        # Setting a name: a real one (BR-033). This is how an account with name_required sets it.
+        new_name = require_person_name(data.get('name'), 'name') if 'name' in data else None
         try:
-            if 'name' in data:
-                user.name = (data.get('name') or '').strip() or user.name
+            if new_name is not None:
+                user.name = new_name
             if 'farm_location' in data:
                 user.farm_location = (data.get('farm_location') or '').strip() or None
 
@@ -308,7 +312,7 @@ class AuthService:
         return jsonify({
             "message": "Profile updated",
             "id": user.id,
-            "name": user.name,
+            "name": name_for_user(user),
             "farm_location": getattr(user, 'farm_location', None),
             "phone_number": user.phone_number,
             "email": user.email,
@@ -377,6 +381,8 @@ class AuthService:
                 return response, 200
             return error_response(ErrorCode.PHONE_IN_USE, "phone_number is already in use", status=409)
 
+        # A new account needs a real name: never the phone number (BR-033).
+        display_name = require_person_name(*name_field(data, 'full_name', 'name'))
         if email and UserRepository.get_by_email_ci(email):
             return error_response(ErrorCode.EMAIL_IN_USE, "email is already in use", status=409)
         try:
@@ -385,7 +391,6 @@ class AuthService:
             return error.to_response()
 
         tenant_name = (data.get('tenant_name') or '').strip() or f"{farm_name} Tenant"
-        display_name = (data.get('name') or data.get('full_name') or '').strip() or username
 
         try:
             tenant_type = normalize_tenant_type(data.get('tenant_type'))
@@ -436,6 +441,7 @@ class AuthService:
         """Creates the one super admin, in the platform tenant. Only reached with a valid bootstrap key."""
         if AuthService._find_user_by_phone(phone_number) or UserRepository.get_by_username(username):
             return error_response(ErrorCode.PHONE_IN_USE, "phone_number or username is already in use", status=409)
+        name = require_person_name(*name_field(data, 'full_name', 'name'))
         if email and UserRepository.get_by_email_ci(email):
             return error_response(ErrorCode.EMAIL_IN_USE, "email is already in use", status=409)
         try:
@@ -447,7 +453,7 @@ class AuthService:
             user = PlatformAccountService.create_super_admin(NewSuperAdmin(
                 username=username,
                 identifier=data.get('identifier') or phone_identifier(phone_number),
-                name=(data.get('name') or data.get('full_name') or '').strip() or username,
+                name=name,
                 password=password,
                 phone_number=phone_number,
                 email=email,

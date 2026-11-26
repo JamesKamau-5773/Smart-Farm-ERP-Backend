@@ -11,6 +11,8 @@ from app.models.hr import EMPLOYEE_STATUTORY_FIELDS, EMPLOYER_STATUTORY_FIELDS, 
 from app.repositories.hr_repo import PayrollRepository
 from app.services.employee_status_policy import EmployeeStatusPolicy
 from app.utils.numbers import to_decimal
+from app.utils.person_name import person_name
+from app.utils.user_display import name_for_employee
 
 def _camel(name: str) -> str:
     head, *rest = name.split('_')
@@ -47,7 +49,9 @@ class EmployeeSerializer:
         user = employee.user
         return {
             'id': employee.id,
-            'name': employee.full_name,
+            # `name` is for showing (None without a real name); `full_name` is the stored value
+            # the staff form edits.
+            'name': name_for_employee(employee),
             'full_name': employee.full_name,
             'role': employee.role,
             'status': EmployeeStatusPolicy.current_status(employee),
@@ -103,7 +107,7 @@ class PayrollRecordSerializer:
             'notes': payroll.notes,
             **_fields(
                 staff_id=payroll.staff_id,
-                staff_name=payroll.employee.full_name if payroll.employee else None,
+                staff_name=name_for_employee(payroll.employee),
                 payroll_year=payroll.payroll_year,
                 payroll_month=payroll.payroll_month,
                 base_salary=_float(payroll.base_salary),
@@ -171,7 +175,7 @@ class PayrollRunSerializer:
             'status': item.status,
             **_fields(
                 staff_id=item.staff_id,
-                staff_name=item.staff_name,
+                staff_name=person_name(item.staff_name),
                 base_salary=_float(item.base_salary),
                 approved_leave_days=item.approved_leave_days,
                 overdue_penalty_days=item.overdue_penalty_days,

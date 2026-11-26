@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from app.models.hr import EMPLOYEE_STATUTORY_FIELDS, PayrollRun, PayrollRunLineItem
 from app.utils.clock import utc_now
+from app.utils.person_name import person_name
 
 
 def _money(value) -> str:
@@ -29,7 +30,7 @@ class PayslipView:
             'employer_name': employer_name,
             'period_label': f'{calendar.month_name[run.payroll_month]} {run.payroll_year}',
             'run_status': run.status,
-            'staff_name': item.staff_name,
+            'staff_name': person_name(item.staff_name),
             'role': role,
             'id_number': id_number,
             'days_paid': item.days_paid,

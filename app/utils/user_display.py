@@ -4,7 +4,10 @@ from typing import Optional
 
 from app.models.user import Role
 from app.repositories.user_repo import UserRepository
+from app.utils.person_name import person_name
 
+# English role labels for `role_label` on /me. Never used as a person's name: a person without a
+# real name is sent as null and the frontend words that from the role code (BR-033).
 ROLE_LABELS = {
     Role.FARMER: 'Farm owner',
     Role.ADMIN: 'Admin',
@@ -19,17 +22,22 @@ ROLE_LABELS = {
 
 
 def display_name(user_id: Optional[int]) -> Optional[str]:
-    """The name to show for a user id, or None when there is no such user."""
+    """The name to show for a user id, or None (no such user, or no real name)."""
     return name_for_user(UserRepository.get_by_id(user_id) if user_id else None)
 
 
 def name_for_user(user) -> Optional[str]:
-    """The name to show for an already-loaded user, or None when there is no user."""
-    if not user:
+    """The user's real name, or None when there is none (empty, or a phone number)."""
+    return person_name(user.name) if user else None
+
+
+def name_for_employee(employee) -> Optional[str]:
+    """The employee's real name, else their login's, else None."""
+    if not employee:
         return None
-    if user.name and user.name.strip():
-        return user.name.strip()
-    # Phone sign-ups get their number as username; never show that as a name.
-    if user.username and not user.username.isdigit():
-        return user.username
-    return ROLE_LABELS.get(user.role, 'Team member')
+    return person_name(employee.full_name) or name_for_user(getattr(employee, 'user', None))
+
+
+def name_required(user) -> bool:
+    """True while the account has no real name to show; PATCH /api/auth/me with `name` sets one."""
+    return name_for_user(user) is None

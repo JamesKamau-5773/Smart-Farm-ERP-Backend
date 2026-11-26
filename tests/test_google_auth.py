@@ -74,6 +74,16 @@ class GoogleAuthTestCase(AuthFlowMixin, BaseTestCase):
         self.assertEqual(staff.status_code, 200, staff.get_json())
         self.assertEqual(self.client.get('/api/auth/me', headers=headers).get_json()['auth_state'], 'ACTIVE')
 
+    def test_signup_needs_a_real_name_when_google_has_none(self):
+        identity = GoogleIdentity(subject='google-sub-9', email='nameless@gmail.com', email_verified=True, name=None)
+        self._callback(identity)
+        ticket = self.client.get('/api/auth/google/pending-signup').get_json()['signup_token']
+        body = {'signup_token': ticket, 'farm_name': 'Gmail Farm', 'phone_number': '0712345678'}
+        missing = self.client.post('/api/auth/google/signup', json=body)
+        self.assertEqual((missing.status_code, missing.get_json()['code']), (400, 'NAME_REQUIRED'))
+        phone = self.client.post('/api/auth/google/signup', json={**body, 'full_name': '0712345678'})
+        self.assertEqual((phone.get_json()['code'], phone.get_json()['fields']), ('NAME_IS_PHONE', {'full_name': 'is_phone'}))
+
     def test_signup_ticket_is_required(self):
         response = self.client.post('/api/auth/google/signup', json={
             'signup_token': 'forged', 'farm_name': 'X', 'phone_number': '0712345678',

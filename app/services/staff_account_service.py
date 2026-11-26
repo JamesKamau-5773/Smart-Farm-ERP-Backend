@@ -6,6 +6,7 @@ from app import db
 from app.models.user import Role, User
 from app.repositories.user_repo import UserRepository
 from app.services.auth_service import AuthService
+from app.utils.person_name import person_name
 from app.utils.phone import phone_identifier, phone_username
 
 
@@ -32,7 +33,8 @@ class StaffAccountService:
             tenant_id=employee.tenant_id,
             identifier=phone_identifier(phone_number),
             username=username,
-            name=employee.full_name,
+            # A phone number stored as the staff name is not copied (the account then has name_required).
+            name=person_name(employee.full_name),
             email=email,
             phone_number=phone_number,
             role=role,

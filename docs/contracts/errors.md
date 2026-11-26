@@ -6,7 +6,7 @@ registry and run the command (a test fails while this file is out of date).
 Every error response has this shape:
 
 ```json
-{ "code": "STRING_CODE", "error": "Human-readable English message", "details": { } }
+{ "code": "STRING_CODE", "error": "Human-readable English message", "details": { }, "fields": { } }
 ```
 
 - `code` is always a string from the table below. Codes are a stable contract: the frontend
@@ -14,9 +14,14 @@ Every error response has this shape:
 - `error` is English text for logs and English-speaking users.
 - `details` is optional structured data (for example `details.reason` on `UNAUTHENTICATED`:
   `missing`, `invalid`, `expired` or `revoked`).
-- Some older responses also carry extra top-level fields (`fields`, `violations`, `can_archive`,
+- `fields` is optional and the single place for per-field errors on validation failures: it maps
+  each request field to a reason code (not a sentence), for example
+  `{ "full_name": "required" }`. Reason codes sent today: `required`, `invalid`, `too_long`,
+  `too_large`, `is_phone`; the app also words `too_short`, `too_small`, `must_be_positive`,
+  `in_future`, `duplicate` and `not_found` for later use.
+- Some older responses also carry other extra top-level fields (`violations`, `can_archive`,
   `demo`, `loan_balance`, `shortages`, `existing_log_id`, `message`, ...). They stay for
-  compatibility; new fields go in `details`.
+  compatibility; any other new field goes in `details`.
 - "Status" is the usual HTTP status for the code. "redirect" means the code arrives as
   `?error_code=` on a redirect, not in a JSON body. Reserved codes are documented for later phases
   and are not returned yet.
@@ -52,6 +57,8 @@ Every error response has this shape:
 | `INVALID_CURRENT_PASSWORD` | 400 | The current password is wrong. |
 | `INVALID_PHONE` | 400 | The phone number cannot be parsed. |
 | `PHONE_REQUIRED` | 400 | A phone number is needed for this. |
+| `NAME_REQUIRED` | 400 | A person's name is needed (`fields`: the field, `required`). |
+| `NAME_IS_PHONE` | 400 | A person's name was given as a phone number (`fields`: the field, `is_phone`). |
 | `EMAIL_REQUIRED` | 400 | An email address is needed for this. |
 | `PHONE_IN_USE` | 409 | Another account uses this phone number. |
 | `EMAIL_IN_USE` | 409 | Another account uses this email address. |

@@ -30,6 +30,7 @@ from app.utils.auth_errors import AuthError, invalid_phone_error
 from app.utils.jwt_payload import normalize_tenant_type
 from app.utils.phone import InvalidPhoneNumber, phone_username, to_e164
 from app.utils.clock import utc_now
+from app.utils.person_name import name_field, require_person_name
 
 GOOGLE = 'google'
 SIGNUP_TICKET_TTL_SECONDS = 600
@@ -165,7 +166,10 @@ class SocialLoginService:
         if UserRepository.get_by_username(username):
             username = f'{username}_{identity.subject[-6:]}'
 
-        display_name = (data.get('name') or identity.name or '').strip() or username
+        raw_name, name_key = name_field(data, 'full_name', 'name')
+        if not (isinstance(raw_name, str) and raw_name.strip()):
+            raw_name = identity.name
+        display_name = require_person_name(raw_name, name_key)
         try:
             user, tenant, farm = WorkspaceProvisioningService.create(WorkspaceRequest(
                 farm_name=farm_name,

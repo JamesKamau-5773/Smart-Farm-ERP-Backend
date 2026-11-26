@@ -12,7 +12,7 @@ from app.services.page_access import normalize_page_access
 from app.services.account_state_service import AccountStateService
 from app.services.session_service import SessionService
 from app.utils.rate_limiting import login_identifier_key
-from app.utils.user_display import ROLE_LABELS
+from app.utils.user_display import ROLE_LABELS, name_for_employee, name_for_user
 from app.services.access_policy import capabilities_for
 from app.utils.api_errors import ErrorCode, error_response
 
@@ -139,7 +139,7 @@ def me():
 
     return jsonify({
         'id': user.id,
-        'name': user.name or user.username,
+        'name': name_for_user(user),
         'username': user.username,
         'phone_number': phone_number,
         'email': user.email,
@@ -178,7 +178,7 @@ def _staff_profile(user):
         return None
     return {
         'employee_id': employee.id,
-        'full_name': employee.full_name,
+        'full_name': name_for_employee(employee),
         'job_title': employee.role,
         'hire_date': employee.hire_date.isoformat() if employee.hire_date else None,
         'status': employee.status,

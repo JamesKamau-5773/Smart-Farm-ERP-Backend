@@ -26,6 +26,7 @@ from app.utils.jwt_payload import public_tenant_id
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
 from app.utils.clock import utc_now
+from app.utils.user_display import name_for_user
 from app.utils.api_errors import ErrorCode, error_response
 
 
@@ -74,7 +75,7 @@ class AccountInvitationService:
     def _serialize_account(user: User) -> dict:
         return {
             'id': user.id,
-            'name': user.name,
+            'name': name_for_user(user),
             'username': user.username,
             'phone_number': user.phone_number,
             'role': user.role,

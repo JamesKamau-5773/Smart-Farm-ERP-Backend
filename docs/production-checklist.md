@@ -195,6 +195,32 @@ No migrations and no new environment variables.
    ROLLBACK;
    ```
 
+## Phase 1c — backend requests
+
+1. [once] Run this read-only count in the Neon SQL editor (before or after deploying); change no
+   rows. It counts accounts with no real name (empty, or a phone number), by role, and staff
+   records whose name is a phone number. No names are invented: from this phase those accounts
+   get `account_flags.name_required: true` and their name is sent as `null` until the person sets
+   one (`PATCH /api/auth/me` with `name`). Note the counts; the numbers say how many people the
+   app will ask for a name.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   SELECT u.role, count(*) AS accounts_without_a_real_name
+   FROM users u
+   WHERE u.name IS NULL OR btrim(u.name) = ''
+      OR (btrim(u.name) ~ '^[0-9[:space:]+()-]+$' AND length(regexp_replace(u.name, '[^0-9]', '', 'g')) >= 9)
+   GROUP BY u.role
+   ORDER BY u.role;
+
+   SELECT count(*) AS staff_named_by_phone
+   FROM employees e
+   WHERE (btrim(e.full_name) ~ '^[0-9[:space:]+()-]+$' AND length(regexp_replace(e.full_name, '[^0-9]', '', 'g')) >= 9);
+
+   ROLLBACK;
+   ```
+
 ## Runbook: the platform admin lost their password (Phase 1b)
 
 1. Render → the web service → Shell (never over HTTP; there is no route for this).

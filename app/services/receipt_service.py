@@ -21,6 +21,7 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.utils.brand_assets import logo_data_uri
 from app.utils.clock import farm_timezone, utc_now
+from app.utils.user_display import name_for_user
 from weasyprint import HTML
 
 
@@ -150,7 +151,7 @@ class ReceiptService:
             'payment_method': locked_transaction.payment_method,
             'payment_reference': locked_transaction.reference_code,
             'description': locked_transaction.description,
-            'issuer': {'id': issuer.id, 'name': issuer.name or issuer.username} if issuer else None,
+            'issuer': {'id': issuer.id, 'name': name_for_user(issuer)} if issuer else None,
         }
         receipt = Receipt(
             tenant_id=tenant.id,

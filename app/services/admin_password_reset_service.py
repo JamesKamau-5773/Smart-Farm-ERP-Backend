@@ -10,6 +10,7 @@ from app.services.password_reset_link_service import PasswordResetLinkService
 from app.services.session_service import SessionService
 from app.services.verification_challenge_service import VerificationChallengeService
 from app.utils.auth_errors import AuthError
+from app.utils.user_display import name_for_user
 
 # Ranks are part of the role model (app/services/access_policy.py): higher acts on strictly lower.
 
@@ -57,7 +58,7 @@ class AdminPasswordResetService:
 
         return {
             'message': 'Reset link created. Share it with the user directly.',
-            'user': {'id': target.id, 'name': target.name or target.username},
+            'user': {'id': target.id, 'name': name_for_user(target)},
             'reset_url': link.url,
             'expires_at': link.challenge.expires_at.isoformat(),
             'expires_in_seconds': int(VerificationChallengeService.ttl().total_seconds()),

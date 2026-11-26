@@ -38,6 +38,7 @@ from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
 from app.utils.context import require_tenant_id
 from app.utils.pagination import page_params
+from app.utils.user_display import name_for_employee
 
 operations_bp = Blueprint('operations', __name__)
 operations_alias_bp = Blueprint('operations_alias', __name__)
@@ -145,6 +146,7 @@ def _serialize_milk_session(log, cow_tag=None, cow_name=None, context=None):
         # Who entered it, and how ("WhatsApp" when there's no name to show).
         'recorded_by': log.recorded_by,
         'recorded_by_name': context.get('recorded_by_name'),
+        'recorded_by_is_milker': context.get('recorded_by_is_milker'),
         'recorded_via': getattr(log, 'source', None) or MilkLog.SOURCE_APP,
         # Against the cow's average over the drop rule's window (BR-025). significant_drop is
         # the drop rule's own verdict, the same one that raised any milk-drop alert.
@@ -1475,7 +1477,7 @@ def list_milkers():
     )
     items = [{
         'id': employee.id,
-        'name': employee.full_name,
+        'name': name_for_employee(employee),
         'job_title': employee.role,
         'status': (employee.status or 'ACTIVE').upper(),
         'is_me': me is not None and employee.user_id == me,
