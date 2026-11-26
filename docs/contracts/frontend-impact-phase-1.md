@@ -183,3 +183,35 @@ Cross-origin responses to the frontend's origins now send
 them: the wait countdown on a `429` (`authErrorMessages.js`) gets its seconds from `Retry-After`
 instead of falling back, and support screens can show the request id. `X-RateLimit-*` stay
 unexposed.
+
+## B7. `capabilities` on `GET /api/auth/me`
+
+`/me` now returns `capabilities`: the protected actions the signed-in user may take, decided by
+the same registry the routes use (`app/services/access_policy.py`), so a button shown by
+capability is a request the server accepts. The names and rules are in
+[capabilities.md](capabilities.md):
+
+`inventory.item.archive`, `inventory.item.restore`, `ledger.correct`, `ledger.receipt_photo.add`,
+`members.invite`, `milk.hold.record`, `milk.release`, `milk.test.record`,
+`production.yield.verify`, `staff.onboard`, `staff.password_reset`, `tasks.complete`,
+`units.list`, `units.save`.
+
+Replace the role checks in `permissions.js`, `SafetyDashboard.jsx`, `useLedgerRecordActions.js`
+and `Sidebar.jsx` with `capabilities.includes(...)`. Two places where the frontend's role check
+disagreed with what the backend has always allowed:
+
+- **Release milk** (`milk.release`): the frontend shows it to FARMER only, but the backend also
+  accepts farm managers, supervisors and vets, because their default page access includes
+  `medical` (an explicit page grant passes the role check). `capabilities` reports this as it is.
+- **Record a milk hold or test** (`milk.hold.record`, `milk.test.record`): the frontend shows
+  them to farm hands, but a farm hand's default page access has no `safety` page, so the backend
+  refuses them unless the owner grants it.
+
+The public demo lists only reads (`units.list`), as its read-only gate refuses every write.
+
+**Unit helpers** (agreed change): `GET` and `POST /api/units/conversions` now need the `feeding`
+page, and saving needs the `feed` page (or a farm administrator), the same as the
+`/api/v1/nutrition/units/conversions` path. Before, the frontend's path ignored page access.
+With default page access, vets no longer see the unit list on that path (they have no feeding
+page); farm managers and supervisors may now save there (they have the feed page); farm hands
+keep the list.

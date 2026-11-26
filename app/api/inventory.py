@@ -11,7 +11,8 @@ from app.services.ingredient_data_quality_service import IngredientDataQualitySe
 from app.services.inventory_audit_service import InventoryAuditService, item_snapshot
 from app.services.inventory_movement_service import LOSS_REASONS, Delivery, InventoryMovementService, Issue
 from app.services.inventory_standards_service import InventoryStandardsService
-from app.utils.decorators import require_tenant_context, role_required
+from app.services.access_policy import INVENTORY_ITEM_ARCHIVE, INVENTORY_ITEM_RESTORE
+from app.utils.decorators import require_tenant_context, role_required, requires
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
 from app.utils.pagination import page_params
@@ -576,7 +577,7 @@ def apply_inventory_data_fix(item_id):
 @inventory_bp.route('/api/inventory/items/<int:item_id>/archive', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER)
+@requires(INVENTORY_ITEM_ARCHIVE)
 def archive_inventory_item(item_id):
     return _set_item_active(item_id, False)
 
@@ -584,7 +585,7 @@ def archive_inventory_item(item_id):
 @inventory_bp.route('/api/inventory/items/<int:item_id>/restore', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER)
+@requires(INVENTORY_ITEM_RESTORE)
 def restore_inventory_item(item_id):
     return _set_item_active(item_id, True)
 

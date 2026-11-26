@@ -56,8 +56,14 @@ def normalize_page_access(value, role=None):
     return normalized
 
 
+# Unit helpers (kg per bucket, ...) serve daily feeding; both paths are the same feature.
+_UNIT_HELPER_PATHS = ('/api/units/conversions', '/api/v1/nutrition/units/conversions')
+
+
 def page_key_for_path(path: str):
     path = path or ''
+    if path.startswith(_UNIT_HELPER_PATHS):
+        return 'feeding'
     if path.startswith(_DAILY_FEEDING_PATH_PREFIXES):
         return 'feeding'
     if path.startswith('/api/v1/nutrition/batches/') and path.endswith(_DAILY_FEEDING_BATCH_SUFFIXES):

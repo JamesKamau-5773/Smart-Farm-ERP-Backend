@@ -12,6 +12,7 @@ from app.services.platform_access_service import PlatformAccessService
 from app.utils.decorators import platform_admin_required
 from app.utils.jwt_payload import normalize_tenant_type
 from app.utils.api_errors import ErrorCode, error_response
+from app.services.access_policy import MEMBERS_INVITE, role_allows
 
 
 tenant_bp = Blueprint('tenant', __name__)
@@ -24,10 +25,7 @@ def _member_manager():
     if not user:
         return None, error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
 
-    role = (user.role or '').strip().upper()
-    tenant = getattr(user, 'tenant', None)
-    is_single_farm_owner = role == Role.FARMER and normalize_tenant_type(getattr(tenant, 'tenant_type', None)) == 'single'
-    if role not in {Role.ADMIN, Role.FARM_ADMIN} and not is_single_farm_owner:
+    if not role_allows(user, MEMBERS_INVITE):
         return None, error_response(ErrorCode.FORBIDDEN, 'Member administration access is required.', status=403)
     return user, None
 

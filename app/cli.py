@@ -1,5 +1,5 @@
 """Operator commands: ``flask auth audit-phones``, ``flask demo seed``, ``flask platform ...``,
-``flask jobs ...``, ``flask uploads report``, ``flask errors docs``.
+``flask jobs ...``, ``flask uploads report``, ``flask errors docs``, ``flask capabilities docs``.
 
 The ``platform`` commands are the only way to reset the super admin's 2FA or move the
 role. They run on the server, never over HTTP, and each prints exactly what it will
@@ -253,6 +253,19 @@ def write_error_docs():
     click.echo(f'Wrote {DOCS_PATH}')
 
 
+capabilities_cli = AppGroup('capabilities', help='The protected actions /me reports.')
+
+
+@capabilities_cli.command('docs')
+def write_capability_docs():
+    """Regenerate docs/contracts/capabilities.md from the policy registry."""
+    from app.services.capability_docs import DOCS_PATH, render
+    from app.utils.generated_docs import write
+
+    write(DOCS_PATH, render())
+    click.echo(f'Wrote {DOCS_PATH}')
+
+
 def register_cli(app) -> None:
     app.cli.add_command(auth_cli)
     app.cli.add_command(demo_cli)
@@ -260,3 +273,4 @@ def register_cli(app) -> None:
     app.cli.add_command(jobs_cli)
     app.cli.add_command(uploads_cli)
     app.cli.add_command(errors_cli)
+    app.cli.add_command(capabilities_cli)

@@ -7,7 +7,8 @@ from app.services.milk_safety_board_service import MilkSafetyBoardService
 from app.services.milk_safety_serializers import MilkTestSerializer
 from app.services.milk_test_service import MilkTestService
 from app.services.vet_visit_service import VetVisitService
-from app.utils.decorators import role_required
+from app.services.access_policy import MILK_HOLD_RECORD, MILK_RELEASE, MILK_TEST_RECORD
+from app.utils.decorators import role_required, requires
 from app.models.user import Role
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
@@ -124,7 +125,7 @@ def log_vet_visit(cow_id):
 @clinical_bp.route('/cows/<int:cow_id>/hardlock', methods=['PUT'])
 @clinical_bp.route('/livestock/<int:cow_id>/hardlock', methods=['PUT'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(MILK_RELEASE)
 def toggle_farmer_hardlock(cow_id):
     """Only Farmers can lock/unlock milk for commercial distribution."""
     tenant_id = require_tenant_id()
@@ -233,7 +234,7 @@ def safety_dashboard():
 
 @safety_bp.route('/api/safety/holds', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
+@requires(MILK_HOLD_RECORD)
 def place_milk_hold():
     """Anyone who can see the board may put milk on hold; releasing it stays with the farmer."""
     tenant_id = require_tenant_id()
@@ -245,7 +246,7 @@ def place_milk_hold():
 
 @safety_bp.route('/api/safety/milk-tests', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
+@requires(MILK_TEST_RECORD)
 def record_milk_test():
     tenant_id = require_tenant_id()
     test, cow, placed_on_hold = MilkTestService.record(

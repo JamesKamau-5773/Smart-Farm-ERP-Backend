@@ -1,0 +1,166 @@
+"""What each protected action allows, per role and page access, at the real routes.
+
+tests/fixtures/access_matrix.json was recorded from the routes BEFORE the policy registry existed
+(WRITE_ACCESS_MATRIX=1 rewrites it). The test asserts that the routes still allow exactly the same
+(apart from the documented unit-helper change) and that GET /api/auth/me lists an action in
+`capabilities` exactly when its route allows it.
+"""
+import json
+import os
+import pathlib
+
+from flask_jwt_extended import create_access_token
+
+from app import db
+from app.models.user import Role
+from app.services.page_access import ROLE_DEFAULT_PAGE_ACCESS, PAGE_ACCESS
+from app.utils.jwt_payload import public_tenant_id
+from tests.base import BaseTestCase
+from tests.factories import make_tenant
+
+FIXTURE = pathlib.Path(__file__).with_name('fixtures') / 'access_matrix.json'
+WRITE = os.environ.get('WRITE_ACCESS_MATRIX') == '1'
+
+FARM_ROLES = [Role.FARMER, Role.ADMIN, Role.FARM_ADMIN, Role.FARM_MANAGER, Role.FARM_SUPERVISOR, Role.FARM_HAND,
+              Role.VET, Role.CUSTOMER]
+SUBJECTS = FARM_ROLES + ['FARMER@cooperative', Role.SUPER_ADMIN]
+CASES = ('default', 'page_removed', 'page_granted')
+
+# action -> (page the route is gated by, page an explicit grant unlocks, requests that reach the check)
+ACTIONS = {
+    'milk.release': ('medical', 'medical', [('put', '/api/clinical/cows/999/hardlock', {'json': {}}),
+                                            ('put', '/api/clinical/livestock/999/hardlock', {'json': {}})]),
+    'milk.hold.record': ('safety', 'safety', [('post', '/api/safety/holds', {'json': {}})]),
+    'milk.test.record': ('safety', 'safety', [('post', '/api/safety/milk-tests', {'json': {}})]),
+    'ledger.correct': ('finance', 'finance', [('post', '/api/finance/transactions/999/corrections', {'json': {}}),
+                                              ('post', '/api/transactions/999/corrections', {'json': {}})]),
+    'ledger.receipt_photo.add': ('finance', 'finance', [('post', '/api/finance/transactions/999/attachments', {})]),
+    'inventory.item.archive': ('inventory', 'inventory', [('post', '/api/inventory/items/999/archive', {})]),
+    'inventory.item.restore': ('inventory', 'inventory', [('post', '/api/inventory/items/999/restore', {})]),
+    'staff.onboard': ('member_admin', 'member_admin', [('post', '/api/onboarding/invite', {'json': {}}),
+                                                       ('post', '/api/onboarding/provision', {'json': {}})]),
+    'members.invite': ('member_admin', 'member_admin', [('post', '/api/tenant/members/invite', {'json': {}}),
+                                                        ('post', '/api/tenant/members/import', {}),
+                                                        ('post', '/api/tenant/members/import-csv', {})]),
+    'units.list': ('feeding', 'feeding', [('get', '/api/units/conversions', {}),
+                                         ('get', '/api/v1/nutrition/units/conversions', {})]),
+    'units.save': ('feeding', 'feed', [('post', '/api/units/conversions', {'json': {}}),
+                                      ('post', '/api/v1/nutrition/units/conversions', {'json': {}})]),
+    'production.yield.verify': ('production', 'production', [('patch', '/api/production/yield/999/verify', {})]),
+    'tasks.complete': ('tasks', 'tasks', [('post', '/api/v1/tasks/999/complete', {'json': 'SELF'})]),
+    'staff.password_reset': (None, None, [('post', '/api/tenant/users/TARGET/password-reset', {})]),
+}
+
+# Agreed in Phase 1b: unit helpers are gated by the feeding page (and saving by the feed page)
+# on both paths. Before, /api/units/conversions had no page gate and the v1 path used `feed`.
+CHANGED = {'units.list', 'units.save'}
+
+
+def _implying(page):
+    """The page plus every page that includes it (feed includes feeding)."""
+    from app.services.page_access import PAGE_IMPLIES
+
+    return {page} | {key for key, implied in PAGE_IMPLIES.items() if page in implied}
+
+
+class AccessMatrixTestCase(BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.coop = make_tenant(name='Coop', tenant_type='cooperative')
+        db.session.commit()
+        self.platform_headers, _, _ = self.platform_admin_session()
+        # Sessions by bearer header only: a cookie from the sign-in above would win over the header.
+        self.client = self.app.test_client(use_cookies=False)
+        self.users = {}
+        for subject in SUBJECTS:
+            if subject == Role.SUPER_ADMIN:
+                continue
+            role, _, place = subject.partition('@')
+            self.users[subject] = self.create_user(username=f'u_{role.lower()}_{place or "single"}', password='password',
+                                                   role=role, tenant=self.coop if place else self.tenant)
+        self.target = self.create_user(username='reset_target', password='password', role=Role.CUSTOMER)
+        self.coop_target = self.create_user(username='coop_target', password='password', role=Role.CUSTOMER, tenant=self.coop)
+
+    def _headers(self, subject):
+        if subject == Role.SUPER_ADMIN:
+            return self.platform_headers
+        user = self.users[subject]
+        token = create_access_token(identity=str(user.id), additional_claims={
+            'tenant_id': public_tenant_id(user.tenant_id), 'token_version': user.token_version or 0})
+        return {'Authorization': f'Bearer {token}'}
+
+    def _set_pages(self, subject, case, page, grant):
+        if subject == Role.SUPER_ADMIN:
+            return
+        user = self.users[subject]
+        defaults = set(ROLE_DEFAULT_PAGE_ACCESS.get(user.role, []))
+        if case == 'default':
+            user.page_access = None
+        elif case == 'page_removed':
+            user.page_access = sorted(defaults - _implying(page)) if page else None
+        else:
+            user.page_access = sorted(defaults | ({page, grant} - {None})) if page or grant else None
+            assert set(user.page_access or []) <= set(PAGE_ACCESS)
+        db.session.commit()
+
+    def _route_allows(self, subject, method, path, kwargs):
+        user = self.users.get(subject)
+        if 'TARGET' in path:
+            target = self.coop_target if subject.endswith('@cooperative') else self.target
+            path = path.replace('TARGET', str(target.id))
+        if kwargs.get('json') == 'SELF':
+            self_id = user.id if user else 0
+            tenant_id = user.tenant_id if user else self.tenant.id
+            kwargs = {'json': {'tenant_id': tenant_id, 'user_id': self_id}}
+        response = getattr(self.client, method)(path, headers=self._headers(subject), **kwargs)
+        self.assertNotIn(response.status_code, (401, 405, 500), (subject, method, path, response.get_json()))
+        return response.status_code != 403
+
+    def _capabilities(self, subject):
+        response = self.client.get('/api/auth/me', headers=self._headers(subject))
+        self.assertEqual(response.status_code, 200, response.get_json())
+        return set(response.get_json().get('capabilities', []))
+
+    def test_routes_and_me_agree_and_nothing_changed(self):
+        observed = {}
+        mismatches = []
+        for name, (page, grant, requests) in ACTIONS.items():
+            for subject in SUBJECTS:
+                for case in CASES:
+                    self._set_pages(subject, case, page, grant)
+                    results = {f'{m.upper()} {p}': self._route_allows(subject, m, p, dict(kw)) for m, p, kw in requests}
+                    observed.setdefault(name, {}).setdefault(subject, {})[case] = results
+                    if WRITE:
+                        continue
+                    allowed = set(results.values())
+                    if len(allowed) != 1:
+                        mismatches.append(f'{name} {subject} {case}: paths disagree {results}')
+                        continue
+                    if (name in self._capabilities(subject)) != allowed.pop():
+                        mismatches.append(f'{name} {subject} {case}: /me says the opposite of the route')
+        if WRITE:
+            FIXTURE.parent.mkdir(exist_ok=True)
+            FIXTURE.write_text(json.dumps(observed, indent=1, sort_keys=True) + '\n')
+            self.skipTest('access matrix recorded')
+        recorded = json.loads(FIXTURE.read_text())
+        for name in ACTIONS:
+            if name not in CHANGED:
+                self.assertEqual(observed[name], recorded[name], f'{name}: what the backend allows changed')
+        self.assertEqual(mismatches, [])
+        self._assert_unit_helper_change(observed, recorded)
+
+    def _assert_unit_helper_change(self, observed, recorded):
+        """The agreed change, stated exactly: same answer on both paths, by feeding/feed pages."""
+        for subject in SUBJECTS:
+            for case in CASES:
+                listed = observed['units.list'][subject][case]['GET /api/units/conversions']
+                saved = observed['units.save'][subject][case]['POST /api/units/conversions']
+                old_list = recorded['units.list'][subject][case]['GET /api/units/conversions']
+                if subject == Role.VET and case == 'default':
+                    self.assertTrue(old_list)
+                    self.assertFalse(listed, 'vets lose the unit list (no feeding page by default)')
+                if subject == Role.SUPER_ADMIN:
+                    self.assertFalse(listed or saved)
+                if subject == Role.FARMER and case == 'default':
+                    self.assertTrue(listed and saved)

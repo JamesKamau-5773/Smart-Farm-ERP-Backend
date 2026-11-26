@@ -13,6 +13,7 @@ from app.services.account_state_service import AccountStateService
 from app.services.session_service import SessionService
 from app.utils.rate_limiting import login_identifier_key
 from app.utils.user_display import ROLE_LABELS
+from app.services.access_policy import capabilities_for
 from app.utils.api_errors import ErrorCode, error_response
 
 auth_bp = Blueprint('auth', __name__)
@@ -158,6 +159,9 @@ def me():
         'available_farms': claims.get('available_farms', []),
         'permissions': [user.role],
         'page_access': normalize_page_access(user.page_access, user.role),
+        # The protected actions this user may take (app/services/access_policy.py); the same rules
+        # decide at the routes. docs/contracts/capabilities.md lists them.
+        'capabilities': capabilities_for(user),
         'farm_timezone': farm_timezone_name(),
         'session_expires_at': _session_expires_at(claims),
         **AccountStateService.describe(user, SessionService.auth_method_from_claims(claims), jti=claims.get('jti')),

@@ -1,10 +1,10 @@
 from flask import Blueprint, request
 from flask_jwt_extended import get_jwt, jwt_required
 
-from app.models.user import Role
 from app.services.account_invitation_service import AccountInvitationService
 from app.services.account_provisioning_service import AccountProvisioningService
-from app.utils.decorators import role_required
+from app.services.access_policy import STAFF_ONBOARD
+from app.utils.decorators import requires
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
@@ -26,7 +26,7 @@ def _request_context(data):
 
 @onboarding_bp.route('/invite', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(STAFF_ONBOARD)
 def invite_employee():
     data = request.get_json(silent=True) or {}
     context = _request_context(data)
@@ -44,7 +44,7 @@ def invite_employee():
 
 @onboarding_bp.route('/provision', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(STAFF_ONBOARD)
 def provision_employee():
     data = request.get_json(silent=True) or {}
     context = _request_context(data)

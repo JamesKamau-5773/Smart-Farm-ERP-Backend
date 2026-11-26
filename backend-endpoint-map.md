@@ -5,7 +5,7 @@ This is the current backend contract for the frontend integration.
 ## Access Model
 
 - Protected routes require `Authorization: Bearer <token>`.
-- Role parity is enabled for elevated users: `FARMER`, `ADMIN`, and `SUPER_ADMIN` are treated as equivalent for endpoint authorization.
+- Farm administrators (`FARMER`, `FARM_ADMIN`, `ADMIN`) pass every farm role check of their own tenant; `SUPER_ADMIN` passes none (platform routes check it separately). `GET /api/auth/me` returns `capabilities`, decided by the same rules as the routes; see [docs/contracts/capabilities.md](docs/contracts/capabilities.md).
 - Tenant and farm are read from JWT claims (the tenant must still be the user's tenant in the database). A missing or invalid tenant is `401 UNAUTHENTICATED` with `details.reason`; an `X-Tenant-ID` header that disagrees with the token is `403 FORBIDDEN`. Headers never choose the scope.
 
 ## Mutation Semantics

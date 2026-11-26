@@ -19,8 +19,10 @@ from sqlalchemy.exc import IntegrityError
 from datetime import datetime, time as dt_time, timezone, timedelta
 from decimal import Decimal
 import time
+from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
+from app.utils.current_user import live_user
 from app.utils.decorators import role_required
-from app.models.user import Role, User
+from app.models.user import Role
 from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticTraitScore
 from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
 from app.services.cow_status_service import CowStatusService
@@ -95,15 +97,6 @@ def _milk_log_status(log):
     if not log.is_saleable:
         return MilkLog.STATUS_ISOLATED
     return MilkLog.STATUS_RECORDED
-
-
-def _user_can_verify_yield():
-    # The live role from the database, never the token's claim.
-    try:
-        user = db.session.get(User, int(get_jwt_identity()))
-    except (TypeError, ValueError):
-        user = None
-    return bool(user and user.is_active and user.role in {Role.FARM_ADMIN, Role.FARM_MANAGER, Role.ADMIN, Role.FARMER})
 
 
 def _parse_milker(data, tenant_id):
@@ -1288,7 +1281,7 @@ def production_yield_legacy(log_id=None):
 def verify_production_yield(log_id):
     tenant_id = require_tenant_id()
 
-    if not _user_can_verify_yield():
+    if not role_allows(live_user(), PRODUCTION_YIELD_VERIFY):
         return error_response(ErrorCode.FORBIDDEN, 'Forbidden.', status=403)
 
     log = db.session.query(MilkLog).filter_by(id=log_id, tenant_id=tenant_id).first()

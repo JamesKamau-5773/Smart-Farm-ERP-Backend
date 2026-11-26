@@ -3,7 +3,8 @@ from flask_jwt_extended import jwt_required
 
 from app import db
 from app.models.livestock import DailyTaskLog, HerdsmanRoutineTemplate
-from app.models.user import Role, User
+from app.models.user import User
+from app.services.access_policy import TASKS_COMPLETE, role_allows
 from app.utils.decorators import require_tenant_context
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
@@ -38,7 +39,7 @@ def mark_task_complete(routine_id):
     if not user or user.tenant_id != tenant_id or not user.is_active:
         return error_response(ErrorCode.NOT_FOUND, "User not found or inactive for this tenant.", status=404)
 
-    if user.role not in {Role.FARMER, Role.FARM_HAND}:
+    if not role_allows(user, TASKS_COMPLETE):
         return error_response(ErrorCode.FORBIDDEN, "User is not authorized to complete herdsman tasks.", status=403)
 
     issue_tag = data.get('issue_tag')

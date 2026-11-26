@@ -31,7 +31,8 @@ from app.services.period_resolver import bucket_keys
 from app.services.period_totals_serializer import one_dp
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
-from app.utils.decorators import role_required
+from app.services.access_policy import LEDGER_CORRECT, LEDGER_RECEIPT_PHOTO_ADD
+from app.utils.decorators import role_required, requires
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
@@ -706,7 +707,7 @@ def create_ledger_entry():
 @finance_bp.route('/transactions/<int:transaction_id>/void-and-replace', methods=['POST'])
 @finance_bp.route('/transactions/<int:transaction_id>/corrections', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(LEDGER_CORRECT)
 def void_and_replace_expense_transaction(transaction_id):
     """Correct an income or expense entry (category, cost class, amount) without deleting the posted record."""
     tenant_id = require_tenant_id()
@@ -754,7 +755,7 @@ def ledger_categories():
 
 @finance_bp.route('/transactions/<int:transaction_id>/attachments', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND)
+@requires(LEDGER_RECEIPT_PHOTO_ADD)
 def upload_transaction_attachment(transaction_id):
     attachment = TransactionAttachmentService.upload(
         require_tenant_id(), transaction_id, request.files.get('file'), uploaded_by=int(get_jwt_identity()),

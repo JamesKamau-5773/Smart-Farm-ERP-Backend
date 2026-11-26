@@ -14,7 +14,8 @@ from app.services.batch_sizing_service import DEFAULT_DAYS, BatchSizingService
 from app.services.feed_planning_audit_service import FeedPlanningAuditService
 from app.services.feeding_instruction_service import FeedingInstructionService
 from app.services.ingredient_data_quality_service import IngredientDataQualityService
-from app.utils.decorators import role_required
+from app.services.access_policy import UNITS_LIST, UNITS_SAVE
+from app.utils.decorators import role_required, requires
 from app.models.supply import FeedRecipe, RecipeIngredient, Ingredient, FarmMeasurementUnit, InventoryItem
 from app.repositories.supply_repo import InventoryRepository
 from app import db
@@ -523,7 +524,7 @@ def formulate_feed_alias():
 
 @nutrition_bp.route('/units/conversions', methods=['GET'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+@requires(UNITS_LIST)
 def list_units_conversions():
     tenant_id = require_tenant_id()
     units = FarmMeasurementUnit.query.filter_by(tenant_id=tenant_id).all()
@@ -535,14 +536,14 @@ def list_units_conversions():
 
 @nutrition_alias_bp.route('/api/units/conversions', methods=['GET'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+@requires(UNITS_LIST)
 def list_units_conversions_alias():
     return list_units_conversions()
 
 
 @nutrition_bp.route('/units/conversions', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(UNITS_SAVE)
 def create_unit_conversion():
     tenant_id = require_tenant_id()
     data = request.get_json() or {}
@@ -560,7 +561,7 @@ def create_unit_conversion():
 
 @nutrition_alias_bp.route('/api/units/conversions', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(UNITS_SAVE)
 def create_unit_conversion_alias():
     return create_unit_conversion()
 

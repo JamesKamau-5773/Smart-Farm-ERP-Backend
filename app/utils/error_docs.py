@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from app.utils.api_errors import error_specs
+from app.utils.generated_docs import markdown_table
 
 DOCS_PATH = 'docs/contracts/errors.md'
 
@@ -40,12 +41,10 @@ def render() -> str:
         if spec.group not in groups:
             groups.append(spec.group)
     for group in groups:
-        lines += [f'## {group}', '', '| Code | Status | When |', '|---|---|---|']
+        rows = []
         for spec in (s for s in error_specs() if s.group == group):
             status = str(spec.status) if spec.status else 'redirect' if spec.group == 'Account' else '—'
-            when = spec.description.replace('|', '\\|')
-            if spec.reserved:
-                when = f'**Reserved, not returned yet.** {when}'
-            lines.append(f'| `{spec.code}` | {status} | {when} |')
-        lines.append('')
+            when = f'**Reserved, not returned yet.** {spec.description}' if spec.reserved else spec.description
+            rows.append((f'`{spec.code}`', status, when))
+        lines += [f'## {group}', '', *markdown_table(('Code', 'Status', 'When'), rows), '']
     return '\n'.join(lines)

@@ -38,3 +38,17 @@ response identical:
   format." as on update.
 - `POST /api/hr/payroll` with an unreadable `base_salary` is a 500 for the same reason; it should
   be `400` "base_salary must be numeric.".
+
+## Name the remaining role checks as actions
+
+Fourteen protected actions are in the policy registry (`app/services/access_policy.py`) and in
+`/me` `capabilities`. About 160 routes still use `@role_required(...)`; it evaluates the same role
+model, but those routes have no action name, so the frontend cannot ask about them. Name them a
+few at a time (start with what the frontend gates), recording each route's current answers per
+role first as `tests/test_access_matrix.py` does.
+
+## Consolidate the duplicate unit-conversion paths
+
+`/api/units/conversions` and `/api/v1/nutrition/units/conversions` serve the same feature
+through two route functions each (GET and POST). Both now follow the same rules
+(`units.list`, `units.save`); keep one path, point the frontend at it and retire the other.
