@@ -88,7 +88,11 @@ class HRService:
         ):
             if raw_value is None:
                 continue
-            parsed_value = HRService._parse_date(raw_value, field_name)
+            try:
+                parsed_value = HRService._parse_date(raw_value, field_name)
+            except ValueError:
+                raise ApiError(ErrorCode.VALIDATION_ERROR, f'{field_name} must be in YYYY-MM-DD format.', 400,
+                               fields={field_name: 'invalid'}) from None
             if field_name == 'leave_start_date':
                 leave_start_date = parsed_value
             elif field_name == 'leave_end_date':
@@ -385,7 +389,11 @@ class HRService:
         except (TypeError, ValueError, ArithmeticError):
             raise ApiError(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions must be numeric.', 400)
 
-        base_salary = to_decimal(data.get('base_salary', employee.base_salary))
+        try:
+            base_salary = to_decimal(data.get('base_salary', employee.base_salary))
+        except (TypeError, ValueError, ArithmeticError):
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400,
+                           fields={'base_salary': 'invalid'}) from None
         if base_salary < 0:
             raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
 
