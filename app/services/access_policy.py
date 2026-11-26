@@ -89,7 +89,9 @@ class Action:
     page: Optional[str] = None          # the page the route's page gate checks
     grant_page: Optional[str] = None    # an explicit grant of this page lets other roles act (default: page)
     inherit: bool = True                # False: exactly `roles` (no parity, inheritance or page grants)
-    condition: Optional[Callable[['object'], bool]] = field(default=None, compare=False)
+    # condition(user, session_jti): session_jti is the session being described (a token just
+    # issued), or None for the request's own session.
+    condition: Optional[Callable[['object', Optional[str]], bool]] = field(default=None, compare=False)
     condition_text: str = ''            # the condition in words, for the generated docs
     writes: bool = True                 # farm-wide read-only rules apply to writes
 
@@ -109,17 +111,19 @@ def _action(**kwargs) -> Action:
     return action
 
 
-def _single_farm_owner_or_admin(user) -> bool:
+def _single_farm_owner_or_admin(user, session_jti=None) -> bool:
     return normalize_role(user.role) != Role.FARMER or _tenant_type(user) == 'single'
 
 
-def _member_admin_rank(user) -> bool:
+def _member_admin_rank(user, session_jti=None) -> bool:
     if rank(user) < MIN_MEMBER_ADMIN_RANK:
         return False
     if normalize_role(user.role) == Role.SUPER_ADMIN:
         # Only in a session that passed two-factor authentication (PlatformAccessService).
         from app.services.platform_access_service import PlatformAccessService
 
+        if session_jti is not None:
+            return PlatformAccessService.is_verified_platform_admin(user, session_jti)
         current = PlatformAccessService.current_platform_admin()
         return current is not None and current.id == user.id
     return True
@@ -208,8 +212,9 @@ def page_gate(user, page: Optional[str]) -> bool:
     return grants(page_access_of(user), page)
 
 
-def role_allows(user, action: Action) -> bool:
-    """The role check of a route (what role_required decided for these routes before)."""
+def role_allows(user, action: Action, session_jti: Optional[str] = None) -> bool:
+    """The role check of a route (what role_required decided for these routes before).
+    ``session_jti``: judge for that session (one just issued); None is the request's session."""
     if user is None or not user.is_active:
         return False
     if action.inherit:
@@ -219,14 +224,15 @@ def role_allows(user, action: Action) -> bool:
             allowed = grants(page_access_of(user), action.grant)
     else:
         allowed = not action.roles or normalize_role(user.role) in action.roles
-    return allowed and (action.condition is None or action.condition(user))
+    return allowed and (action.condition is None or action.condition(user, session_jti))
 
 
-def allows(user, action: Action) -> bool:
+def allows(user, action: Action, session_jti: Optional[str] = None) -> bool:
     """Everything the server checks for this action, at the level of the action (not a record)."""
-    return (role_allows(user, action) and page_gate(user, action.page)
+    return (role_allows(user, action, session_jti) and page_gate(user, action.page)
             and all(rule(action, user) for rule in FARM_RULES))
 
 
-def capabilities_for(user) -> List[str]:
-    return sorted(action.name for action in actions() if allows(user, action))
+def capabilities_for(user, session_jti: Optional[str] = None) -> List[str]:
+    """The actions ``user`` may take in that session (None: the request's own session)."""
+    return sorted(action.name for action in actions() if allows(user, action, session_jti))

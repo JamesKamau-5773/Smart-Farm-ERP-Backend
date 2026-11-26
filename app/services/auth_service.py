@@ -21,7 +21,7 @@ from app.utils.auth_errors import AuthError
 from app.utils.password_policy import PasswordPolicy
 from app.utils.person_name import name_field, require_person_name
 from app.utils.user_display import name_for_user
-from app.services.farm_context import farm_context
+from app.services.session_payload import session_fields
 from app.utils.phone import InvalidPhoneNumber, phone_identifier, phone_username, to_e164, try_to_e164
 from app.utils.jwt_payload import (
     build_auth_payload,
@@ -194,10 +194,13 @@ class AuthService:
         if on_issued is not None:
             on_issued(issued['jti'], datetime.fromtimestamp(issued['exp'], tz=timezone.utc))
 
-        # Response-only (not in the token): read live from the database and the clock.
-        payload.update(AccountStateService.describe(user, auth_method, jti=issued['jti']))
-        payload.update(farm_context(active_farm))
-        return access_token, payload
+        # The answer's body is the session fields, read live (the same as GET /api/auth/me);
+        # `sub` stays for older clients.
+        body = {'sub': payload['sub'], **session_fields(
+            user, tenant=tenant, active_farm=active_farm, farms=farms, auth_method=auth_method,
+            jti=issued['jti'], expires_at=datetime.fromtimestamp(issued['exp'], tz=timezone.utc),
+        )}
+        return access_token, body
 
     @staticmethod
     def start_session(user, *, farm_id=None, auth_method=AuthMethod.PASSWORD, expires_delta=None, on_issued=None):
@@ -227,10 +230,8 @@ class AuthService:
             current_app.logger.exception('Could not build the session for user %s.', user.id)
             return error_response(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE, status=500)
 
-        expires_at = datetime.fromtimestamp(decode_token(access_token)['exp'], tz=timezone.utc)
         response = jsonify({
             "access_token": access_token,
-            "session_expires_at": expires_at.isoformat().replace('+00:00', 'Z'),
             **payload,
         })
 

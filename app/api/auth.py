@@ -6,14 +6,10 @@ from app.services.cooperative_service import CooperativeService
 from app.services.password_reset_service import PasswordResetService
 from app import limiter
 from app.repositories.user_repo import UserRepository
-from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, parse_public_int_id, public_cooperative_id
-from app.services.farm_context import farm_context
-from app.services.page_access import normalize_page_access
-from app.services.account_state_service import AccountStateService
+from app.utils.jwt_payload import parse_public_int_id
 from app.services.session_service import SessionService
 from app.utils.rate_limiting import login_identifier_key
-from app.utils.user_display import ROLE_LABELS, name_for_employee, name_for_user
-from app.services.access_policy import capabilities_for
+from app.services.session_payload import session_farms, session_fields
 from app.utils.api_errors import ErrorCode, error_response
 
 auth_bp = Blueprint('auth', __name__)
@@ -134,75 +130,28 @@ def me():
     from flask_jwt_extended import get_jwt
     claims = get_jwt() or {}
     tenant = getattr(user, 'tenant', None)
-
-    phone_number = AuthService._resolve_phone_number(user)
-
-    return jsonify({
-        'id': user.id,
-        'name': name_for_user(user),
-        'username': user.username,
-        'phone_number': phone_number,
-        'email': user.email,
-        'role': user.role,
-        # For the profile page: how to show the role, since when, and the staff record if linked.
-        'role_label': ROLE_LABELS.get(user.role, 'Team member'),
-        'member_since': user.created_at.date().isoformat() if user.created_at else None,
-        'staff_profile': _staff_profile(user),
-        'is_active': user.is_active,
-        'requires_password_reset': user.requires_password_reset,
-        'farm_location': getattr(user, 'farm_location', None),
-        'tenant_id': claims.get('tenant_id') or (f'tenant_{tenant.id}' if tenant else None),
-        'tenant_name': claims.get('tenant_name') or (tenant.name if tenant else None),
-        # Live from the tenant: cooperative_id / cooperative_name only for a cooperative.
-        'tenant_type': normalize_tenant_type(tenant.tenant_type) if tenant else claims.get('tenant_type'),
-        'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type) if tenant else None,
-        'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type) if tenant else None,
-        'farm_id': claims.get('farm_id'),
-        'farm_name': claims.get('farm_name'),
-        'available_farms': claims.get('available_farms', []),
-        'permissions': [user.role],
-        'page_access': normalize_page_access(user.page_access, user.role),
-        # The protected actions this user may take (app/services/access_policy.py); the same rules
-        # decide at the routes. docs/contracts/capabilities.md lists them.
-        'capabilities': capabilities_for(user),
-        **farm_context(_active_farm(user, claims)),
-        'session_expires_at': _session_expires_at(claims),
-        **AccountStateService.describe(user, SessionService.auth_method_from_claims(claims), jti=claims.get('jti')),
-    }), 200
+    farms = session_farms(tenant)
+    return jsonify(session_fields(
+        user, tenant=tenant, active_farm=_active_farm(farms, claims), farms=farms,
+        auth_method=SessionService.auth_method_from_claims(claims), jti=claims.get('jti'),
+        expires_at=_expires_at(claims),
+    )), 200
 
 
-def _active_farm(user, claims):
-    """The session's farm, if it is still one of the user's tenant's farms."""
-    from app.models.farm import Farm
-
+def _active_farm(farms, claims):
+    """The session's farm, if it is still one of the tenant's farms."""
     try:
         farm_pk = parse_public_int_id(str(claims.get('farm_id')), 'farm_')
     except (TypeError, ValueError):
         return None
-    return Farm.query.filter_by(id=farm_pk, tenant_id=user.tenant_id).first()
+    return next((farm for farm in farms if farm.id == farm_pk), None)
 
 
-def _staff_profile(user):
-    """The employee record linked to this login, or None. Only what the person may see of themselves."""
-    employee = getattr(user, 'employee_profile', None)
-    if not employee:
-        return None
-    return {
-        'employee_id': employee.id,
-        'full_name': name_for_employee(employee),
-        'job_title': employee.role,
-        'hire_date': employee.hire_date.isoformat() if employee.hire_date else None,
-        'status': employee.status,
-    }
-
-
-def _session_expires_at(claims):
+def _expires_at(claims):
     from datetime import datetime, timezone
 
     exp = (claims or {}).get('exp')
-    if not exp:
-        return None
-    return datetime.fromtimestamp(int(exp), tz=timezone.utc).isoformat().replace('+00:00', 'Z')
+    return datetime.fromtimestamp(int(exp), tz=timezone.utc) if exp else None
 
 
 @auth_bp.route('/me', methods=['PATCH'])
