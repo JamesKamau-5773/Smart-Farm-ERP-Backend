@@ -127,7 +127,7 @@ def log_vet_visit(cow_id):
 @jwt_required()
 @requires(MILK_RELEASE)
 def toggle_farmer_hardlock(cow_id):
-    """Only Farmers can lock/unlock milk for commercial distribution."""
+    """Lock or release a cow's milk for sale: farm administrators and vets only (``milk.release``)."""
     tenant_id = require_tenant_id()
     data = request.get_json()
     

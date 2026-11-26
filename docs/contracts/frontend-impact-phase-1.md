@@ -200,9 +200,8 @@ Replace the role checks in `permissions.js`, `SafetyDashboard.jsx`, `useLedgerRe
 and `Sidebar.jsx` with `capabilities.includes(...)`. Two places where the frontend's role check
 disagreed with what the backend has always allowed:
 
-- **Release milk** (`milk.release`): the frontend shows it to FARMER only, but the backend also
-  accepts farm managers, supervisors and vets, because their default page access includes
-  `medical` (an explicit page grant passes the role check). `capabilities` reports this as it is.
+- **Release milk** (`milk.release`): the frontend showed it to FARMER only, while the backend
+  also accepted any role with the `medical` page. The rule has since changed (see B9).
 - **Record a milk hold or test** (`milk.hold.record`, `milk.test.record`): the frontend shows
   them to farm hands, but a farm hand's default page access has no `safety` page, so the backend
   refuses them unless the owner grants it.
@@ -234,3 +233,22 @@ What this means for the frontend:
   `tenant_type` alone and drop the `cooperative_id` fallbacks (agreed; the frontend will switch).
 - Use `tenant_id` for scoping everywhere (`X-Tenant-ID`, cache keys, the offline store), never
   `cooperative_id`.
+
+## B9. Releasing milk: farm administrators and vets only
+
+`milk.release` (`PUT /api/clinical/cows/<id>/hardlock`, also `/api/clinical/livestock/<id>/hardlock`)
+is now allowed for exactly **FARMER, FARM_ADMIN, ADMIN and VETERINARY_DOCTOR**, and the user must
+still have the `medical` page. Page access no longer grants it: before, any role whose page access
+included `medical` could release.
+
+| Role | Before | After |
+|---|---|---|
+| FARMER, FARM_ADMIN, ADMIN, VETERINARY_DOCTOR (with `medical`) | allowed | allowed |
+| Any of these without the `medical` page | refused | refused |
+| FARM_MANAGER, FARM_SUPERVISOR (default pages include `medical`) | allowed | **refused** |
+| FARM_HAND, CUSTOMER granted `medical` | allowed | **refused** |
+
+A refusal is `403 FORBIDDEN`, and `capabilities` on `GET /api/auth/me` drops `milk.release`
+for these users, so a button gated by `capabilities.includes('milk.release')` follows on its own.
+Vets now see the release button; the old FARMER-only role check hid it from them. In a
+cooperative, every member FARMER may release milk for any cow in the workspace, as before.

@@ -26,7 +26,7 @@ How an action is decided:
 | `ledger.receipt_photo.add` | Attach a receipt photo to a ledger entry. | FARMER, FARM_HAND | finance | finance | — | yes |
 | `members.invite` | Invite members to this workspace, one at a time or from a CSV. | exactly ADMIN, FARMER, FARM_ADMIN | member_admin | — | a FARMER only on a single-farm workspace | yes |
 | `milk.hold.record` | Put a cow's milk on hold. | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
-| `milk.release` | Lock or release a cow's milk for sale (the safety hard lock). | FARMER | medical | medical | — | yes |
+| `milk.release` | Lock or release a cow's milk for sale (the safety hard lock). | exactly ADMIN, FARMER, FARM_ADMIN, VETERINARY_DOCTOR | medical | — | — | yes |
 | `milk.test.record` | Record a milk test (a FAIL puts the milk on hold). | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
 | `production.yield.verify` | Mark a milk record as verified. | exactly ADMIN, FARMER, FARM_ADMIN, FARM_MANAGER | production | — | — | yes |
 | `staff.onboard` | Invite or set up a login for a staff member's employee record. | FARMER | member_admin | member_admin | — | yes |

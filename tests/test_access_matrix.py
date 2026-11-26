@@ -53,7 +53,10 @@ ACTIONS = {
 
 # Agreed in Phase 1b: unit helpers are gated by the feeding page (and saving by the feed page)
 # on both paths. Before, /api/units/conversions had no page gate and the v1 path used `feed`.
-CHANGED = {'units.list', 'units.save'}
+# Agreed in Phase 1b: milk.release is for farm administrators and vets only; a page grant no
+# longer lets another role release.
+CHANGED = {'units.list', 'units.save', 'milk.release'}
+MILK_RELEASE_SUBJECTS = {Role.FARMER, 'FARMER@cooperative', Role.FARM_ADMIN, Role.ADMIN, Role.VET}
 
 
 def _implying(page):
@@ -149,6 +152,7 @@ class AccessMatrixTestCase(BaseTestCase):
                 self.assertEqual(observed[name], recorded[name], f'{name}: what the backend allows changed')
         self.assertEqual(mismatches, [])
         self._assert_unit_helper_change(observed, recorded)
+        self._assert_milk_release_change(observed, recorded)
 
     def _assert_unit_helper_change(self, observed, recorded):
         """The agreed change, stated exactly: same answer on both paths, by feeding/feed pages."""
@@ -164,3 +168,13 @@ class AccessMatrixTestCase(BaseTestCase):
                     self.assertFalse(listed or saved)
                 if subject == Role.FARMER and case == 'default':
                     self.assertTrue(listed and saved)
+
+    def _assert_milk_release_change(self, observed, recorded):
+        """The agreed change, stated exactly: the listed roles keep what they had; every other role
+        is refused whatever pages it has."""
+        for subject in SUBJECTS:
+            if subject in MILK_RELEASE_SUBJECTS:
+                self.assertEqual(observed['milk.release'][subject], recorded['milk.release'][subject], subject)
+            else:
+                for case in CASES:
+                    self.assertFalse(any(observed['milk.release'][subject][case].values()), (subject, case))

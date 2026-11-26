@@ -127,7 +127,7 @@ def _member_admin_rank(user) -> bool:
 
 MILK_RELEASE = _action(
     name='milk.release', description="Lock or release a cow's milk for sale (the safety hard lock).",
-    roles=frozenset({Role.FARMER}), page='medical')
+    roles=frozenset({Role.FARMER, Role.FARM_ADMIN, Role.ADMIN, Role.VET}), page='medical', inherit=False)
 MILK_HOLD_RECORD = _action(
     name='milk.hold.record', description="Put a cow's milk on hold.",
     roles=frozenset({Role.FARMER, Role.VET, Role.FARM_HAND}), page='safety')
