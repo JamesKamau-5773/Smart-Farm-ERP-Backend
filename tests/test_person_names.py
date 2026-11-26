@@ -143,6 +143,7 @@ class ProductionResponsesTestCase(BaseTestCase):
                 self.assertNotIn(number, digits, path)
         self.assertIn('/api/production/yield', checked)
         self.assertIn('/api/production/milkers', checked)
+        self.assertIn('/api/production/yield/daily', checked)
 
         rows = self.client.get('/api/production/yield', headers=headers).get_json()['items']
         self.assertEqual({(r['milker_name'], r['recorded_by_name']) for r in rows}, {(None, None)})

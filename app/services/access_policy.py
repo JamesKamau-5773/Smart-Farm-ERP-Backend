@@ -166,6 +166,10 @@ PRODUCTION_YIELD_VERIFY = _action(
 TASKS_COMPLETE = _action(
     name='tasks.complete', description='Mark a daily routine task as done (as the herdsman doing it).',
     roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='tasks', inherit=False)
+FARM_SETTINGS_UPDATE = _action(
+    name='farm.settings.update', description="Change the farm's settings (the milking sessions it milks).",
+    roles=frozenset({Role.ADMIN, Role.FARM_ADMIN, Role.FARMER}), inherit=False,
+    condition=_single_farm_owner_or_admin, condition_text='a FARMER only on a single-farm workspace')
 STAFF_PASSWORD_RESET = _action(
     name='staff.password_reset', description='Issue a one-time password reset link for a lower-ranked user.',
     inherit=False, condition=_member_admin_rank,

@@ -20,6 +20,7 @@ How an action is decided:
 
 | Action | What | Roles | Page | Grant | Condition | Writes |
 |---|---|---|---|---|---|---|
+| `farm.settings.update` | Change the farm's settings (the milking sessions it milks). | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace | yes |
 | `inventory.item.archive` | Archive an inventory item. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.restore` | Restore an archived inventory item. | FARMER | inventory | inventory | — | yes |
 | `ledger.correct` | Void a ledger entry and post its replacement. | FARMER | finance | finance | — | yes |

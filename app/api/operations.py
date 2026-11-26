@@ -28,11 +28,13 @@ from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
 from app.services.cow_status_service import CowStatusService
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
 from app.api.period_totals import production_period_summary
-from app.repositories.production_query import apply_production_filters, milk_status_sql
+from app.repositories.production_query import apply_production_filters
 from app.models.hr import Employee
+from app.models.farm import Farm
 from app.services.milk_row_context import milk_row_context
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
+from app.services.milk_lists import daily_page, list_summary
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
@@ -1102,6 +1104,24 @@ def log_animal_calving(animal_id):
     return jsonify(response_payload), status_code
 
 
+@operations_bp.route('/api/production/yield/daily', methods=['GET'])
+@jwt_required()
+@role_required(Role.FARMER, Role.FARM_HAND)
+def production_yield_daily():
+    """One row per cow per farm day (BR-034): same filters, paging, summary and access as the
+    milk list; each session keeps its record's id and fields."""
+    scope = FarmScope.from_request()
+    filters = ProductionFilters.from_args(request.args)
+    farm = Farm.query.filter_by(id=scope.farm_id, tenant_id=scope.tenant_id).first() if scope.farm_id else None
+    page, per_page = page_params()
+    rows, pages = daily_page(scope, filters, page=page, per_page=per_page,
+                             farm_sessions=farm.sessions if farm else list(MilkSession.FARM_DEFAULT),
+                             serialize_log=_serialize_milk_session)
+    meta = {'page': pages.page, 'per_page': pages.per_page, 'total': pages.total, 'pages': pages.pages,
+            'farm_today': farm_today().isoformat()}
+    return jsonify({'items': rows, 'meta': meta, 'summary': list_summary(scope, filters)}), 200
+
+
 @operations_bp.route('/api/production/yield', methods=['GET'])
 @operations_bp.route('/api/production/yield', methods=['POST'])
 @operations_bp.route('/api/production/yield/<int:log_id>', methods=['GET'])
@@ -1115,32 +1135,7 @@ def production_yield_legacy(log_id=None):
     if request.method == 'GET' and log_id is None:
         scope = FarmScope.from_request()
         filters = ProductionFilters.from_args(request.args)
-        status_expr = milk_status_sql()
-        counts_query = apply_production_filters(
-            db.session.query(status_expr, func.count(MilkLog.id), func.coalesce(func.sum(MilkLog.amount_liters), 0)),
-            scope, filters,
-        ).group_by(status_expr)
-        status_counts = {status: 0 for status in MilkLog.STATUSES}
-        total_volume = 0.0
-        for status, count, volume in counts_query.all():
-            status_counts[status] = count
-            total_volume += float(volume or 0)
-        total_records = sum(status_counts.values())
-
-        summary = {
-            'total_records': total_records,
-            'verified_count': status_counts[MilkLog.STATUS_VERIFIED],
-            'recorded_count': status_counts[MilkLog.STATUS_RECORDED],
-            'flagged_count': status_counts[MilkLog.STATUS_FLAGGED],
-            'isolated_count': status_counts[MilkLog.STATUS_ISOLATED],
-            'total_volume': total_volume,
-            # Older aliases. "Pending" means recorded but not yet verified.
-            'pending_count': status_counts[MilkLog.STATUS_RECORDED],
-            'totalVolume': total_volume,
-            'verifiedEntries': status_counts[MilkLog.STATUS_VERIFIED],
-            'pendingEntries': status_counts[MilkLog.STATUS_RECORDED],
-            'flaggedEntries': status_counts[MilkLog.STATUS_FLAGGED],
-        }
+        summary = list_summary(scope, filters)
 
         paginated_query = db.session.query(
             MilkLog,
@@ -1737,6 +1732,11 @@ def production_history_alias(cow_id):
 @operations_alias_bp.route('/api/production/yield/<int:log_id>', methods=['GET', 'PATCH', 'DELETE'])
 def production_yield_alias(log_id=None):
     return production_yield_legacy(log_id)
+
+
+@operations_alias_bp.route('/api/production/yield/daily', methods=['GET'])
+def production_yield_daily_alias():
+    return production_yield_daily()
 
 
 @operations_alias_bp.route('/api/production/yield/<int:log_id>/verify', methods=['PATCH'])

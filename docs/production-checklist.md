@@ -221,6 +221,10 @@ No migrations and no new environment variables.
    ROLLBACK;
    ```
 
+2. Deploy. The log must show `Running upgrade s1d2e3f4a5b6 -> t2e3f4a5b6c7` (adds the nullable
+   column `farms.milking_sessions`; no rows change, so every farm keeps the default Morning and
+   Evening until its owner changes it in settings). No new environment variables.
+
 ## Runbook: the platform admin lost their password (Phase 1b)
 
 1. Render → the web service → Shell (never over HTTP; there is no route for this).

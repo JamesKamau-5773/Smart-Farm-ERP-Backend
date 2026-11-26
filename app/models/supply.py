@@ -545,6 +545,14 @@ class MilkSession:
     MIDDAY = "Midday"
 
     ALL = (MORNING, MIDDAY, EVENING)
+    # The sessions a farm milks until it says otherwise (farms.milking_sessions is NULL).
+    FARM_DEFAULT = (MORNING, EVENING)
+
+    @classmethod
+    def ordered(cls, values) -> list:
+        """The canonical sessions among ``values``, once each, in the day's order."""
+        chosen = {cls.normalize(value) for value in values or ()}
+        return [session for session in cls.ALL if session in chosen]
 
     @classmethod
     def normalize(cls, value) -> str | None:

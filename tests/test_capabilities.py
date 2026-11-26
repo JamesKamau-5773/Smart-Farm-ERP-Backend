@@ -13,7 +13,7 @@ from tests.base import BaseTestCase
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 REQUIRED = {'milk.release', 'milk.hold.record', 'milk.test.record', 'ledger.correct', 'ledger.receipt_photo.add',
             'inventory.item.archive', 'inventory.item.restore', 'staff.onboard', 'members.invite', 'units.list',
-            'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset'}
+            'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update'}
 
 
 class RegistryTestCase(unittest.TestCase):

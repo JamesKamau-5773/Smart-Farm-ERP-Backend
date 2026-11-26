@@ -49,6 +49,7 @@ ACTIONS = {
     'production.yield.verify': ('production', 'production', [('patch', '/api/production/yield/999/verify', {})]),
     'tasks.complete': ('tasks', 'tasks', [('post', '/api/v1/tasks/999/complete', {'json': 'SELF'})]),
     'staff.password_reset': (None, None, [('post', '/api/tenant/users/TARGET/password-reset', {})]),
+    'farm.settings.update': (None, None, [('patch', '/api/farm/settings', {'json': {}})]),
 }
 
 # Agreed in Phase 1b: unit helpers are gated by the feeding page (and saving by the feed page)
@@ -57,6 +58,8 @@ ACTIONS = {
 # longer lets another role release.
 CHANGED = {'units.list', 'units.save', 'milk.release'}
 MILK_RELEASE_SUBJECTS = {Role.FARMER, 'FARMER@cooperative', Role.FARM_ADMIN, Role.ADMIN, Role.VET}
+# Added in Phase 1c (not in the recorded fixture): who may change the farm's settings.
+NEW = {'farm.settings.update': {Role.FARMER, Role.FARM_ADMIN, Role.ADMIN}}
 
 
 def _implying(page):
@@ -148,7 +151,10 @@ class AccessMatrixTestCase(BaseTestCase):
             self.skipTest('access matrix recorded')
         recorded = json.loads(FIXTURE.read_text())
         for name in ACTIONS:
-            if name not in CHANGED:
+            if name in NEW:
+                allowed = {subject for subject in SUBJECTS if any(observed[name][subject]['default'].values())}
+                self.assertEqual(allowed, NEW[name], name)
+            elif name not in CHANGED:
                 self.assertEqual(observed[name], recorded[name], f'{name}: what the backend allows changed')
         self.assertEqual(mismatches, [])
         self._assert_unit_helper_change(observed, recorded)
