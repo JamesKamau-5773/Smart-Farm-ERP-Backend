@@ -79,6 +79,102 @@ No migrations and no new environment variables.
 1. [optional, after deploying] Render Shell: `flask --app run:app demo seed` rebuilds the public
    demo on the current accounting (charged sales, allocated buyer payments) right away. Without it
    the demo changes at its next daily refresh. It touches only the demo workspace.
+2. [once] Run these read-only checks in the Neon SQL editor (they work on the schema before
+   Phase 0A, so run them before or after deploying). Keep the output; change no rows. Any row is
+   a finding to investigate before anything is corrected.
+
+   - **C1**: records about a cow stored under a different tenant than the cow's.
+   - **C2**: users who recorded something about a cow but belong to another tenant. A user who
+     was moved to another tenant later shows up here too (a false positive): check when the user
+     moved against when the record was written.
+   - **C3**: calves whose dam is in another tenant.
+   - **C4** (weak signal): cows in the lowest-id tenant that no one has ever recorded anything
+     about. These are candidates only: a person judges each by tag number and name (is this cow
+     really that farm's?).
+   - **C5**: every customer payment recorded through the M-Pesa callback path
+     (`POST /mpesa/callback` → `process_stk_callback` → `PaymentService.record_customer_payment`,
+     which writes `recorded_by = 1`, no `payment_method` and the description
+     `M-Pesa payment from <phone>`). M-Pesa payments have never been run in production, so
+     **every row is suspect**. The two last columns say which mark matched; a payment that user 1
+     recorded by hand without a method also matches the second one.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   -- C1. Records about a cow written under a different tenant than the cow's.
+   WITH refs AS (
+     SELECT 'animal_events' AS source, cow_id, tenant_id FROM animal_events
+     UNION ALL SELECT 'milk_logs', cow_id, tenant_id FROM milk_logs
+     UNION ALL SELECT 'milk_tests', cow_id, tenant_id FROM milk_tests
+     UNION ALL SELECT 'milk_drop_alerts', cow_id, tenant_id FROM milk_drop_alerts
+     UNION ALL SELECT 'breeding_logs', cow_id, tenant_id FROM breeding_logs
+     UNION ALL SELECT 'heat_observations', cow_id, tenant_id FROM heat_observations
+     UNION ALL SELECT 'medical_records', cow_id, tenant_id FROM medical_records
+     UNION ALL SELECT 'vet_visits', animal_id, tenant_id FROM vet_visits
+     UNION ALL SELECT 'animal_yield_targets', animal_id, tenant_id FROM animal_yield_targets
+     UNION ALL SELECT 'genetic_profiles', cow_id, tenant_id FROM genetic_profiles
+     UNION ALL SELECT 'animal_cost_allocations', cow_id, tenant_id FROM animal_cost_allocations
+     UNION ALL SELECT 'milk_dispositions (calf)', calf_id, tenant_id FROM milk_dispositions WHERE calf_id IS NOT NULL
+   )
+   SELECT c.id AS cow_id, c.tenant_id AS cow_tenant, r.source, r.tenant_id AS record_tenant, count(*) AS records
+   FROM cows c JOIN refs r ON r.cow_id = c.id
+   WHERE r.tenant_id <> c.tenant_id
+   GROUP BY c.id, c.tenant_id, r.source, r.tenant_id
+   ORDER BY c.id, r.source;
+
+   -- C2. People who recorded something about a cow but belong to another tenant.
+   WITH actors AS (
+     SELECT 'animal_events.created_by' AS source, cow_id, created_by AS user_id FROM animal_events
+     UNION ALL SELECT 'milk_logs.recorded_by', cow_id, recorded_by FROM milk_logs
+     UNION ALL SELECT 'milk_logs.verified_by', cow_id, verified_by FROM milk_logs
+     UNION ALL SELECT 'milk_tests.recorded_by', cow_id, recorded_by FROM milk_tests
+     UNION ALL SELECT 'milk_drop_alerts.investigated_by', cow_id, investigated_by FROM milk_drop_alerts
+     UNION ALL SELECT 'heat_observations.created_by', cow_id, created_by FROM heat_observations
+     UNION ALL SELECT 'medical_records.vet_id', cow_id, vet_id FROM medical_records
+     UNION ALL SELECT 'vet_visits.vet_id', animal_id, vet_id FROM vet_visits
+     UNION ALL SELECT 'milk_dispositions.recorded_by (calf)', calf_id, recorded_by FROM milk_dispositions WHERE calf_id IS NOT NULL
+     UNION ALL SELECT 'cows.hold_set_by', id, hold_set_by FROM cows
+     UNION ALL SELECT 'audit_logs (Livestock)', entity_id, user_id FROM audit_logs WHERE entity_type IN ('Livestock', 'Cow')
+   )
+   SELECT c.id AS cow_id, c.tenant_id AS cow_tenant, a.source, u.id AS user_id, u.tenant_id AS user_tenant,
+          u.role, count(*) AS records
+   FROM cows c JOIN actors a ON a.cow_id = c.id JOIN users u ON u.id = a.user_id
+   WHERE u.tenant_id IS DISTINCT FROM c.tenant_id
+   GROUP BY c.id, c.tenant_id, a.source, u.id, u.tenant_id, u.role
+   ORDER BY c.id, a.source;
+
+   -- C3. Calves whose dam is in another tenant.
+   SELECT c.id AS cow_id, c.tenant_id AS cow_tenant, d.id AS dam_id, d.tenant_id AS dam_tenant
+   FROM cows c JOIN cows d ON d.id = c.dam_id
+   WHERE d.tenant_id <> c.tenant_id
+   ORDER BY c.id;
+
+   -- C4. Weak signal: cows in the lowest-id tenant that nobody has ever recorded anything
+   -- about (a misfiled cow is invisible to the farm that registered it).
+   SELECT c.id AS cow_id, c.tag_number, c.name, c.created_at, t.id AS tenant_id, t.name AS tenant_name
+   FROM cows c JOIN tenants t ON t.id = c.tenant_id
+   WHERE t.id = (SELECT min(id) FROM tenants)
+     AND NOT EXISTS (SELECT 1 FROM milk_logs m WHERE m.cow_id = c.id)
+     AND NOT EXISTS (SELECT 1 FROM animal_events e WHERE e.cow_id = c.id)
+     AND NOT EXISTS (SELECT 1 FROM breeding_logs b WHERE b.cow_id = c.id)
+     AND NOT EXISTS (SELECT 1 FROM medical_records r WHERE r.cow_id = c.id)
+   ORDER BY c.created_at;
+
+   -- C5. Customer payments recorded through the M-Pesa callback path. The description is not
+   -- selected: it holds the payer's phone number.
+   SELECT t.id AS transaction_id, t.tenant_id, tn.name AS farm, t.customer_id, cu.name AS customer,
+          t.amount, t.timestamp, t.reference_code, t.status,
+          t.description LIKE 'M-Pesa payment from %' AS by_callback_description,
+          (t.recorded_by = 1 AND t.payment_method IS NULL) AS by_user_1_without_method
+   FROM transactions t
+   JOIN tenants tn ON tn.id = t.tenant_id
+   LEFT JOIN customers cu ON cu.id = t.customer_id
+   WHERE t.category = 'PAYMENT' AND t.customer_id IS NOT NULL
+     AND (t.description LIKE 'M-Pesa payment from %' OR (t.recorded_by = 1 AND t.payment_method IS NULL))
+   ORDER BY t.timestamp;
+
+   ROLLBACK;
+   ```
 
 ## Runbook: the platform admin lost their password (Phase 1b)
 
