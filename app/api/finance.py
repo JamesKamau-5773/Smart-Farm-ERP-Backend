@@ -17,6 +17,7 @@ from app.services.payment_service import PaymentService
 from app.services import ledger_category_policy
 from app.services.ledger_correction_service import LedgerCorrectionService
 from app.services.ledger_correction_policy import LedgerCorrectionPolicy
+from app.services import customer_balances
 from app.services.buyer_service import BuyerService, DuplicateBuyerError
 from app.services.customer_service import CustomerService
 from app.services.animal_cost_allocation_service import AnimalCostAllocationService
@@ -174,7 +175,9 @@ def get_customers():
             "pages": 1,
             "per_page": len(items) if len(items) > 0 else 20,
             "total": len(items)
-        }
+        },
+        # Totals over the listed customers, decided here (BR-002).
+        "summary": customer_balances.summary(customers),
     }), 200
 
 
