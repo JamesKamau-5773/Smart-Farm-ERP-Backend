@@ -93,3 +93,19 @@ class LegacyBuyerBalanceTestCase(BaseTestCase):
                                    '&end_date=2026-11-30', headers=self.get_auth_headers(Role.FARMER))
         # Before Phase 1c this was 1000.0: the sales' full amount, ignoring the 400 paid.
         self.assertEqual(response.get_json()['summary']['outstanding_balance_kes'], 600.0)
+
+    def test_the_buyer_list_and_the_report_agree(self):
+        """BR-040 (resolved in Phase 1c): both answers use the ledger's outstanding rule."""
+        headers = self.get_auth_headers(Role.FARMER)
+        buyer = make_buyer(tenant=self.tenant, name='Kaptembwo Dairy Cooperative')
+        for day, total, paid, status in ((20, 1000, 400, 'PARTIALLY_PAID'), (21, 500, 500, 'PAID'), (22, 300, 0, 'UNPAID')):
+            db.session.add(SalesLedger(tenant_id=self.tenant.id, buyer_id=buyer.id, date=date(2026, 11, day),
+                                       liters_sold=10, price_per_liter=50, total_amount=total, total_cost=total,
+                                       amount_paid=paid, payment_status=status))
+        db.session.commit()
+        listed = {b['id']: b['current_balance'] for b in self.client.get('/api/buyers', headers=headers).get_json()}
+        report = self.client.get(f'/api/reports/buyer-performance?buyer_id={buyer.id}&start_date=2026-11-01'
+                                 '&end_date=2026-11-26', headers=headers).get_json()
+        self.assertEqual(listed[buyer.id], 900.0)
+        self.assertEqual(report['summary']['outstanding_balance_kes'], listed[buyer.id])
+        self.assertEqual(report['buyers'][0]['outstanding_balance_kes'], listed[buyer.id])
