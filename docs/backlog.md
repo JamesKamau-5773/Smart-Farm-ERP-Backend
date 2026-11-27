@@ -103,3 +103,40 @@ phone number typed there should be refused or hidden too.
 ## Always save the milker
 
 Recording form: default the milker to the signed-in user's employee so the milker is always saved explicitly (frontend + backend).
+
+## Subscriptions, Phase 3: admin API and outreach
+
+An HTTP admin API for the platform admin (after two-factor authentication) over what
+`flask subscription` does today: list farms with their derived status, record payments, comps,
+revocations and refund notes, each audited. Plus the day-20 outreach list: farms on day 20 of
+their trial, for a personal call. Builds on app/services/subscription_admin_service.py.
+
+## Subscriptions, Phase 4: automatic M-Pesa payments
+
+STK push from the app behind `subscription.pay` (Safaricom sandbox first), matching each callback
+to its payment request by request ID, idempotent callbacks, and `MPESA_NOT_CONFIGURED` (503, reserved
+today) when the server has no credentials. A matched payment writes the same ledger PAYMENT entry
+the CLI writes, quoted at the farm's tier and lock. Depends on the Phase 0B rebuild above.
+Customer-to-farmer M-Pesa stays paused. `SUBSCRIPTION_LAUNCH_DATE` is set only once this is live
+(docs/production-checklist.md, Phase 2).
+
+## Subscriptions, Phase 5: reminders and price-change notices
+
+Reminders on days 7, 3 and 1 before a period ends, in the app and by email, in each user's
+language; notices before a price change takes effect (a farm keeps its price until its next
+renewal after the change; the effective-dated table and the amounts stored per entry already
+support this). Needs a stored language per user. That also lets the WhatsApp bot answer in one
+language instead of sending English and Kiswahili together.
+
+## Trial phone check for Google sign-ups
+
+A Google sign-up creates its workspace before the owner has a phone, so its trial grant has no
+phone hash and the one-trial-per-phone rule can't see it. Decide whether verifying the phone later
+checks it (and what happens to a trial already running).
+
+## BR-044: assignable staff roles in the session
+
+Send assignable_staff_roles in the session (the roles this user may give a staff login), so the
+frontend stops deriving it from role_page_defaults. Until then the staff login forms offer the keys
+of `role_page_defaults` without FARMER (frontend, marked `TODO(BR-044)`). The backend already
+computes it (`staff_roles_assignable_by` in app/services/access_policy.py).

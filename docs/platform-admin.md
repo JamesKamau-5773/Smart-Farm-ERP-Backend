@@ -87,6 +87,15 @@ audit entry (`audit_logs`, with the reason, the OS user and the host).
 
 `--reason` must be at least 10 characters.
 
+## Subscription commands (`flask subscription …`)
+
+Until automatic payments exist (Phase 4), the platform admin records farm payments, comps (at most
+90 days each), revocations and refund notes on the server: `status`, `record-payment`, `comp`,
+`revoke`, `refund-note`, each with `--farm tenant_<id>` (or `--entry <id>`) and `--dry-run`.
+Each shows the change and asks first, then writes one immutable ledger entry and one audit row
+(`SUBSCRIPTION_*`). The demo and the platform tenant are exempt. Usage: the runbook in
+[production-checklist.md](production-checklist.md); the rules: app/services/subscription_status.py.
+
 ## Bootstrap
 
 `POST /api/auth/register` with `role: "SUPER_ADMIN"` creates the super admin only when

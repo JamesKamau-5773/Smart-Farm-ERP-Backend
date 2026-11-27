@@ -333,6 +333,68 @@ No migrations and no new environment variables.
    [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1e) and which
    copies it can delete.
 
+## Phase 2 — subscription core
+
+One migration (`u3f4a5b6c7d8`, add-only: a new table `subscription_ledger_entries` with an
+append-only trigger; no existing row is written). One new environment variable, which stays
+**unset** in this deploy.
+
+1. [once] Leave `SUBSCRIPTION_LAUNCH_DATE` **unset**. Unset, nothing changes for anyone: no gate,
+   no status, `subscription: null` in the session. **Set it only when Phase 4 (automatic M-Pesa
+   payments) is live**, because with only the CLI a READ_ONLY farm has no way to pay by itself. It is an
+   ISO farm day in Africa/Nairobi (`2027-01-01`); a malformed value stops the app from starting.
+2. [once] Deploy. `scripts/start_web.sh` runs `flask --app run:app db upgrade` on start; check the
+   deploy log shows `u3f4a5b6c7d8`.
+   Downgrade, if needed: `flask --app run:app db downgrade t2e3f4a5b6c7` drops the table and every
+   entry recorded in it.
+3. [each deploy] Don't change `AUTH_CODE_PEPPER` once trials are being granted. New workspaces store
+   a keyed hash of the owner's phone for the one-trial-per-phone rule. A new pepper forgets every
+   earlier phone (their farms keep their trials).
+4. [once, before setting the launch date] Read-only check of every farm and what it would get.
+   Replace `2027-01-01` with the planned launch day:
+   ```sql
+   BEGIN READ ONLY;
+   WITH farms AS (
+     SELECT t.id, t.tenant_type, (t.created_at AT TIME ZONE 'Africa/Nairobi')::date AS created_day,
+            row_number() OVER (ORDER BY coalesce(t.created_at, 'epoch'), t.id) AS creation_rank,
+            coalesce(g.days, 30) AS trial_days
+     FROM tenants t
+     LEFT JOIN subscription_ledger_entries g ON g.tenant_id = t.id AND g.kind = 'TRIAL_GRANT'
+     WHERE NOT t.is_demo AND NOT t.is_platform
+   ), judged AS (
+     SELECT *, creation_rank <= 100
+               AND coalesce(created_day, DATE '2027-01-01') < DATE '2027-01-01' + 60 AS founding
+     FROM farms
+   )
+   SELECT id, tenant_type, created_day, creation_rank, founding, trial_days,
+          greatest(coalesce(created_day, DATE '2027-01-01'), DATE '2027-01-01')
+            + trial_days + CASE WHEN founding AND trial_days > 0 THEN 30 ELSE 0 END - 1 AS trial_last_day
+   FROM judged ORDER BY creation_rank;
+   ROLLBACK;
+   ```
+   Spot-check a few against the app's own answer. This only reads: `SUBSCRIPTION_LAUNCH_DATE=2027-01-01
+   flask --app run:app subscription status --farm tenant_<id>` (the variable is set for that one
+   command only). Farms whose `trial_days` is 0 become READ_ONLY on the launch day.
+5. [once] Tell the frontend about [contracts/frontend-impact-phase-2.md](contracts/frontend-impact-phase-2.md)
+   (`subscription: null` until launch; `402 SUBSCRIPTION_READ_ONLY`; `subscription.pay`).
+
+## Runbook: record a subscription payment, comp or refund (Phase 2)
+
+Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks
+first; add `--dry-run` to only see it. Each writes one ledger entry and one audit row. Entries are
+never edited: correct one with `revoke` (a comp, or a payment recorded by mistake) or `refund-note`.
+
+```
+flask --app run:app subscription status --farm tenant_12
+flask --app run:app subscription record-payment --farm tenant_12 --amount 15000 --months 12 --reference SK12AB34CD [--paid-on 2027-02-01]
+flask --app run:app subscription comp --farm tenant_12 --days 30 --reason "<why, 10+ characters>"
+flask --app run:app subscription revoke --entry 41 --reason "<why>"
+flask --app run:app subscription refund-note --farm tenant_12 --amount 500 --reference <ref> --reason "<why>"
+```
+
+`record-payment` refuses an amount below the quote (tier from today's active cows, the founding
+lock applied) and a reference already recorded; anything above the quote becomes credit.
+
 ## Runbook: the platform admin lost their password (Phase 1b)
 
 1. Render → the web service → Shell (never over HTTP; there is no route for this).
