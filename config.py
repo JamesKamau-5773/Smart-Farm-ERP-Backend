@@ -36,6 +36,20 @@ def _postgres_database_uri(env_name: str, fallback: str, *, required_in_producti
         raise RuntimeError(f"{env_name} must use a PostgreSQL URI.")
     return parsed.set(drivername='postgresql+psycopg').render_as_string(hide_password=False)
 
+def _optional_iso_date(env_name: str):
+    """An ISO date (YYYY-MM-DD) from the environment, or None when unset. A malformed value
+    refuses to start rather than being read as unset."""
+    from datetime import date
+
+    value = (os.environ.get(env_name) or '').strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise RuntimeError(f'{env_name} must be an ISO date (YYYY-MM-DD), got {value!r}.') from None
+
+
 def assert_safe_runtime_environment(environ=None) -> None:
     """Refuse to run on Render unless APP_ENV is 'production'.
 
@@ -78,6 +92,9 @@ class Config:
 
     # Calendar dates for farm records (mixing, feeding) use the farm's local day.
     FARM_TIMEZONE = os.environ.get('FARM_TIMEZONE', 'Africa/Nairobi')
+    # The farm day (Africa/Nairobi) subscriptions start. Unset: not started (no gate, no status).
+    # Set it only once automatic payments are live (docs/production-checklist.md).
+    SUBSCRIPTION_LAUNCH_DATE = _optional_iso_date('SUBSCRIPTION_LAUNCH_DATE')
 
     # Authentication hardening
     FRONTEND_BASE_URL = os.environ.get('FRONTEND_BASE_URL', 'http://localhost:5173')
@@ -223,6 +240,8 @@ class TestConfig(Config):
     WTF_CSRF_ENABLED = False
     JWT_COOKIE_CSRF_PROTECT = False
     AUTH_CODE_PEPPER = 'test-auth-code-pepper-that-is-at-least-thirty-two-characters'
+    # Subscriptions are off in tests whatever the environment holds; subscription tests set it.
+    SUBSCRIPTION_LAUNCH_DATE = None
     # External services are off in tests whatever the developer's .env holds; a test that needs
     # one sets or mocks it explicitly.
     GOOGLE_CLIENT_ID = None

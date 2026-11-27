@@ -60,6 +60,11 @@ def farm_day_bounds(day: date) -> tuple[datetime, datetime]:
     return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
 
 
+def farm_day_last_second(day: date) -> datetime:
+    """The last second (23:59:59 farm time) of a farm day, in UTC: when a period ending that day ends."""
+    return farm_day_bounds(day)[1] - timedelta(seconds=1)
+
+
 def to_farm_date(value: datetime | None) -> date | None:
     """The farm-local calendar date of a stored (UTC) timestamp."""
     if value is None:
