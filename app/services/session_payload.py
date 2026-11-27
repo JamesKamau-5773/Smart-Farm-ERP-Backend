@@ -10,10 +10,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from app.services.access_policy import MEMBERS_INVITE, allows, capabilities_for, member_roles_assignable_by
+from app.services.access_policy import (
+    MEMBERS_INVITE, STAFF_ONBOARD, allows, capabilities_for, member_roles_assignable_by, staff_roles_assignable_by,
+)
 from app.services.account_state_service import AccountStateService
 from app.services.farm_context import farm_context
-from app.services.page_access import stored_page_access
+from app.services.page_access import page_rules, role_page_defaults, stored_page_access
 from app.utils.jwt_payload import (
     cooperative_name, normalize_tenant_type, public_cooperative_id, public_farm_id, public_tenant_id,
 )
@@ -34,6 +36,8 @@ def session_fields(user, *, tenant, active_farm, farms, auth_method: str, jti: O
     from app.services.auth_service import AuthService
 
     tenant_type = normalize_tenant_type(tenant.tenant_type) if tenant else None
+    assignable_roles = member_roles_assignable_by(user) if allows(user, MEMBERS_INVITE, jti) else []
+    staff_roles = staff_roles_assignable_by(user) if allows(user, STAFF_ONBOARD, jti) else []
     return {
         'id': user.id,
         'name': name_for_user(user),
@@ -64,7 +68,12 @@ def session_fields(user, *, tenant, active_farm, farms, auth_method: str, jti: O
         # decide at the routes. docs/contracts/capabilities.md lists them.
         'capabilities': capabilities_for(user, jti),
         # The roles this user may give an invited member; [] when they may not invite (BR-037).
-        'assignable_roles': member_roles_assignable_by(user) if allows(user, MEMBERS_INVITE, jti) else [],
+        'assignable_roles': assignable_roles,
+        # BR-041: the page keys and which page includes which (every session), and the default
+        # pages of each role this user may give a member or a staff login ({} when none), so the
+        # page access form starts from the backend's defaults.
+        **page_rules(),
+        'role_page_defaults': role_page_defaults(set(assignable_roles) | set(staff_roles)),
         'session_expires_at': expires_at.isoformat().replace('+00:00', 'Z') if expires_at else None,
         **farm_context(active_farm),
         **AccountStateService.describe(user, auth_method, jti=jti),

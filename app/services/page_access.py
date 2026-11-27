@@ -37,6 +37,20 @@ PAGE_IMPLIES = {
     'feed': {'feeding'},
 }
 
+def page_rules() -> dict:
+    """The page keys in display order and which page includes which (BR-041), for the session:
+    the frontend shows and checks pages from these instead of its own copies."""
+    return {
+        'page_keys': list(PAGE_ACCESS),
+        'page_implies': {key: sorted(implied) for key, implied in PAGE_IMPLIES.items()},
+    }
+
+
+def role_page_defaults(roles) -> dict:
+    """Each role's default pages, as a new login with that role would store them (BR-041)."""
+    return {role: normalize_page_access(None, role) for role in sorted(roles)}
+
+
 # Daily-feeding operations that do not expose costs, prices or recipe formulation.
 _DAILY_FEEDING_PATH_PREFIXES = ('/api/v1/nutrition/feeding/',)
 _DAILY_FEEDING_BATCH_SUFFIXES = ('/consumption-events', '/consumption-status')

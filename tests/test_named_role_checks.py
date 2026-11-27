@@ -5,8 +5,8 @@ import pathlib
 import re
 
 from app import db
-from app.models.user import Role
-from app.services.page_access import PAGE_ACCESS
+from app.models.user import Role, User
+from app.services.page_access import PAGE_ACCESS, PAGE_IMPLIES, ROLE_DEFAULT_PAGE_ACCESS
 from tests.base import BaseTestCase
 from tests.factories import make_tenant
 
@@ -81,6 +81,47 @@ class AssignableRolesTestCase(_Sessions):
         allowed = self.client.post('/api/tenant/members/invite', headers=headers,
                                    json={'full_name': 'New Hand', 'phone_number': '0712345672', 'role': Role.FARM_HAND})
         self.assertEqual(allowed.status_code, 201, allowed.get_json())
+
+
+class RolePageDefaultsTestCase(_Sessions):
+    """BR-041: the page keys, page implications and role defaults come from the backend's own
+    constants; the frontend deletes its copies."""
+
+    STAFF_LOGIN_ROLES = sorted({Role.FARM_MANAGER, Role.FARM_SUPERVISOR, Role.FARM_HAND, Role.VET})
+
+    def _expected_defaults(self, roles):
+        return {role: sorted(set(ROLE_DEFAULT_PAGE_ACCESS[role])) for role in roles}
+
+    def test_the_session_sends_the_backend_constants(self):
+        _, owner = self._sign_in(Role.FARMER)
+        self.assertEqual(owner['page_keys'], list(PAGE_ACCESS))
+        self.assertEqual(owner['page_implies'], {key: sorted(value) for key, value in PAGE_IMPLIES.items()})
+        self.assertEqual(owner['page_implies'], {'feed': ['feeding']})
+        self.assertEqual(owner['role_page_defaults'], self._expected_defaults(owner['assignable_roles']))
+
+    def test_only_the_roles_this_user_may_assign(self):
+        _, farm_admin = self._sign_in(Role.FARM_ADMIN)
+        self.assertEqual(sorted(farm_admin['role_page_defaults']), self.STAFF_LOGIN_ROLES)
+        _, hand = self._sign_in(Role.FARM_HAND)
+        self.assertEqual(hand['role_page_defaults'], {})
+        self.assertEqual(hand['page_keys'], list(PAGE_ACCESS))
+        self.assertEqual(hand['page_implies'], {'feed': ['feeding']})
+
+    def test_a_staff_onboarder_who_cannot_invite_members_gets_the_staff_defaults(self):
+        coop = make_tenant(name='Coop', tenant_type='cooperative')
+        db.session.commit()
+        _, member = self._sign_in(Role.FARMER, tenant=coop, username='coop_member')
+        self.assertEqual(member['assignable_roles'], [])
+        self.assertIn('staff.onboard', member['capabilities'])
+        self.assertEqual(member['role_page_defaults'], self._expected_defaults(self.STAFF_LOGIN_ROLES))
+
+    def test_an_invite_without_page_access_stores_the_sent_default(self):
+        _, owner = self._sign_in(Role.FARMER)
+        response = self.client.post('/api/tenant/members/invite', headers={'Authorization': f"Bearer {owner['access_token']}"},
+                                    json={'full_name': 'Jane Wanjiru', 'phone_number': '0712345681', 'role': Role.FARM_HAND})
+        self.assertEqual(response.status_code, 201, response.get_json())
+        member = db.session.get(User, response.get_json()['member']['id'])
+        self.assertEqual(member.page_access, owner['role_page_defaults'][Role.FARM_HAND])
 
 
 class PageAccessTestCase(_Sessions):
