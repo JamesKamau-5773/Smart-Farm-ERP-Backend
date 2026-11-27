@@ -10,10 +10,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from app.services.access_policy import capabilities_for
+from app.services.access_policy import MEMBERS_INVITE, allows, capabilities_for, member_roles_assignable_by
 from app.services.account_state_service import AccountStateService
 from app.services.farm_context import farm_context
-from app.services.page_access import normalize_page_access
+from app.services.page_access import stored_page_access
 from app.utils.jwt_payload import (
     cooperative_name, normalize_tenant_type, public_cooperative_id, public_farm_id, public_tenant_id,
 )
@@ -59,10 +59,12 @@ def session_fields(user, *, tenant, active_farm, farms, auth_method: str, jti: O
         'farm_name': active_farm.name if active_farm else None,
         'available_farms': [{'id': public_farm_id(farm.id), 'name': farm.name} for farm in farms],
         'permissions': [user.role],
-        'page_access': normalize_page_access(getattr(user, 'page_access', None), user.role),
+        'page_access': stored_page_access(user),
         # The protected actions this user may take (app/services/access_policy.py); the same rules
         # decide at the routes. docs/contracts/capabilities.md lists them.
         'capabilities': capabilities_for(user, jti),
+        # The roles this user may give an invited member; [] when they may not invite (BR-037).
+        'assignable_roles': member_roles_assignable_by(user) if allows(user, MEMBERS_INVITE, jti) else [],
         'session_expires_at': expires_at.isoformat().replace('+00:00', 'Z') if expires_at else None,
         **farm_context(active_farm),
         **AccountStateService.describe(user, auth_method, jti=jti),

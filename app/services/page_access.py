@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import logging
+
 from flask import g, request
 from app.utils.api_errors import ErrorCode, error_response
+
+logger = logging.getLogger(__name__)
 
 PAGE_ACCESS = {
     'dashboard': 'Command Center', 'production': 'Production and milk usage',
@@ -54,6 +58,29 @@ def normalize_page_access(value, role=None):
     if invalid:
         raise ValueError(f'Unknown page access keys: {", ".join(invalid)}.')
     return normalized
+
+
+def stored_page_access(user) -> list:
+    """A user's page access as stored (role defaults when unset). A stored value that cannot be
+    read fails closed: no pages, and one warning per request naming only the user id."""
+    if user is None:
+        return []
+    try:
+        return normalize_page_access(getattr(user, 'page_access', None), getattr(user, 'role', None))
+    except ValueError:
+        _warn_unreadable(getattr(user, 'id', None))
+        return []
+
+
+def _warn_unreadable(user_id) -> None:
+    from flask import has_app_context
+
+    warned = getattr(g, 'unreadable_page_access', None) if has_app_context() else None
+    if warned is not None and user_id in warned:
+        return
+    if has_app_context():
+        g.unreadable_page_access = (warned or set()) | {user_id}
+    logger.warning('Stored page_access of user %s is unreadable; treated as no pages.', user_id)
 
 
 # Unit helpers (kg per bucket, ...) serve daily feeding; both paths are the same feature.
@@ -147,7 +174,7 @@ def enforce_page_access():
     user = db.session.get(User, int(actor_id))
     if user is not None and user.role == 'SUPER_ADMIN':
         return None  # Farm pages do not apply; app/services/platform_session_policy.py decides.
-    page_access = normalize_page_access(getattr(user, 'page_access', None), getattr(user, 'role', None)) if user else []
+    page_access = stored_page_access(user)
     if user and not grants(page_access, page_key):
         return error_response(ErrorCode.FORBIDDEN, 'This page is not included in your farm access.', status=403)
     return None

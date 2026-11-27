@@ -32,9 +32,9 @@ def role_required(*required_roles):
             if user.role != Role.SUPER_ADMIN:
                 # A farm owner may explicitly grant a page to a staff account;
                 # honor that grant for the API routes belonging to that page.
-                from app.services.page_access import grants, normalize_page_access, page_key_for_path
+                from app.services.page_access import grants, page_key_for_path, stored_page_access
                 page_key = page_key_for_path(request.path)
-                granted_pages = normalize_page_access(user.page_access, user.role)
+                granted_pages = stored_page_access(user)
                 if page_key and grants(granted_pages, page_key):
                     return fn(*args, **kwargs)
             return error_response(ErrorCode.FORBIDDEN, "Unauthorized. Authorization required.", status=403)

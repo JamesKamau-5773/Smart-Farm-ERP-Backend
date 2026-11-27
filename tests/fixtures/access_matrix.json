@@ -111,6 +111,118 @@
    }
   }
  },
+ "inventory.item.data_fix": {
+  "ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  }
+ },
  "inventory.item.restore": {
   "ADMIN": {
    "default": {
@@ -220,6 +332,118 @@
    },
    "page_removed": {
     "POST /api/inventory/items/999/restore": false
+   }
+  }
+ },
+ "inventory.movement.record": {
+  "ADMIN": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": false
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
    }
   }
  },

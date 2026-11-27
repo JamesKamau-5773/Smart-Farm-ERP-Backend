@@ -1,7 +1,7 @@
 """What each protected action allows, per role and page access, at the real routes.
 
 tests/fixtures/access_matrix.json was recorded from the routes BEFORE the policy registry existed
-(WRITE_ACCESS_MATRIX=1 rewrites it). The test asserts that the routes still allow exactly the same
+(WRITE_ACCESS_MATRIX=1 adds the actions it lacks and keeps what it has). The test asserts that the routes still allow exactly the same
 (apart from the documented unit-helper change) and that GET /api/auth/me lists an action in
 `capabilities` exactly when its route allows it.
 """
@@ -50,6 +50,9 @@ ACTIONS = {
     'tasks.complete': ('tasks', 'tasks', [('post', '/api/v1/tasks/999/complete', {'json': 'SELF'})]),
     'staff.password_reset': (None, None, [('post', '/api/tenant/users/TARGET/password-reset', {})]),
     'farm.settings.update': (None, None, [('patch', '/api/farm/settings', {'json': {}})]),
+    # Named in Phase 1d (BR-037), recorded while the routes still used role_required.
+    'inventory.item.data_fix': ('inventory', 'inventory', [('post', '/api/inventory/items/999/data-fixes', {'json': {}})]),
+    'inventory.movement.record': ('inventory', 'inventory', [('post', '/api/inventory/movements', {'json': {}})]),
 }
 
 # Agreed in Phase 1b: unit helpers are gated by the feeding page (and saving by the feed page)
@@ -60,6 +63,10 @@ CHANGED = {'units.list', 'units.save', 'milk.release'}
 MILK_RELEASE_SUBJECTS = {Role.FARMER, 'FARMER@cooperative', Role.FARM_ADMIN, Role.ADMIN, Role.VET}
 # Added in Phase 1c (not in the recorded fixture): who may change the farm's settings.
 NEW = {'farm.settings.update': {Role.FARMER, Role.FARM_ADMIN, Role.ADMIN}}
+# Agreed in Phase 1d: the member dashboard (a frontend page of links, no route) opens to every
+# farm member with pages. Before, the frontend showed it to FARMER only.
+MEMBER_DASHBOARD_BEFORE = {Role.FARMER, 'FARMER@cooperative'}
+MEMBER_DASHBOARD_GAINS = {Role.ADMIN, Role.FARM_ADMIN, Role.FARM_MANAGER, Role.FARM_SUPERVISOR, Role.FARM_HAND, Role.VET}
 
 
 def _implying(page):
@@ -146,8 +153,13 @@ class AccessMatrixTestCase(BaseTestCase):
                     if (name in self._capabilities(subject)) != allowed.pop():
                         mismatches.append(f'{name} {subject} {case}: /me says the opposite of the route')
         if WRITE:
+            # Records only actions the fixture lacks: what is recorded stays the "before".
+            recorded = json.loads(FIXTURE.read_text()) if FIXTURE.exists() else {}
+            for name, answers in observed.items():
+                if name not in recorded and name not in NEW:
+                    recorded[name] = answers
             FIXTURE.parent.mkdir(exist_ok=True)
-            FIXTURE.write_text(json.dumps(observed, indent=1, sort_keys=True) + '\n')
+            FIXTURE.write_text(json.dumps(recorded, indent=1, sort_keys=True) + '\n')
             self.skipTest('access matrix recorded')
         recorded = json.loads(FIXTURE.read_text())
         for name in ACTIONS:
@@ -159,6 +171,7 @@ class AccessMatrixTestCase(BaseTestCase):
         self.assertEqual(mismatches, [])
         self._assert_unit_helper_change(observed, recorded)
         self._assert_milk_release_change(observed, recorded)
+        self._assert_member_dashboard_change()
 
     def _assert_unit_helper_change(self, observed, recorded):
         """The agreed change, stated exactly: same answer on both paths, by feeding/feed pages."""
@@ -184,3 +197,12 @@ class AccessMatrixTestCase(BaseTestCase):
             else:
                 for case in CASES:
                     self.assertFalse(any(observed['milk.release'][subject][case].values()), (subject, case))
+
+    def _assert_member_dashboard_change(self):
+        """Who may open the member dashboard, with default pages: everyone with pages."""
+        for subject in SUBJECTS:
+            self._set_pages(subject, 'default', None, None)
+        allowed = {subject for subject in SUBJECTS if 'member_dashboard.view' in self._capabilities(subject)}
+        self.assertEqual(allowed, MEMBER_DASHBOARD_BEFORE | MEMBER_DASHBOARD_GAINS)
+        self.assertNotIn(Role.CUSTOMER, allowed)
+        self.assertNotIn(Role.SUPER_ADMIN, allowed)

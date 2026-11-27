@@ -28,7 +28,7 @@ from app.utils.jwt_payload import (
     normalize_tenant_type,
     parse_public_int_id,
 )
-from app.services.page_access import normalize_page_access
+from app.services.page_access import stored_page_access
 from app.services.platform_account_service import NewSuperAdmin, PlatformAccountService, SuperAdminExists
 from app.services.platform_tenant import PlatformTenant
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
@@ -177,7 +177,7 @@ class AuthService:
             active_farm_pk=active_farm.id if active_farm else None,
             active_farm_name=active_farm.name if active_farm else None,
             available_farms=available_farms,
-            page_access=normalize_page_access(getattr(user, 'page_access', None), user.role),
+            page_access=stored_page_access(user),
         )
 
         additional_claims = dict(payload)

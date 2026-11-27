@@ -11,7 +11,9 @@ from app.services.ingredient_data_quality_service import IngredientDataQualitySe
 from app.services.inventory_audit_service import InventoryAuditService, item_snapshot
 from app.services.inventory_movement_service import LOSS_REASONS, Delivery, InventoryMovementService, Issue
 from app.services.inventory_standards_service import InventoryStandardsService
-from app.services.access_policy import INVENTORY_ITEM_ARCHIVE, INVENTORY_ITEM_RESTORE
+from app.services.access_policy import (
+    INVENTORY_ITEM_ARCHIVE, INVENTORY_ITEM_DATA_FIX, INVENTORY_ITEM_RESTORE, INVENTORY_MOVEMENT_RECORD,
+)
 from app.utils.decorators import require_tenant_context, role_required, requires
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
@@ -556,7 +558,7 @@ def delete_inventory_item(item_id):
 @inventory_bp.route('/api/inventory/items/<int:item_id>/data-fixes', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER)
+@requires(INVENTORY_ITEM_DATA_FIX)
 def apply_inventory_data_fix(item_id):
     """Applies the server-computed correction for one of the item's data warnings."""
     tenant_id = require_tenant_id()
@@ -621,7 +623,7 @@ def list_inventory_movements():
 @inventory_bp.route('/api/inventory/movements', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER, Role.FARM_HAND)
+@requires(INVENTORY_MOVEMENT_RECORD)
 def create_inventory_movement():
     tenant_id = require_tenant_id()
     data = request.get_json() or {}

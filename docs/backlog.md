@@ -43,11 +43,29 @@ no test reaches), then return data / raise `ApiError` and let the route build th
 
 ## Name the remaining role checks as actions
 
-Fourteen protected actions are in the policy registry (`app/services/access_policy.py`) and in
-`/me` `capabilities`. About 160 routes still use `@role_required(...)`; it evaluates the same role
-model, but those routes have no action name, so the frontend cannot ask about them. Name them a
-few at a time (start with what the frontend gates), recording each route's current answers per
-role first as `tests/test_access_matrix.py` does.
+18 protected actions are in the policy registry (`app/services/access_policy.py`) and in the
+session's `capabilities`. 162 route functions still use `@role_required(...)` (Phase 1d count);
+it evaluates the same role model, but those routes have no action name, so the frontend cannot ask
+about them (BR-037 named the ones the frontend gated with its own role checks).
+Name them a few at a time, recording each route's current answers per role and page case first
+(`WRITE_ACCESS_MATRIX=1` adds new actions to `tests/fixtures/access_matrix.json` and keeps the
+recorded ones). By file:
+
+| File | Routes |
+|---|---|
+| `app/api/nutrition.py` | 41 |
+| `app/api/operations.py` | 31 |
+| `app/api/finance.py` | 24 |
+| `app/api/hr.py` | 22 |
+| `app/api/inventory.py` | 12 |
+| `app/api/clinical.py` | 11 |
+| `app/api/reports.py` | 6 |
+| `app/api/genetics.py` | 4 |
+| `app/api/breeding.py` | 4 |
+| `app/api/period_totals.py` | 3 |
+| `app/api/milk_dispositions.py` | 2 |
+| `app/api/herd.py` | 1 |
+| `app/api/export.py` | 1 |
 
 ## Consolidate the duplicate unit-conversion paths
 

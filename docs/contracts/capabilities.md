@@ -22,9 +22,12 @@ How an action is decided:
 |---|---|---|---|---|---|---|
 | `farm.settings.update` | Change the farm's settings (the milking sessions it milks). | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace | yes |
 | `inventory.item.archive` | Archive an inventory item. | FARMER | inventory | inventory | — | yes |
+| `inventory.item.data_fix` | Apply the suggested fix to an inventory item's data warning. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.restore` | Restore an archived inventory item. | FARMER | inventory | inventory | — | yes |
+| `inventory.movement.record` | Record a stock movement: stock received, issued, or a stock count adjustment. | FARMER, FARM_HAND | inventory | inventory | — | yes |
 | `ledger.correct` | Void a ledger entry and post its replacement. | FARMER | finance | finance | — | yes |
 | `ledger.receipt_photo.add` | Attach a receipt photo to a ledger entry. | FARMER, FARM_HAND | finance | finance | — | yes |
+| `member_dashboard.view` | Open the member dashboard (links to the member's own pages). | any role meeting the condition | — | — | any farm member with at least one page (not CUSTOMER by default, never the platform admin) | no |
 | `members.invite` | Invite members to this workspace, one at a time or from a CSV. | exactly ADMIN, FARMER, FARM_ADMIN | member_admin | — | a FARMER only on a single-farm workspace | yes |
 | `milk.hold.record` | Put a cow's milk on hold. | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
 | `milk.release` | Lock or release a cow's milk for sale (the safety hard lock). | exactly ADMIN, FARMER, FARM_ADMIN, VETERINARY_DOCTOR | medical | — | — | yes |

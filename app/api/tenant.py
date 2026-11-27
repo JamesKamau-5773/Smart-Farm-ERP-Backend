@@ -12,7 +12,7 @@ from app.services.platform_access_service import PlatformAccessService
 from app.utils.decorators import platform_admin_required
 from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, public_cooperative_id, public_tenant_id
 from app.utils.api_errors import ErrorCode, error_response
-from app.services.access_policy import MEMBERS_INVITE, role_allows
+from app.services.access_policy import MEMBERS_INVITE, member_roles_assignable_by, role_allows
 
 
 tenant_bp = Blueprint('tenant', __name__)
@@ -31,10 +31,7 @@ def _member_manager():
 
 
 def _assignable_roles_for(user):
-    roles = set(Role.assignable_tenant_member_roles())
-    if user.role == Role.FARM_ADMIN:
-        roles.discard(Role.FARM_ADMIN)
-    return roles
+    return set(member_roles_assignable_by(user))
 
 
 @tenant_bp.route('/profile', methods=['GET'])

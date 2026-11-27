@@ -13,7 +13,8 @@ from tests.base import BaseTestCase
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 REQUIRED = {'milk.release', 'milk.hold.record', 'milk.test.record', 'ledger.correct', 'ledger.receipt_photo.add',
             'inventory.item.archive', 'inventory.item.restore', 'staff.onboard', 'members.invite', 'units.list',
-            'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update'}
+            'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update',
+            'inventory.item.data_fix', 'inventory.movement.record', 'member_dashboard.view'}
 
 
 class RegistryTestCase(unittest.TestCase):
@@ -43,13 +44,15 @@ class MeCapabilitiesTestCase(BaseTestCase):
         self.assertEqual(set(caps), REQUIRED)
 
     def test_farm_hand_has_the_daily_actions_only(self):
-        self.assertEqual(set(self._capabilities(self.get_auth_headers(Role.FARM_HAND))), {'tasks.complete', 'units.list'})
+        self.assertEqual(set(self._capabilities(self.get_auth_headers(Role.FARM_HAND))),
+                         {'tasks.complete', 'units.list', 'member_dashboard.view'})
 
     def test_page_access_changes_capabilities_live(self):
         headers = self.get_auth_headers(Role.FARM_HAND)
         self.auth_user.page_access = ['tasks', 'feeding', 'safety']
         db.session.commit()
-        self.assertEqual(set(self._capabilities(headers)), {'tasks.complete', 'units.list', 'milk.hold.record', 'milk.test.record'})
+        self.assertEqual(set(self._capabilities(headers)), {'tasks.complete', 'units.list', 'milk.hold.record', 'milk.test.record',
+                                                         'member_dashboard.view'})
 
     def test_platform_admin_has_no_farm_actions(self):
         headers, _, _ = self.platform_admin_session()

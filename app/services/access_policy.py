@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, FrozenSet, List, Optional
 
 from app.models.user import Role
-from app.services.page_access import grants, normalize_page_access
+from app.services.page_access import grants, stored_page_access
 from app.utils.jwt_payload import normalize_tenant_type
 
 # -- the role model ----------------------------------------------------------------------------
@@ -76,7 +76,7 @@ def rank(user) -> int:
 
 
 def page_access_of(user) -> List[str]:
-    return normalize_page_access(getattr(user, 'page_access', None), getattr(user, 'role', None))
+    return stored_page_access(user)
 
 
 # -- actions -----------------------------------------------------------------------------------
@@ -129,6 +129,10 @@ def _member_admin_rank(user, session_jti=None) -> bool:
     return True
 
 
+def _has_farm_pages(user, session_jti=None) -> bool:
+    return normalize_role(user.role) != Role.SUPER_ADMIN and bool(page_access_of(user))
+
+
 MILK_RELEASE = _action(
     name='milk.release', description="Lock or release a cow's milk for sale (the safety hard lock).",
     roles=frozenset({Role.FARMER, Role.FARM_ADMIN, Role.ADMIN, Role.VET}), page='medical', inherit=False)
@@ -174,11 +178,31 @@ FARM_SETTINGS_UPDATE = _action(
     name='farm.settings.update', description="Change the farm's settings (the milking sessions it milks).",
     roles=frozenset({Role.ADMIN, Role.FARM_ADMIN, Role.FARMER}), inherit=False,
     condition=_single_farm_owner_or_admin, condition_text='a FARMER only on a single-farm workspace')
+INVENTORY_ITEM_DATA_FIX = _action(
+    name='inventory.item.data_fix', description="Apply the suggested fix to an inventory item's data warning.",
+    roles=frozenset({Role.FARMER}), page='inventory')
+INVENTORY_MOVEMENT_RECORD = _action(
+    name='inventory.movement.record',
+    description='Record a stock movement: stock received, issued, or a stock count adjustment.',
+    roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='inventory')
+MEMBER_DASHBOARD_VIEW = _action(
+    name='member_dashboard.view', description="Open the member dashboard (links to the member's own pages).",
+    inherit=False, condition=_has_farm_pages, writes=False,
+    condition_text='any farm member with at least one page (not CUSTOMER by default, never the platform admin)')
 STAFF_PASSWORD_RESET = _action(
     name='staff.password_reset', description='Issue a one-time password reset link for a lower-ranked user.',
     inherit=False, condition=_member_admin_rank,
     condition_text=f'member-administration rank {MIN_MEMBER_ADMIN_RANK} or more (FARM_ADMIN, ADMIN, a single-farm '
                    'FARMER, or the platform admin after two-factor authentication)')
+
+
+def member_roles_assignable_by(user) -> List[str]:
+    """The roles a member administrator may give a member they invite: a FARM_ADMIN may not make
+    another FARM_ADMIN. Whether the user may invite at all is ``members.invite``."""
+    roles = set(Role.assignable_tenant_member_roles())
+    if normalize_role(user.role) == Role.FARM_ADMIN:
+        roles.discard(Role.FARM_ADMIN)
+    return sorted(roles)
 
 
 def actions() -> List[Action]:
