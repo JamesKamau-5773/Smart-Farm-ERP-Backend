@@ -25,7 +25,7 @@ from app.services.subscription_status import (
     FOUNDING_BONUS_DAYS, FOUNDING_CAP, FOUNDING_WINDOW_DAYS, TRIAL_DAYS, Coverage, Status, Timeline,
     build_timeline, price_lock_last_day, status_on,
 )
-from app.utils.clock import farm_today, to_farm_date
+from app.utils.clock import farm_day_bounds, farm_today, to_farm_date
 from app.utils.secret_hashing import hash_secret
 
 _TRIAL_PHONE_PURPOSE = 'subscription-trial-phone'
@@ -156,6 +156,17 @@ def state_for(tenant: Optional[Tenant]) -> Optional[SubscriptionState]:
     if tenant.id not in cache:
         cache[tenant.id] = compute_state(tenant)
     return cache[tenant.id]
+
+
+def iso_instant(value: Optional[datetime]) -> Optional[str]:
+    return value.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z') if value else None
+
+
+def read_only_since(state: SubscriptionState) -> Optional[str]:
+    """When READ_ONLY began (the start of its first farm day, UTC), or None when not READ_ONLY."""
+    if not state.is_read_only or state.timeline is None:
+        return None
+    return iso_instant(farm_day_bounds(state.timeline.read_only_from)[0])
 
 
 def is_read_only(tenant: Optional[Tenant]) -> bool:

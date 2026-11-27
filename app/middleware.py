@@ -170,6 +170,37 @@ def _google_oauth_intent():
     return request.args.get('intent') or pending.get('intent')
 
 
+def enforce_subscription_read_only():
+    """The single enforcement point for READ_ONLY farms (see app.services.subscription_access_policy).
+
+    Runs after the other gates and before idempotency handling, so a refused write leaves no
+    trace and its Idempotency-Key can be used again once the farm has renewed.
+    """
+    actor_id = getattr(g, 'actor_id', None)
+    if actor_id is None:
+        return None
+
+    from app.services.subscription_access_policy import write_refused
+
+    if not write_refused(request.method, request.endpoint):
+        return None
+
+    from app.models.tenant import Tenant
+    from app.services import subscription_service
+
+    tenant_id = current_tenant_id()
+    tenant = db.session.get(Tenant, tenant_id) if tenant_id is not None else None
+    state = subscription_service.state_for(tenant)
+    if state is None or not state.is_read_only:
+        return None
+    return error_response(
+        ErrorCode.SUBSCRIPTION_READ_ONLY,
+        'The subscription has ended: this farm can view and export its records but not change them.',
+        status=402,
+        details={'status': state.status, 'read_only_since': subscription_service.read_only_since(state)},
+    )
+
+
 def begin_idempotent_request():
     g.idempotency_record_id = None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'} or not request.is_json:

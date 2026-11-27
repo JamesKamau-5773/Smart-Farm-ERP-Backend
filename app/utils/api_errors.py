@@ -154,7 +154,7 @@ class ErrorCode:
     FILE_NOT_AVAILABLE = _register('FILE_NOT_AVAILABLE', 404, "The stored file is missing or not this farm's; show a placeholder.", 'Files')
 
     # -- Reserved for later phases (documented now, not returned yet) ---------------------------
-    SUBSCRIPTION_READ_ONLY = _register('SUBSCRIPTION_READ_ONLY', 402, 'The trial or paid period has ended: the farm can view and export but not change records.', 'Subscription', reserved=True)
+    SUBSCRIPTION_READ_ONLY = _register('SUBSCRIPTION_READ_ONLY', 402, 'The trial or paid period and its grace have ended: the farm can sign in, view and export, and change only its own profile and password (`details`: `status`, `read_only_since`). Every role, staff included.', 'Subscription')
     SUBSCRIPTION_GRACE = _register('SUBSCRIPTION_GRACE', None, 'Informational: the period has ended and the farm is in its grace period (not an error status).', 'Subscription', reserved=True)
     MPESA_NOT_CONFIGURED = _register('MPESA_NOT_CONFIGURED', 503, 'M-Pesa payments are not configured on this server.', 'Subscription', reserved=True)
 

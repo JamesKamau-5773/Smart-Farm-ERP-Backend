@@ -81,6 +81,7 @@ def create_app(config_class=Config):
         enforce_phone_verification,
         enforce_platform_session,
         enforce_required_password_reset,
+        enforce_subscription_read_only,
         set_tenant_context,
     )
     from app.utils.context import check_tenant_header
@@ -91,6 +92,7 @@ def create_app(config_class=Config):
     app.before_request(enforce_required_password_reset)
     app.before_request(enforce_phone_verification)
     app.before_request(enforce_page_access)
+    app.before_request(enforce_subscription_read_only)
     app.before_request(begin_idempotent_request)
     app.after_request(complete_idempotent_request)
 

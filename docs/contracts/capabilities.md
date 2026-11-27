@@ -16,7 +16,8 @@ How an action is decided:
   page. "Exactly" means only the listed roles count (no inheritance, farm administrators or
   grants).
 - **Condition**: a farm-level fact that must also hold.
-- **Writes**: farm-wide read-only rules apply (today the public demo; later the subscription).
+- **Writes**: farm-wide read-only rules apply (the public demo, and a farm whose subscription is READ_ONLY:
+  write actions are absent from `capabilities` then).
 
 | Action | What | Roles | Page | Grant | Condition | Writes |
 |---|---|---|---|---|---|---|
@@ -35,6 +36,7 @@ How an action is decided:
 | `production.yield.verify` | Mark a milk record as verified. | exactly ADMIN, FARMER, FARM_ADMIN, FARM_MANAGER | production | — | — | yes |
 | `staff.onboard` | Invite or set up a login for a staff member's employee record. | FARMER | member_admin | member_admin | — | yes |
 | `staff.password_reset` | Issue a one-time password reset link for a lower-ranked user. | any role meeting the condition | — | — | member-administration rank 70 or more (FARM_ADMIN, ADMIN, a single-farm FARMER, or the platform admin after two-factor authentication) | yes |
+| `subscription.pay` | Pay for the farm's subscription. | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace; only once subscriptions have started, never in the demo or for the platform admin | no |
 | `tasks.complete` | Mark a daily routine task as done (as the herdsman doing it). | exactly FARMER, FARM_HAND | tasks | — | — | yes |
 | `units.list` | List the farm's unit helpers (e.g. a bucket in kg). | FARMER, FARM_HAND, VETERINARY_DOCTOR | feeding | feeding | — | no |
 | `units.save` | Save a unit helper. | FARMER | feeding | feed | — | yes |

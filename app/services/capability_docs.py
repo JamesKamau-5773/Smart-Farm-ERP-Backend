@@ -27,7 +27,8 @@ How an action is decided:
   page. "Exactly" means only the listed roles count (no inheritance, farm administrators or
   grants).
 - **Condition**: a farm-level fact that must also hold.
-- **Writes**: farm-wide read-only rules apply (today the public demo; later the subscription).
+- **Writes**: farm-wide read-only rules apply (the public demo, and a farm whose subscription is READ_ONLY:
+  write actions are absent from `capabilities` then).
 """
 
 

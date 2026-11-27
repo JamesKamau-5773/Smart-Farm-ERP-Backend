@@ -25,10 +25,12 @@ class RegistryTestCase(unittest.TestCase):
         for code in codes:
             self.assertRegex(code, r'^[A-Z][A-Z0-9_]+$')
 
-    def test_reserved_subscription_codes(self):
+    def test_subscription_codes(self):
+        # Phase 2 returns SUBSCRIPTION_READ_ONLY; the other two stay reserved for later phases.
         self.assertEqual(spec_for('SUBSCRIPTION_READ_ONLY').status, 402)
-        self.assertTrue(spec_for('SUBSCRIPTION_READ_ONLY').reserved)
+        self.assertFalse(spec_for('SUBSCRIPTION_READ_ONLY').reserved)
         self.assertTrue(spec_for('SUBSCRIPTION_GRACE').reserved)
+        self.assertTrue(spec_for('MPESA_NOT_CONFIGURED').reserved)
         self.assertEqual(spec_for('MPESA_NOT_CONFIGURED').status, 503)
         for dropped in ('PLAN_LIMIT_REACHED', 'FEATURE_NOT_IN_PLAN', 'SUBSCRIPTION_EXPIRED'):
             self.assertIsNone(spec_for(dropped))

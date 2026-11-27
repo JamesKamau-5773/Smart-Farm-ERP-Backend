@@ -10,8 +10,8 @@ A request passes three layers, mirrored by ``allows()``:
 2. the role check (``role_allows``): the role, its inherited roles, farm-admin parity, or an
    explicit grant of ``Action.grant_page`` by the farm owner; or, for ``inherit=False`` actions,
    exactly the listed roles; then ``Action.condition`` (a farm-level fact, such as the tenant type);
-3. farm-wide rules for write actions (``FARM_RULES``): today the read-only demo; Phase 2 adds the
-   subscription read-only rule here.
+3. farm-wide rules for write actions (``FARM_RULES``): the read-only demo, and a farm whose
+   subscription is READ_ONLY (app/services/subscription_service.py).
 
 Roles and page access are read live from the database, never from token claims.
 """
@@ -190,6 +190,25 @@ MEMBER_DASHBOARD_VIEW = _action(
     name='member_dashboard.view', description="Open the member dashboard (links to the member's own pages).",
     inherit=False, condition=_has_farm_pages, writes=False,
     condition_text='any farm member with at least one page (not CUSTOMER by default, never the platform admin)')
+def _billed_farm_admin(user, session_jti=None) -> bool:
+    """A FARMER only on a single farm, and only once subscriptions have started for a farm that is
+    billed (never the demo or the platform)."""
+    from app.services import subscription_service
+    from app.services.subscription_status import Status
+
+    if not _single_farm_owner_or_admin(user, session_jti):
+        return False
+    state = subscription_service.state_for(getattr(user, 'tenant', None))
+    return state is not None and state.status != Status.EXEMPT
+
+
+SUBSCRIPTION_PAY = _action(
+    name='subscription.pay', description="Pay for the farm's subscription.",
+    roles=frozenset({Role.FARMER, Role.FARM_ADMIN, Role.ADMIN}), inherit=False, condition=_billed_farm_admin,
+    # Paying is what ends READ_ONLY, so the read-only rules never remove it.
+    writes=False,
+    condition_text='a FARMER only on a single-farm workspace; only once subscriptions have started, never '
+                   'in the demo or for the platform admin')
 STAFF_PASSWORD_RESET = _action(
     name='staff.password_reset', description='Issue a one-time password reset link for a lower-ranked user.',
     inherit=False, condition=_member_admin_rank,
@@ -254,8 +273,16 @@ def _demo_is_read_only(action: Action, user) -> bool:
     return not DemoAccount.is_demo_actor(user.id)
 
 
-# Each rule answers whether `user` may take `action` at farm level. Phase 2: subscription read-only.
-FARM_RULES: List[Callable[[Action, object], bool]] = [_demo_is_read_only]
+def _subscription_allows_writes(action: Action, user) -> bool:
+    if not action.writes:
+        return True
+    from app.services import subscription_service
+
+    return not subscription_service.is_read_only(getattr(user, 'tenant', None))
+
+
+# Each rule answers whether `user` may take `action` at farm level.
+FARM_RULES: List[Callable[[Action, object], bool]] = [_demo_is_read_only, _subscription_allows_writes]
 
 
 # -- evaluation --------------------------------------------------------------------------------
