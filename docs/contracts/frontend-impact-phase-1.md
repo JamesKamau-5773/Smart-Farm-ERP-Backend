@@ -518,3 +518,115 @@ archived buyer's name stays taken (`409` on create), so offer "Restore" when a n
 Resolved in Phase 1c (C5): a legacy buyer's `outstanding_balance_kes` is what the ledger still
 owes, the same rule as the buyer list's `current_balance`. On the local demo the cooperative (40)
 and the hotel (41) read 47423.40 and 487.00 in both. A test pins the agreement.
+
+# Phase 1e
+
+Backend requests BR-041 to BR-043. New error codes: `MEMBER_ROLE_REQUIRED`,
+`MEMBER_ROLE_NOT_ASSIGNABLE` ([errors.md](errors.md)). New session fields: `page_keys`,
+`page_implies`, `role_page_defaults`. No new capabilities.
+
+## E1. A member or staff login always gets a role the inviter may assign (BR-043)
+
+There is no FARMER default any more: in a cooperative FARMER counts as a farm administrator, so a
+blank role created admins. One rule decides everywhere (member invite, CSV import, staff
+onboarding): **nobody may assign a role more powerful than their own.**
+
+| Who | `assignable_roles` before | after |
+|---|---|---|
+| single-farm FARMER, ADMIN | every member role | unchanged |
+| FARM_ADMIN | everything but FARM_ADMIN | `["FARM_HAND", "FARM_MANAGER", "FARM_SUPERVISOR", "VETERINARY_DOCTOR"]` (no FARMER) |
+| anyone else | `[]` | unchanged |
+
+Staff onboarding (`POST /api/onboarding/invite`, `/provision`, `POST /api/hr/staff/<id>/account-invite`)
+used to accept every staff role from anyone holding `staff.onboard`. Now it accepts the staff roles
+the user may assign: FARM_HAND, FARM_MANAGER, FARM_SUPERVISOR, VETERINARY_DOCTOR, and FARM_ADMIN
+only for a single-farm FARMER or ADMIN. A FARM_ADMIN or a cooperative FARMER can no longer onboard
+a FARM_ADMIN.
+
+The errors:
+
+```json
+{ "code": "MEMBER_ROLE_REQUIRED", "error": "role is required.", "fields": { "role": "required" } }
+{ "code": "MEMBER_ROLE_NOT_ASSIGNABLE", "error": "role must be one of: FARM_HAND, FARM_MANAGER, FARM_SUPERVISOR, VETERINARY_DOCTOR.",
+  "details": { "assignable_roles": ["FARM_HAND", "FARM_MANAGER", "FARM_SUPERVISOR", "VETERINARY_DOCTOR"] },
+  "fields": { "role": "not_assignable" } }
+```
+
+| Request | Before | After |
+|---|---|---|
+| `POST /api/tenant/members/invite` without `role` | FARMER created | `400 MEMBER_ROLE_REQUIRED`, `fields.role: "required"` |
+| Invite with a role the user may not assign | `400 VALIDATION_ERROR "role is not assignable to a tenant member."` | `400 MEMBER_ROLE_NOT_ASSIGNABLE` (above) |
+| Staff onboarding without a role, or with one the user may not assign | `400 VALIDATION_ERROR "role must be one of: …"` | `MEMBER_ROLE_REQUIRED` / `MEMBER_ROLE_NOT_ASSIGNABLE` |
+| CSV row without a role | FARMER created | row error `MEMBER_ROLE_REQUIRED`, unless `default_role` is sent |
+| CSV row with a role the user may not assign | row error without a code | row error `MEMBER_ROLE_NOT_ASSIGNABLE` |
+| CSV `default_role` | ignored | fills rows with a blank role; one the user may not assign refuses the whole request: `400 MEMBER_ROLE_NOT_ASSIGNABLE`, `fields.default_role: "not_assignable"`, nothing imported |
+
+**CSV import** (`POST /api/tenant/members/import`, multipart): send `default_role` as a form field
+next to `file`; offer it from `assignable_roles`. Every row error now has a code, plus `fields` where
+it names a field:
+
+```json
+{ "row": 3, "code": "MEMBER_ROLE_REQUIRED", "error": "role is required.", "fields": { "role": "required" } }
+```
+
+| Row problem | `code` | `fields` |
+|---|---|---|
+| name or phone missing | `VALIDATION_ERROR` | `{"full_name": "required"}` and/or `{"phone_number": "required"}` |
+| name is a phone number | `NAME_IS_PHONE` (as before, now with `fields`) | `{"full_name": "is_phone"}` |
+| phone unreadable | `VALIDATION_ERROR` | `{"phone_number": "invalid"}` |
+| role missing / not assignable | `MEMBER_ROLE_REQUIRED` / `MEMBER_ROLE_NOT_ASSIGNABLE` | `{"role": …}` |
+| duplicate phone, email or username | `CONFLICT` | — |
+| anything else | `INTERNAL_ERROR` | — |
+
+**Can do now:** offer "Default role" on the CSV import again, from `assignable_roles`
+(`CooperativeAdminOnboardingPage.jsx`). Mark the row's or the form's role field from `fields`.
+
+## E2. Page defaults, page keys and page implications in the session (BR-041)
+
+Every session body (`GET /api/auth/me` and every answer that starts a session) now carries:
+
+```json
+"page_keys": ["dashboard", "production", "tasks", "herd", "breeding", "medical", "feed", "feeding",
+              "customers", "finance", "inventory", "reports", "safety", "staff", "payroll", "member_admin"],
+"page_implies": { "feed": ["feeding"] },
+"role_page_defaults": {
+  "FARM_HAND": ["feeding", "herd", "production", "tasks"],
+  "FARM_MANAGER": ["breeding", "customers", "dashboard", "feed", "herd", "medical", "production", "reports", "safety", "tasks"],
+  "FARM_SUPERVISOR": ["breeding", "feed", "herd", "medical", "production", "reports", "safety", "tasks"],
+  "VETERINARY_DOCTOR": ["breeding", "herd", "medical"]
+}
+```
+
+- `page_keys`: every page key, in display order (the backend's order; the frontend's list had
+  `feeding` before `feed`).
+- `page_implies`: a granted page includes these pages (`feed` includes `feeding`). Use it in
+  `hasPageAccess`.
+- `role_page_defaults`: each role this user may give a member (`assignable_roles`) or a staff login
+  (`staff.onboard`), with the pages a new login of that role stores when the form sends no
+  `page_access`. `{}` when the user may assign no role. The example is a FARM_ADMIN's. A
+  single-farm FARMER also gets FARMER and FARM_ADMIN (every page), and a cooperative FARMER (who
+  onboards staff but does not invite members) gets the four staff roles above.
+
+A test compares the answer with the backend's constants, so they cannot drift.
+
+**Can go:**
+
+- `lib/staffOnboarding.js`: `DEFAULT_STAFF_PAGE_ACCESS` and `getDefaultStaffPageAccess` →
+  `role_page_defaults[role]` (no alias mapping is needed: the keys are the role codes).
+- The key list in `STAFF_PAGE_ACCESS_OPTIONS` → `page_keys` (keep the labels from `staffCopy.pages`).
+- `lib/roles.js` `PAGE_ACCESS_INCLUDES` → `page_implies`.
+
+## E3. `fields.base_salary` on staff create and edit (BR-042)
+
+`POST /api/hr/staff`, `PATCH /api/hr/staff/<id>` and `POST /api/hr/payroll` read `base_salary` through
+one rule. Every `base_salary` error now marks the field, keyed `base_salary` whichever spelling the
+request used (as for the leave dates):
+
+| Value | Before (staff create / edit) | After (all three) |
+|---|---|---|
+| unreadable (`"lots"`, `"NaN"`, `"Infinity"`, a list) | `400 VALIDATION_ERROR "base_salary must be numeric."`, no `fields` | same, `fields: {"base_salary": "invalid"}` |
+| negative | `400 VALIDATION_ERROR "base_salary cannot be negative."`, no `fields` (payroll too) | same, `fields: {"base_salary": "invalid"}` |
+
+`"Infinity"` used to pass the staff create and edit check; it is now refused as unreadable.
+
+**Can go:** nothing; `AddEmployeeModal.jsx` and the staff drawer's pay tab already map `base_salary`.

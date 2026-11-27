@@ -299,6 +299,40 @@ No migrations and no new environment variables.
    [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1d) and which
    fallbacks it can delete.
 
+## Phase 1e — backend requests, batch 3
+
+No migrations and no new environment variables.
+
+1. [once] Before deploying, tell the cooperative and farm administrators what changes: a
+   FARM_ADMIN can no longer create FARMER members (in a cooperative, FARMER is a farm administrator)
+   or onboard a FARM_ADMIN; a cooperative FARMER can no longer onboard a FARM_ADMIN. ADMIN, a
+   single-farm FARMER and the platform admin still can. A CSV row without a role is refused unless
+   the import sends a default role. See docs/backlog.md (cooperative member ownership).
+2. [once] Members created by CSV import with role FARMER (BR-043): **imports before Phase 1e can't
+   be identified.** They wrote no audit entry, and CSV and single invites use the same invite-token
+   purpose (`member_invite`), so no query is given for them. If needed, check the cooperatives'
+   FARMER members by hand (check C6 counts them). From Phase 1e every import that creates members
+   writes a `MEMBERS_IMPORTED` audit entry (inviter id and member ids only). This read-only query
+   counts imported members per tenant and role. Ids and counts only:
+
+   ```sql
+   BEGIN READ ONLY;
+
+   -- new_value is the Python repr {'member_ids': [1, 2]}; pull the ids out with a regex.
+   SELECT a.entity_id AS tenant_id, u.role, count(*) AS members, array_agg(u.id ORDER BY u.id) AS user_ids
+   FROM audit_logs a
+   CROSS JOIN LATERAL regexp_matches(a.new_value, '(\d+)', 'g') AS m(id)
+   JOIN users u ON u.id = m.id[1]::int AND u.tenant_id = a.entity_id
+   WHERE a.action = 'MEMBERS_IMPORTED' AND a.entity_type = 'Tenant'
+   GROUP BY a.entity_id, u.role
+   ORDER BY a.entity_id, u.role;
+
+   ROLLBACK;
+   ```
+3. [once] Tell the frontend the changes in
+   [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1e) and which
+   copies it can delete.
+
 ## Runbook: the platform admin lost their password (Phase 1b)
 
 1. Render → the web service → Shell (never over HTTP; there is no route for this).
