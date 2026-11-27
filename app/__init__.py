@@ -119,6 +119,7 @@ def create_app(config_class=Config):
     from app.models.idempotency import IdempotencyRecord
     from app.models.mfa import MfaSession, UserMfaCredential, UserMfaRecoveryCode
     from app.models.job_run import JobRun
+    from app.models.subscription import SubscriptionLedgerEntry
 
     from app.services.session_service import SessionService
 
