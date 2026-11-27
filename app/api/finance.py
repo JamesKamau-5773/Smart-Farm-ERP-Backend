@@ -199,10 +199,9 @@ def get_customer(customer_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_buyers():
-    """Returns active buyers for the current tenant."""
-    tenant_id = require_tenant_id()
-
-    buyers = db.session.query(Buyer).filter_by(tenant_id=tenant_id, is_active=True).order_by(Buyer.name).all()
+    """The tenant's buyers: ``status=active`` (default), ``archived`` or ``all`` (BR-039). Restore an
+    archived one with PATCH /buyers/<id> {"is_active": true}."""
+    buyers = BuyerService.list_for_tenant(require_tenant_id(), request.args.get('status'))
     return jsonify([BuyerService.serialize_buyer(buyer) for buyer in buyers]), 200
 
 

@@ -200,6 +200,20 @@ class BuyerService:
         logger.info(f"Created buyer {buyer.id} ({name}) for tenant {tenant_id}")
         return buyer
 
+    # GET /api/buyers?status=: which buyers the list shows (BR-039). Archived means is_active false.
+    LIST_STATUSES = {'active': (True,), 'archived': (False,), 'all': (True, False)}
+
+    @staticmethod
+    def list_for_tenant(tenant_id: int, status: Optional[str]) -> list:
+        """The tenant's buyers by name: active ones (the default), archived ones, or all."""
+        key = (status or 'active').strip().lower()
+        if key not in BuyerService.LIST_STATUSES:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'status must be one of active, archived, all.',
+                           fields={'status': 'invalid'})
+        return Buyer.query.filter(
+            Buyer.tenant_id == tenant_id, Buyer.is_active.in_(BuyerService.LIST_STATUSES[key]),
+        ).order_by(Buyer.name).all()
+
     @staticmethod
     def get_for_tenant(tenant_id: int, buyer_id: int) -> Buyer:
         """The tenant's buyer (active or archived); 404 NOT_FOUND for any other id."""
