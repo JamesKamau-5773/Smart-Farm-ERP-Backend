@@ -3,7 +3,8 @@ from flask_jwt_extended import get_jwt, jwt_required
 
 from app.services.account_invitation_service import AccountInvitationService
 from app.services.account_provisioning_service import AccountProvisioningService
-from app.services.access_policy import STAFF_ONBOARD
+from app.services.access_policy import STAFF_ONBOARD, staff_roles_assignable_by
+from app.utils.current_user import require_current_user
 from app.utils.decorators import requires
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
@@ -38,6 +39,7 @@ def invite_employee():
         employee_id,
         data,
         actor_id=actor_id,
+        assignable_roles=staff_roles_assignable_by(require_current_user()),
         ip_address=request.remote_addr,
     )
 
@@ -56,5 +58,6 @@ def provision_employee():
         employee_id,
         data,
         actor_id=actor_id,
+        assignable_roles=staff_roles_assignable_by(require_current_user()),
         ip_address=request.remote_addr,
     )

@@ -72,6 +72,8 @@ Every error response has this shape:
 | `LAST_LOGIN_METHOD` | 409 | Removing this sign-in method would lock the account out. |
 | `CHANNEL_DISABLED` | 400 | This recovery channel (WhatsApp or email) is not available. |
 | `FORBIDDEN_TARGET` | 403 | This account cannot act on that user (self, higher rank, super admin or inactive). |
+| `MEMBER_ROLE_REQUIRED` | 400 | A member or staff login needs a role; there is no default (`fields`: the field, `required`). Also a CSV row error. |
+| `MEMBER_ROLE_NOT_ASSIGNABLE` | 400 | The role is not one this user may assign (`details.assignable_roles`; `fields`: the field, `not_assignable`). Also a CSV row error. |
 | `INVALID_FARM` | 400 | The farm id is not one of this account's farms. |
 | `BOOTSTRAP_UNAVAILABLE` | 403 | The super admin bootstrap is closed. |
 | `INVALID_BOOTSTRAP_KEY` | 403 | The bootstrap key is wrong. |

@@ -91,6 +91,8 @@ class ErrorCode:
     LAST_LOGIN_METHOD = _register('LAST_LOGIN_METHOD', 409, 'Removing this sign-in method would lock the account out.', 'Account')
     CHANNEL_DISABLED = _register('CHANNEL_DISABLED', 400, 'This recovery channel (WhatsApp or email) is not available.', 'Account')
     FORBIDDEN_TARGET = _register('FORBIDDEN_TARGET', 403, 'This account cannot act on that user (self, higher rank, super admin or inactive).', 'Account')
+    MEMBER_ROLE_REQUIRED = _register('MEMBER_ROLE_REQUIRED', 400, 'A member or staff login needs a role; there is no default (`fields`: the field, `required`). Also a CSV row error.', 'Account')
+    MEMBER_ROLE_NOT_ASSIGNABLE = _register('MEMBER_ROLE_NOT_ASSIGNABLE', 400, 'The role is not one this user may assign (`details.assignable_roles`; `fields`: the field, `not_assignable`). Also a CSV row error.', 'Account')
     INVALID_FARM = _register('INVALID_FARM', 400, "The farm id is not one of this account's farms.", 'Account')
     BOOTSTRAP_UNAVAILABLE = _register('BOOTSTRAP_UNAVAILABLE', 403, 'The super admin bootstrap is closed.', 'Account')
     INVALID_BOOTSTRAP_KEY = _register('INVALID_BOOTSTRAP_KEY', 403, 'The bootstrap key is wrong.', 'Account')

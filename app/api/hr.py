@@ -3,6 +3,7 @@ from flask_jwt_extended import jwt_required, get_jwt
 from io import BytesIO
 
 from app.models.user import Role
+from app.services.access_policy import staff_roles_assignable_by
 from app.services.account_invitation_service import AccountInvitationService
 from app.services.employee_advance_service import EmployeeAdvanceService
 from app.services.employee_offboarding_service import EmployeeOffboardingService
@@ -19,6 +20,7 @@ from app.utils.decorators import role_required
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
+from app.utils.current_user import require_current_user
 
 hr_bp = Blueprint('hr', __name__)
 
@@ -77,7 +79,10 @@ def invite_staff_account(staff_id):
     if staff_pk is None:
         return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid staff id.', status=400)
 
-    return AccountInvitationService.invite_employee(tenant_id, staff_pk, request.get_json(silent=True) or {})
+    return AccountInvitationService.invite_employee(
+        tenant_id, staff_pk, request.get_json(silent=True) or {},
+        assignable_roles=staff_roles_assignable_by(require_current_user()),
+    )
 
 
 @hr_bp.route('/staff/<staff_id>/page-access', methods=['PATCH'])

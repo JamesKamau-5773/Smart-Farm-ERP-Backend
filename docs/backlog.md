@@ -32,6 +32,11 @@ change every member's cows (edit, milk, treatments, hold/release, delete). Needs
 decision on how cooperatives use the app before any change. Production check C6
 (`production-checklist.md`, Phase 1b) counts the cooperatives and their members.
 
+How cooperative staff add member farmers (FARMER counts as a farm administrator in a cooperative);
+FARM_ADMIN can't assign FARMER until this is designed. Since Phase 1e nobody may assign a role
+more powerful than their own (`member_roles_assignable_by` in `app/services/access_policy.py`), so
+today only ADMIN, a single-farm FARMER and the platform admin can create FARMER members.
+
 ## Services that still build HTTP responses
 
 13 service modules still call `jsonify` / `error_response` (listed in

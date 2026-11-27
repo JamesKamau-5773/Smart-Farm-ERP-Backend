@@ -101,7 +101,10 @@ def invite_member(cooperative_id):
 def import_members_csv(cooperative_id):
     tenant = PlatformAccessService.target_farm_tenant(cooperative_id)
     file_storage = request.files.get('file') or request.files.get('csv_file')
-    return CooperativeService.import_members_from_csv(tenant.id, file_storage, Role.assignable_tenant_member_roles())
+    return CooperativeService.import_members_from_csv(
+        tenant.id, file_storage, Role.assignable_tenant_member_roles(),
+        default_role=request.form.get('default_role'), actor_id=require_current_user().id,
+    )
 
 
 @tenant_bp.route('/members/invite', methods=['POST'])
@@ -122,7 +125,10 @@ def import_current_tenant_members_csv():
     if error:
         return error
     file_storage = request.files.get('file') or request.files.get('csv_file')
-    return CooperativeService.import_members_from_csv(user.tenant_id, file_storage, _assignable_roles_for(user))
+    return CooperativeService.import_members_from_csv(
+        user.tenant_id, file_storage, _assignable_roles_for(user),
+        default_role=request.form.get('default_role'), actor_id=user.id,
+    )
 
 
 @tenant_bp.route('/users/<int:user_id>/password-reset', methods=['POST'])

@@ -7,6 +7,7 @@ from app import db
 from app.models.hr import EmployeeOnboardingStatus
 from app.repositories.hr_repo import EmployeeRepository
 from app.services.audit_service import record_audit
+from app.services.access_policy import require_assignable_role
 from app.services.staff_account_service import StaffAccountService
 from app.services.page_access import normalize_page_access
 from app.utils.auth_errors import WeakPasswordError
@@ -16,7 +17,8 @@ from app.utils.api_errors import ErrorCode, error_response
 
 class AccountProvisioningService:
     @staticmethod
-    def provision_employee(tenant_id: int, employee_id: int, data: dict, *, actor_id: int, ip_address=None):
+    def provision_employee(tenant_id: int, employee_id: int, data: dict, *, actor_id: int, assignable_roles,
+                           ip_address=None):
         employee = EmployeeRepository.get_by_id_for_tenant(employee_id, tenant_id)
         if not employee:
             return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
@@ -25,10 +27,7 @@ class AccountProvisioningService:
         violations = PasswordPolicy.violations(password)
         if violations:
             return WeakPasswordError(violations).to_response()
-        try:
-            role = StaffAccountService.validate_role(data.get('role'))
-        except ValueError as error:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
+        role = require_assignable_role(data.get('role'), assignable_roles)
 
         if employee.user and employee.user.is_active:
             return error_response(ErrorCode.CONFLICT, 'Employee already has an active linked account.', status=409)

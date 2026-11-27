@@ -15,6 +15,7 @@ from app.models.user import Role, User
 from app.services.audit_service import record_audit
 from app.services.auth_service import AuthService
 from app.services.account_invitation_service import AccountInvitationService
+from app.services.access_policy import require_assignable_role
 from app.services.page_access import normalize_page_access
 from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, public_cooperative_id, public_farm_id, public_tenant_id
 from app.utils.phone import phone_identifier, phone_username
@@ -160,21 +161,16 @@ class CooperativeService:
         raw_name, name_key = name_field(data, 'full_name', 'name')
         phone_number = AuthService._normalize_phone_number(data.get('phone_number') or data.get('phoneNumber'))
         email = (data.get('email') or '').strip() or None
-        role = (data.get('role') or Role.FARMER).strip().upper() or Role.FARMER
         try:
+            role = require_assignable_role(data.get('role'), CooperativeService._allowed_roles(assignable_roles))
             page_access = normalize_page_access(data.get('page_access'), role)
-        except ValueError as error:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
-
-        try:
             full_name = require_person_name(raw_name, name_key)
         except ApiError as error:
             return error.to_response()
+        except ValueError as error:
+            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
         if not phone_number:
             return error_response(ErrorCode.VALIDATION_ERROR, 'phone_number is required and must be a valid phone number.', status=400)
-        allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
-        if role not in allowed_roles:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'role is not assignable to a tenant member.', status=400)
 
         username = CooperativeService._normalize_username(data, phone_number, full_name)
 
@@ -228,7 +224,25 @@ class CooperativeService:
         }), 201
 
     @staticmethod
-    def import_members_from_csv(cooperative_id: str, file_storage, assignable_roles=None):
+    def _allowed_roles(assignable_roles):
+        """The roles a request may assign: exactly ``assignable_roles``; None (platform admin
+        routes only) means every tenant member role."""
+        return set(Role.assignable_tenant_member_roles() if assignable_roles is None else assignable_roles)
+
+    @staticmethod
+    def _row_error(row_number: int, code: str, message: str, fields=None) -> dict:
+        """One CSV row the import refused: ``{row, code, error, fields?}`` (codes as in errors.md)."""
+        entry = {'row': row_number, 'code': code, 'error': message}
+        if fields:
+            entry['fields'] = fields
+        return entry
+
+    @staticmethod
+    def import_members_from_csv(cooperative_id: str, file_storage, assignable_roles=None, *,
+                                default_role=None, actor_id=None):
+        """Members from a CSV. A row's role is its ``role`` column, else ``default_role``; there is
+        no other default. Every role, given or default, must be one the inviter may assign: a bad
+        ``default_role`` refuses the whole request, a bad or missing row role refuses that row."""
         try:
             cooperative_pk = int(str(cooperative_id).replace('tenant_', '').strip())
         except (TypeError, ValueError):
@@ -238,7 +252,13 @@ class CooperativeService:
         if not tenant:
             return error_response(ErrorCode.NOT_FOUND, 'Tenant not found.', status=404)
 
-        allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
+        allowed_roles = CooperativeService._allowed_roles(assignable_roles)
+        default_role = (default_role or '').strip() or None
+        if default_role is not None:
+            try:
+                default_role = require_assignable_role(default_role, allowed_roles, 'default_role')
+            except ApiError as error:
+                return error.to_response()
 
         if not file_storage:
             return error_response(ErrorCode.VALIDATION_ERROR, 'CSV file is required.', status=400)
@@ -255,6 +275,7 @@ class CooperativeService:
 
         created_members = []
         errors = []
+        row_error = CooperativeService._row_error
 
         for row_number, row in enumerate(csv_reader, start=2):
             if not any(str(value).strip() for value in row.values() if value is not None):
@@ -264,23 +285,29 @@ class CooperativeService:
             phone_number = CooperativeService._csv_value(row, 'phone_number', 'phone', 'phoneNumber')
             email = CooperativeService._csv_value(row, 'email') or None
             farm_location = CooperativeService._csv_value(row, 'farm_location', 'farmLocation', 'location') or None
-            role = (CooperativeService._csv_value(row, 'role') or Role.FARMER).upper()
+            row_role = CooperativeService._csv_value(row, 'role') or default_role
             normalized_phone = AuthService._normalize_phone_number(phone_number)
             username = CooperativeService._normalize_username(row, normalized_phone, full_name)
 
             if not full_name or not phone_number:
-                errors.append({'row': row_number, 'error': 'full_name and phone_number are required.'})
+                missing = {key: 'required' for key, value in (('full_name', full_name), ('phone_number', phone_number))
+                           if not value}
+                errors.append(row_error(row_number, ErrorCode.VALIDATION_ERROR,
+                                        'full_name and phone_number are required.', missing))
                 continue
             try:
                 full_name = require_person_name(full_name, 'full_name')
             except ApiError as error:
-                errors.append({'row': row_number, 'code': error.code, 'error': error.message})
+                errors.append(row_error(row_number, error.code, error.message, error.extra.get('fields')))
                 continue
             if not normalized_phone:
-                errors.append({'row': row_number, 'error': 'phone_number must be a valid phone number.'})
+                errors.append(row_error(row_number, ErrorCode.VALIDATION_ERROR, 'phone_number must be a valid phone number.',
+                                        {'phone_number': 'invalid'}))
                 continue
-            if role not in allowed_roles:
-                errors.append({'row': row_number, 'error': 'role is not assignable to a tenant member.'})
+            try:
+                role = require_assignable_role(row_role, allowed_roles)
+            except ApiError as error:
+                errors.append(row_error(row_number, error.code, error.message, error.extra.get('fields')))
                 continue
 
             try:
@@ -322,11 +349,18 @@ class CooperativeService:
                         'invite_url': invite_url,
                     })
             except IntegrityError:
-                errors.append({'row': row_number, 'error': 'Could not create member due to duplicate fields.'})
+                errors.append(row_error(row_number, ErrorCode.CONFLICT, 'Could not create member due to duplicate fields.'))
             except Exception:
-                errors.append({'row': row_number, 'error': 'Could not create member from CSV row.'})
+                errors.append(row_error(row_number, ErrorCode.INTERNAL_ERROR, 'Could not create member from CSV row.'))
 
         try:
+            if created_members:
+                # Which members a CSV import created, and by whom: ids only, no personal data.
+                record_audit(
+                    user_id=actor_id, action='MEMBERS_IMPORTED', entity_type='Tenant', entity_id=tenant.id,
+                    old_value=None, new_value={'member_ids': [member['id'] for member in created_members]},
+                    ip_address=None,
+                )
             db.session.commit()
         except Exception:
             db.session.rollback()

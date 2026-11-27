@@ -57,7 +57,10 @@ class AssignableRolesTestCase(_Sessions):
         _, farmer = self._sign_in(Role.FARMER)
         self.assertEqual(farmer['assignable_roles'], everyone)
         _, farm_admin = self._sign_in(Role.FARM_ADMIN)
-        self.assertEqual(farm_admin['assignable_roles'], [role for role in everyone if role != Role.FARM_ADMIN])
+        # Agreed in Phase 1e: nobody may assign a role more powerful than their own. A FARM_ADMIN
+        # lost FARMER (a farm administrator in a cooperative) as well as FARM_ADMIN.
+        self.assertEqual(farm_admin['assignable_roles'],
+                         [role for role in everyone if role not in (Role.FARM_ADMIN, Role.FARMER)])
         _, hand = self._sign_in(Role.FARM_HAND)
         self.assertEqual(hand['assignable_roles'], [])
         coop = make_tenant(name='Coop', tenant_type='cooperative')
@@ -71,6 +74,10 @@ class AssignableRolesTestCase(_Sessions):
         refused = self.client.post('/api/tenant/members/invite', headers=headers,
                                    json={'full_name': 'New Admin', 'phone_number': '0712345671', 'role': Role.FARM_ADMIN})
         self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.get_json()['code'], 'MEMBER_ROLE_NOT_ASSIGNABLE')
+        farmer = self.client.post('/api/tenant/members/invite', headers=headers,
+                                  json={'full_name': 'New Farmer', 'phone_number': '0712345673', 'role': Role.FARMER})
+        self.assertEqual(farmer.get_json()['fields'], {'role': 'not_assignable'})
         allowed = self.client.post('/api/tenant/members/invite', headers=headers,
                                    json={'full_name': 'New Hand', 'phone_number': '0712345672', 'role': Role.FARM_HAND})
         self.assertEqual(allowed.status_code, 201, allowed.get_json())

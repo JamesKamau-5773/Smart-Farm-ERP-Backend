@@ -126,7 +126,7 @@ class PlatformRoutesTestCase(BaseTestCase):
         self.assertEqual(invite.status_code, 201)
         bulk = self.client.post(
             f'/api/tenant/cooperatives/{coop_id}/members/bulk',
-            data={'file': (io.BytesIO(b'full_name,phone_number\nJohn Farmer,0712333445\n'), 'members.csv')},
+            data={'file': (io.BytesIO(b'full_name,phone_number,role\nJohn Farmer,0712333445,FARMER\n'), 'members.csv')},
             content_type='multipart/form-data',
             headers=headers,
         )

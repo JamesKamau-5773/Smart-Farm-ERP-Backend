@@ -20,6 +20,7 @@ from app.models.user import User
 from app.repositories.hr_repo import EmployeeRepository
 from app.services.auth_service import AuthService
 from app.services.audit_service import record_audit
+from app.services.access_policy import require_assignable_role
 from app.services.staff_account_service import StaffAccountService
 from app.services.page_access import normalize_page_access
 from app.utils.jwt_payload import public_tenant_id
@@ -108,15 +109,13 @@ class AccountInvitationService:
         }), status_code
 
     @staticmethod
-    def invite_employee(tenant_id: int, employee_id: int, data: dict, *, actor_id=None, ip_address=None):
+    def invite_employee(tenant_id: int, employee_id: int, data: dict, *, assignable_roles, actor_id=None,
+                        ip_address=None):
         employee = EmployeeRepository.get_by_id_for_tenant(employee_id, tenant_id)
         if not employee:
             return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
 
-        try:
-            role = StaffAccountService.validate_role(data.get('role'))
-        except ValueError as error:
-            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
+        role = require_assignable_role(data.get('role'), assignable_roles)
 
         if employee.user:
             if employee.user.is_active:

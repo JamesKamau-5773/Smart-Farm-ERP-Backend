@@ -365,9 +365,10 @@ class AuthTestCase(BaseTestCase):
         coop_data = json.loads(coop_resp.data.decode())
 
         csv_payload = (
-            'full_name,phone_number,farm_location\n'
-            'Jane Farmer,0712333444,Plot A\n'
-            'John Farmer,0712333445,Plot B\n'
+            # Phase 1e (BR-043): every row needs a role; there is no FARMER default.
+            'full_name,phone_number,farm_location,role\n'
+            'Jane Farmer,0712333444,Plot A,FARMER\n'
+            'John Farmer,0712333445,Plot B,FARMER\n'
         )
 
         self.client.delete_cookie('access_token_cookie')

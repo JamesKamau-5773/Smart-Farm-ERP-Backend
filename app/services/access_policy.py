@@ -22,6 +22,7 @@ from typing import Callable, Dict, FrozenSet, List, Optional
 
 from app.models.user import Role
 from app.services.page_access import grants, stored_page_access
+from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.jwt_payload import normalize_tenant_type
 
 # -- the role model ----------------------------------------------------------------------------
@@ -196,13 +197,43 @@ STAFF_PASSWORD_RESET = _action(
                    'FARMER, or the platform admin after two-factor authentication)')
 
 
+def _assignment_rank(role: str) -> int:
+    """How powerful a role is when given to someone: FARMER counts as a farm administrator at the
+    farm owner's rank, since it is one on a single farm and has farm-admin parity in a cooperative."""
+    return SINGLE_FARM_OWNER_RANK if role == Role.FARMER else ROLE_RANK.get(role, 0)
+
+
 def member_roles_assignable_by(user) -> List[str]:
-    """The roles a member administrator may give a member they invite: a FARM_ADMIN may not make
-    another FARM_ADMIN. Whether the user may invite at all is ``members.invite``."""
-    roles = set(Role.assignable_tenant_member_roles())
-    if normalize_role(user.role) == Role.FARM_ADMIN:
-        roles.discard(Role.FARM_ADMIN)
-    return sorted(roles)
+    """The roles this user may give a member or a staff login. Nobody may assign a role more
+    powerful than their own: the farm's owner level (a single-farm FARMER, ADMIN, the platform
+    admin) may assign every member role; anyone else only roles ranked below their own, so a
+    FARM_ADMIN can assign neither FARM_ADMIN nor FARMER. Whether the user may invite at all is
+    ``members.invite`` (or ``staff.onboard`` for staff logins)."""
+    roles = Role.assignable_tenant_member_roles()
+    own = rank(user)
+    if own >= SINGLE_FARM_OWNER_RANK:
+        return sorted(roles)
+    return sorted(role for role in roles if _assignment_rank(role) < own)
+
+
+def staff_roles_assignable_by(user) -> List[str]:
+    """The roles this user may give a staff member's login (``staff.onboard``): the farm staff
+    roles they may assign."""
+    return sorted(set(member_roles_assignable_by(user)) & Role.assignable_farm_staff_roles())
+
+
+def require_assignable_role(value, assignable, field_name: str = 'role') -> str:
+    """The role a request assigns, upper-cased, or ApiError: MEMBER_ROLE_REQUIRED when blank,
+    MEMBER_ROLE_NOT_ASSIGNABLE when it is not one of ``assignable`` (never a silent default)."""
+    role = normalize_role(value if isinstance(value, str) else None)
+    if not role:
+        raise ApiError(ErrorCode.MEMBER_ROLE_REQUIRED, f'{field_name} is required.', 400,
+                       fields={field_name: 'required'})
+    allowed = sorted(assignable)
+    if role not in allowed:
+        raise ApiError(ErrorCode.MEMBER_ROLE_NOT_ASSIGNABLE, f'{field_name} must be one of: {", ".join(allowed)}.',
+                       400, details={'assignable_roles': allowed}, fields={field_name: 'not_assignable'})
+    return role
 
 
 def actions() -> List[Action]:
