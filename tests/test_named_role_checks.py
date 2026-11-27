@@ -1,8 +1,12 @@
 """BR-037: the role checks the frontend still made are named in the registry and sent with the
 session: the member dashboard, the roles a member administrator may assign, and page_access,
 which every session carries (an unreadable stored value fails closed)."""
+import pathlib
+import re
+
 from app import db
 from app.models.user import Role
+from app.services.page_access import PAGE_ACCESS
 from tests.base import BaseTestCase
 from tests.factories import make_tenant
 
@@ -98,3 +102,9 @@ class PageAccessTestCase(_Sessions):
         self.assertEqual(warnings, [f'Stored page_access of user {user.id} is unreadable; treated as no pages.'])
         refused = self.client.get('/api/production/yield', headers={'Authorization': f"Bearer {session['access_token']}"})
         self.assertEqual(refused.status_code, 403)
+
+    def test_the_checklist_query_knows_every_page(self):
+        checklist = (pathlib.Path(__file__).resolve().parent.parent / 'docs/production-checklist.md').read_text()
+        section = checklist[checklist.index('## Phase 1d'):]
+        listed = re.search(r"NOT IN \(('breeding'.*?)\)\)\)", section, re.S).group(1)
+        self.assertEqual(set(re.findall(r"'([a-z_]+)'", listed)), set(PAGE_ACCESS))

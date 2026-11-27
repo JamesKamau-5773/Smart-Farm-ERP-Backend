@@ -414,3 +414,107 @@ Replace the browser's combining in `OperationsReportsPage.jsx` with one call.
   `400 VALIDATION_ERROR` with that message; `fields` is new.
 - `POST /api/hr/payroll` with an unreadable `base_salary`: `400 VALIDATION_ERROR`
   "base_salary must be numeric.", `fields: {"base_salary": "invalid"}`.
+
+# Phase 1d
+
+Backend requests BR-036 to BR-040. No new error codes; one new reason (`tenant_mismatch`). New
+capabilities: `inventory.item.data_fix`, `inventory.movement.record`, `member_dashboard.view`. New
+session fields on sign-in answers (below), `assignable_roles` everywhere, and `status` on the buyer
+list.
+
+## D1. Tenant mismatch has a reason (BR-036)
+
+`403 FORBIDDEN "Tenant context mismatch."` now carries `details.reason: "tenant_mismatch"`: an
+`X-Tenant-ID` header that is not the session's farm (every route), and a herdsman task body whose
+`tenant_id` is another farm. Nothing else in the answer changes.
+
+```json
+{ "code": "FORBIDDEN", "error": "Tenant context mismatch.", "details": { "reason": "tenant_mismatch" } }
+```
+
+**Can go:** the `/me` re-read after every `403 FORBIDDEN` (`ACCESS_REFUSED_EVENT`). Show "This farm is
+no longer available to you" on `details.reason === "tenant_mismatch"`; treat any other `FORBIDDEN`
+as a plain refusal.
+
+## D2. One session payload (BR-038)
+
+`GET /api/auth/me` and every answer that starts a session send the same session fields, built by
+one function and read live:
+
+`id, name, username, phone_number, email, role, role_label, member_since, staff_profile, is_active,
+requires_password_reset, farm_location, tenant_id, tenant_name, tenant_type, cooperative_id,
+cooperative_name, farm_id, farm_name, available_farms, permissions, page_access, capabilities,
+assignable_roles, session_expires_at, farm_timezone, farm_today, milking_sessions, auth_state,
+account_flags, is_demo, read_only, is_platform_admin, mfa_enrolled, mfa_verified`.
+
+Sign-in answers also carry `access_token` and `sub` (and `message` / `phone_verification` where they
+did). Changes:
+
+| Answer | Before | After |
+|---|---|---|
+| `POST /api/auth/login`, `POST /api/auth/demo`, `POST /api/auth/mfa/verify` | no `id`, `email`, `role_label`, `member_since`, `staff_profile`, `is_active`, `permissions`, `capabilities` | the full set |
+| `POST /api/auth/switch-farm` | as above, and no `session_expires_at` | the full set |
+| Register, Google sign-up, invitation claim, password-reset completion | as above, and no `session_expires_at` | the full set |
+| `GET /api/auth/me` | `tenant_name`, `farm_name`, `available_farms` copied from the token | read live (a renamed farm shows at once); `farm_id` is still the session's farm |
+
+`capabilities` in a sign-in answer is decided for the session it starts: the two-factor verify
+answer lists what the verified session may do (for the platform admin, `staff.password_reset`).
+
+**Can go:** the `/me` read straight after login, the demo, two-factor and switch-farm
+(`AuthContext.signIn`, `TenantContext.switchFarm`). Keep re-reading `/me` when the app regains focus
+(capabilities and page access can change while it is open).
+
+## D3. The remaining role checks (BR-037)
+
+| Capability | What | Who (with default pages) |
+|---|---|---|
+| `inventory.item.data_fix` | "Apply fix" on an inventory item's data warning (`POST /api/inventory/items/<id>/data-fixes`) | FARMER, FARM_ADMIN, ADMIN; anyone granted the `inventory` page |
+| `inventory.movement.record` | Record a stock movement, stock count included (`POST /api/inventory/movements`, every movement type) | FARMER, FARM_ADMIN, ADMIN; anyone granted the `inventory` page |
+| `member_dashboard.view` | Open `/member/dashboard` (a page of links, no route) | every farm member with at least one page: FARMER, ADMIN, FARM_ADMIN, FARM_MANAGER, FARM_SUPERVISOR, FARM_HAND, VETERINARY_DOCTOR; not CUSTOMER (no pages by default), never the platform admin |
+
+The two inventory capabilities answer exactly as the routes did before (recorded per role and
+page case, unchanged). A farm hand gets `inventory.movement.record` only with the `inventory` page:
+the frontend's FARMER / FARM_ADMIN / ADMIN rule missed those grants.
+
+**Member dashboard (agreed change):** before, FARMER only (`RoleRoute(['FARMER'])`). Now every
+member with pages, so the frontend's default landing for FARM_SUPERVISOR, FARM_HAND and
+VETERINARY_DOCTOR (`getDefaultLandingPath` → `/member/dashboard`) now works instead of being
+refused by the route guard.
+
+**`assignable_roles`** in every session: the roles this user may give a member they invite, from the
+rule the invite and CSV import use (a FARM_ADMIN may not make another FARM_ADMIN); `[]` when the
+user may not invite (`members.invite` is not in `capabilities`). For a FARM_ADMIN:
+`["FARMER", "FARM_HAND", "FARM_MANAGER", "FARM_SUPERVISOR", "VETERINARY_DOCTOR"]`.
+
+**`page_access` is always a list.** Every session answer already sent it; no session lacks
+it. `[]` means no pages (CUSTOMER by default, the platform admin), not "unknown". A stored value the
+backend cannot read used to make the session a 500; it now fails closed: `page_access: []` and the
+capabilities of a user with no pages.
+
+**Can go:**
+
+- `lib/permissions.js` `canFixInventoryItems` (both uses) → `inventory.item.data_fix` and
+  `inventory.movement.record`.
+- `lib/staffOnboarding.js` `getAssignableFarmMemberRoles` → `assignable_roles`.
+- `RoleRoute`'s role lists for sessions without `page_access`, and the fallbacks in `Sidebar.jsx`
+  and `lib/roles.js` (`canAccessCommandCenter`, `canViewAdminControls`, `getDefaultLandingPath`, the
+  staff, customers and milk-report links): `page_access` is always there.
+- `/member/dashboard`'s `RoleRoute(['FARMER'])` → `member_dashboard.view`.
+
+`tasks.complete` and `staff.password_reset` still have no button (the frontend never calls them).
+
+## D4. Archived buyers (BR-039)
+
+`GET /api/buyers` (also `/api/finance/buyers`) takes `status`: `active` (default, as before),
+`archived` or `all`. Same list shape; each buyer has `is_active`; by name. An unknown value is
+`400 VALIDATION_ERROR`, `fields: {"status": "invalid"}`. There is no `include_archived` parameter:
+send `status=all` or `status=archived`.
+
+Restore: `PATCH /api/buyers/<id>` `{"is_active": true}` (as archiving, with PATCH's permissions). An
+archived buyer's name stays taken (`409` on create), so offer "Restore" when a name is in use.
+
+## D5. Buyer performance outstanding (BR-040)
+
+Resolved in Phase 1c (C5): a legacy buyer's `outstanding_balance_kes` is what the ledger still
+owes, the same rule as the buyer list's `current_balance`. On the local demo the cooperative (40)
+and the hotel (41) read 47423.40 and 487.00 in both. A test pins the agreement.

@@ -267,6 +267,38 @@ No migrations and no new environment variables.
    [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1c): the
    register form must send `full_name`, and names can now be `null`.
 
+## Phase 1d — backend requests, batch 2
+
+No migrations and no new environment variables.
+
+1. [once] Read-only, before or after deploying: accounts whose stored `page_access` the app cannot
+   read. Until now their sign-in was a 500; from this phase they sign in with no pages (and the
+   log has one warning naming the user id). Expect no rows; give each listed account its pages
+   again in the staff screen. Ids and roles only.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   SELECT u.id AS user_id, u.role
+   FROM users u
+   WHERE u.page_access IS NOT NULL
+     AND (json_typeof(u.page_access::json) NOT IN ('array', 'null')
+          OR EXISTS (
+            SELECT 1
+            FROM json_array_elements(CASE WHEN json_typeof(u.page_access::json) = 'array'
+                                          THEN u.page_access::json ELSE '[]'::json END) AS e(value)
+            WHERE json_typeof(e.value) <> 'string'
+               OR e.value #>> '{}' NOT IN ('breeding', 'customers', 'dashboard', 'feed', 'feeding', 'finance', 'herd',
+                                          'inventory', 'medical', 'member_admin', 'payroll', 'production', 'reports',
+                                          'safety', 'staff', 'tasks')))
+   ORDER BY u.id;
+
+   ROLLBACK;
+   ```
+2. [once] Tell the frontend the changes in
+   [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1d) and which
+   fallbacks it can delete.
+
 ## Runbook: the platform admin lost their password (Phase 1b)
 
 1. Render → the web service → Shell (never over HTTP; there is no route for this).

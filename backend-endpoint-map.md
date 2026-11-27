@@ -257,7 +257,7 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `GET /api/finance/receipts/<receipt_id>/pdf`
 - `POST /api/finance/receipts/<receipt_id>/void`
 - `GET /api/finance/receipts/<receipt_id>/audit`
-- `GET /api/finance/buyers`
+- `GET /api/finance/buyers` (also `/api/buyers`): `status=active` (default), `archived` or `all`
 - `POST /api/finance/buyers`
 - `GET /api/finance/buyers/<buyer_id>` (also `/api/buyers/<buyer_id>`): the same object as one item of the buyer list; archived buyers too; `404 NOT_FOUND` otherwise
 - `PATCH /api/finance/buyers/<buyer_id>`: `name`, `contact` (or `phone_number`), `whatsapp`, `buyer_type` (or `type`), `agreed_rate_per_liter` (or `rate_per_liter`), `is_active`; `balance`, `current_balance` and `payment_status` are refused (`400`); a name already used is `409 CONFLICT`
