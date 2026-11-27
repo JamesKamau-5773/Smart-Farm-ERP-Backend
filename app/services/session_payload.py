@@ -13,6 +13,7 @@ from typing import Optional
 from app.services.access_policy import (
     MEMBERS_INVITE, STAFF_ONBOARD, allows, capabilities_for, member_roles_assignable_by, staff_roles_assignable_by,
 )
+from app.services import subscription_service
 from app.services.account_state_service import AccountStateService
 from app.services.farm_context import farm_context
 from app.services.page_access import page_rules, role_page_defaults, stored_page_access
@@ -75,6 +76,9 @@ def session_fields(user, *, tenant, active_farm, farms, auth_method: str, jti: O
         **page_rules(),
         'role_page_defaults': role_page_defaults(set(assignable_roles) | set(staff_roles)),
         'session_expires_at': expires_at.isoformat().replace('+00:00', 'Z') if expires_at else None,
+        # The farm's subscription (app/services/subscription_service.py): null until subscriptions
+        # start (SUBSCRIPTION_LAUNCH_DATE), {"status": "EXEMPT", ...null} for the demo and the platform.
+        'subscription': subscription_service.describe(tenant),
         **farm_context(active_farm),
         **AccountStateService.describe(user, auth_method, jti=jti),
     }

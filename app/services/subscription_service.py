@@ -25,7 +25,7 @@ from app.services.subscription_status import (
     FOUNDING_BONUS_DAYS, FOUNDING_CAP, FOUNDING_WINDOW_DAYS, TRIAL_DAYS, Coverage, Status, Timeline,
     build_timeline, price_lock_last_day, status_on,
 )
-from app.utils.clock import farm_day_bounds, farm_today, to_farm_date
+from app.utils.clock import farm_day_bounds, farm_day_last_second, farm_today, to_farm_date
 from app.utils.secret_hashing import hash_secret
 
 _TRIAL_PHONE_PURPOSE = 'subscription-trial-phone'
@@ -208,6 +208,52 @@ def quote(tenant: Tenant, months: int, *, day: Optional[date] = None) -> Quote:
     cows = active_cows(tenant.id)
     tier = table.tier_for(cows)
     return Quote(tier=tier, active_cows=cows, months=months, amount_kes=prices.quote_kes(tier, months), table=table)
+
+
+# -- the session payload -------------------------------------------------------------------------
+
+PAYLOAD_FIELDS = (
+    'status', 'tier', 'active_cows', 'trial_ends_at', 'period_ends_at', 'grace_ends_at', 'read_only_since',
+    'days_left', 'is_founding', 'price_lock_until', 'monthly_price_kes', 'yearly_price_kes', 'credit_balance_kes',
+)
+
+
+def _day_end(day: Optional[date]) -> Optional[str]:
+    return iso_instant(farm_day_last_second(day)) if day else None
+
+
+def _kes(amount: Decimal):
+    return int(amount) if amount == amount.to_integral_value() else float(amount)
+
+
+def describe(tenant: Optional[Tenant]) -> Optional[dict]:
+    """The ``subscription`` object of the session payload: None before subscriptions start, only
+    ``status`` for an exempt tenant. Instants are UTC (a period ends at 23:59:59 farm time on its
+    last day); ``days_left`` counts farm days, today included; prices are what this farm would pay
+    today (its founding price lock applied)."""
+    state = state_for(tenant)
+    if state is None:
+        return None
+    if state.status == Status.EXEMPT:
+        return {**dict.fromkeys(PAYLOAD_FIELDS), 'status': Status.EXEMPT}
+    cows = active_cows(tenant.id)
+    tier = price_table_for(state, farm_today()).tier_for(cows)
+    timeline = state.timeline
+    return {
+        'status': state.status,
+        'tier': tier.name,
+        'active_cows': cows,
+        'trial_ends_at': _day_end(timeline.trial_last_day),
+        'period_ends_at': _day_end(timeline.period_last_day),
+        'grace_ends_at': _day_end(timeline.grace_last_day),
+        'read_only_since': read_only_since(state),
+        'days_left': state.days_left,
+        'is_founding': state.is_founding,
+        'price_lock_until': _day_end(state.price_lock_last_day),
+        'monthly_price_kes': _kes(tier.monthly_kes),
+        'yearly_price_kes': _kes(tier.yearly_kes),
+        'credit_balance_kes': _kes(state.credit_balance_kes),
+    }
 
 
 # -- enrolment ---------------------------------------------------------------------------------
