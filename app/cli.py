@@ -1,5 +1,6 @@
 """Operator commands: ``flask auth audit-phones``, ``flask demo seed``, ``flask platform ...``,
-``flask jobs ...``, ``flask uploads report``, ``flask errors docs``, ``flask capabilities docs``.
+``flask jobs ...``, ``flask uploads report``, ``flask errors docs``, ``flask capabilities docs``,
+``flask subscription ...``.
 
 The ``platform`` commands are the only way to reset the super admin's 2FA or move the
 role. They run on the server, never over HTTP, and each prints exactly what it will
@@ -189,6 +190,88 @@ def reset_password(reason, dry_run):
     _run_plan(PlatformAccountService.plan_reset_password(reason, password), dry_run=False)
 
 
+subscription_cli = AppGroup('subscription', help="Farm subscriptions: record payments, comps and refunds (server-side only).")
+_FARM_HELP = 'The farm: its tenant id, e.g. tenant_12 (or 12).'
+
+
+def _farm(value):
+    from app.services.subscription_admin_service import FarmNotFound, find_farm
+
+    try:
+        return find_farm(value)
+    except FarmNotFound as error:
+        raise click.ClickException(str(error)) from None
+
+
+def _run_ledger_plan(plan, dry_run):
+    _run_plan(plan, dry_run=dry_run)
+    if getattr(plan, 'entry_id', None):
+        click.echo(f'Ledger entry #{plan.entry_id}.')
+
+
+@subscription_cli.command('status')
+@click.option('--farm', 'farm', required=True, help=_FARM_HELP)
+def subscription_status(farm):
+    """Read-only: the farm's derived status, tier, prices and its ledger."""
+    from app.services.subscription_admin_service import status_lines
+
+    for line in status_lines(_farm(farm)):
+        click.echo(line)
+
+
+@subscription_cli.command('record-payment')
+@click.option('--farm', 'farm', required=True, help=_FARM_HELP)
+@click.option('--amount', type=click.IntRange(min=1), required=True, help='Amount received, whole KES.')
+@click.option('--months', type=click.IntRange(min=1, max=36), required=True, help='Months bought (12 = one year).')
+@click.option('--reference', required=True, help='The M-Pesa receipt code.')
+@click.option('--paid-on', type=click.DateTime(formats=['%Y-%m-%d']), default=None,
+              help='Farm day the money arrived (YYYY-MM-DD); default today.')
+@click.option('--dry-run', is_flag=True, help='Show what would change and stop.')
+def record_payment(farm, amount, months, reference, paid_on, dry_run):
+    """Record a payment received outside the app. Refused below the quote; extra becomes credit."""
+    from app.services.subscription_admin_service import plan_payment
+
+    plan = plan_payment(_farm(farm), amount_kes=amount, months=months, reference=reference,
+                        paid_on=paid_on.date() if paid_on else None)
+    _run_ledger_plan(plan, dry_run)
+
+
+@subscription_cli.command('comp')
+@click.option('--farm', 'farm', required=True, help=_FARM_HELP)
+@click.option('--days', type=int, required=True, help='Free days, 1 to 90 (comps stack).')
+@click.option('--reason', required=True, help=_REASON_HELP)
+@click.option('--dry-run', is_flag=True, help='Show what would change and stop.')
+def comp(farm, days, reason, dry_run):
+    """Give the farm free days."""
+    from app.services.subscription_admin_service import plan_comp
+
+    _run_ledger_plan(plan_comp(_farm(farm), days=days, reason=reason), dry_run)
+
+
+@subscription_cli.command('revoke')
+@click.option('--entry', 'entry_id', type=int, required=True, help='The ledger entry id (see status).')
+@click.option('--reason', required=True, help=_REASON_HELP)
+@click.option('--dry-run', is_flag=True, help='Show what would change and stop.')
+def revoke(entry_id, reason, dry_run):
+    """Cancel a comp, or a payment recorded by mistake, with a new revocation entry."""
+    from app.services.subscription_admin_service import plan_revoke
+
+    _run_ledger_plan(plan_revoke(entry_id, reason=reason), dry_run)
+
+
+@subscription_cli.command('refund-note')
+@click.option('--farm', 'farm', required=True, help=_FARM_HELP)
+@click.option('--amount', type=click.IntRange(min=1), required=True, help='Amount returned, whole KES.')
+@click.option('--reference', required=True, help='The refund transaction reference.')
+@click.option('--reason', required=True, help=_REASON_HELP)
+@click.option('--dry-run', is_flag=True, help='Show what would change and stop.')
+def refund_note(farm, amount, reference, reason, dry_run):
+    """Note money returned to the farm (lowers its credit balance; the period does not change)."""
+    from app.services.subscription_admin_service import plan_refund_note
+
+    _run_ledger_plan(plan_refund_note(_farm(farm), amount_kes=amount, reference=reference, reason=reason), dry_run)
+
+
 jobs_cli = AppGroup('jobs', help='Scheduled jobs (Render Cron Jobs run `flask jobs run <name>`).')
 
 
@@ -274,3 +357,4 @@ def register_cli(app) -> None:
     app.cli.add_command(uploads_cli)
     app.cli.add_command(errors_cli)
     app.cli.add_command(capabilities_cli)
+    app.cli.add_command(subscription_cli)
