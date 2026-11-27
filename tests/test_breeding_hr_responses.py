@@ -14,8 +14,12 @@ from tests.base import BaseTestCase
 from tests.factories import make_cow, make_tenant
 
 
-def err(status, code, message):
-    return status, {'code': code, 'error': message}
+def err(status, code, message, fields=None):
+    return status, {'code': code, 'error': message, **({'fields': fields} if fields else {})}
+
+
+# Phase 1e (BR-042): every base_salary error marks the field.
+SALARY = {'base_salary': 'invalid'}
 
 
 class _Case(BaseTestCase):
@@ -229,8 +233,8 @@ class HrResponsesTestCase(_Case):
             ('bad hire date', ('post', url, {'json': {**base, 'hire_date': 'jan'}}), err(400, 'VALIDATION_ERROR', 'hire_date must be in YYYY-MM-DD format.')),
             ('duplicate id', ('post', url, {'json': {**base, 'id_number': 'ID-1'}}),
              err(409, 'CONFLICT', 'An employee with this id_number already exists for this tenant.')),
-            ('negative salary', ('post', url, {'json': {**base, 'base_salary': -1}}), err(400, 'VALIDATION_ERROR', 'base_salary cannot be negative.')),
-            ('bad salary', ('post', url, {'json': {**base, 'base_salary': 'lots'}}), err(400, 'VALIDATION_ERROR', 'base_salary must be numeric.')),
+            ('negative salary', ('post', url, {'json': {**base, 'base_salary': -1}}), err(400, 'VALIDATION_ERROR', 'base_salary cannot be negative.', SALARY)),
+            ('bad salary', ('post', url, {'json': {**base, 'base_salary': 'lots'}}), err(400, 'VALIDATION_ERROR', 'base_salary must be numeric.', SALARY)),
             ('negative loan', ('post', url, {'json': {**base, 'loan_balance': -5}}),
              err(400, 'VALIDATION_ERROR', 'loan_balance and monthly_deduction cannot be negative.')),
             ('bad leave days', ('post', url, {'json': {**base, 'unpaid_leave_days_this_month': 'x'}}),
@@ -258,8 +262,8 @@ class HrResponsesTestCase(_Case):
         self.check([
             ('bad hire date', ('patch', url, {'json': {'hire_date': 'x'}}), err(400, 'VALIDATION_ERROR', 'hire_date must be in YYYY-MM-DD format.')),
             ('empty hire date', ('patch', url, {'json': {'hire_date': ''}}), err(400, 'VALIDATION_ERROR', 'hire_date is required.')),
-            ('negative salary', ('patch', url, {'json': {'base_salary': -1}}), err(400, 'VALIDATION_ERROR', 'base_salary cannot be negative.')),
-            ('bad salary', ('patch', url, {'json': {'base_salary': 'x'}}), err(400, 'VALIDATION_ERROR', 'base_salary must be numeric.')),
+            ('negative salary', ('patch', url, {'json': {'base_salary': -1}}), err(400, 'VALIDATION_ERROR', 'base_salary cannot be negative.', SALARY)),
+            ('bad salary', ('patch', url, {'json': {'base_salary': 'x'}}), err(400, 'VALIDATION_ERROR', 'base_salary must be numeric.', SALARY)),
             ('bad loan', ('patch', url, {'json': {'loan_balance': 'x'}}), err(400, 'VALIDATION_ERROR', 'loan_balance must be numeric.')),
             ('negative deduction', ('patch', url, {'json': {'monthly_deduction': -1}}), err(400, 'VALIDATION_ERROR', 'monthly_deduction cannot be negative.')),
             ('bad deduction', ('patch', url, {'json': {'monthly_deduction': 'x'}}), err(400, 'VALIDATION_ERROR', 'monthly_deduction must be numeric.')),
@@ -294,7 +298,7 @@ class HrResponsesTestCase(_Case):
             ('duplicate', ('post', url, {'json': base}), err(409, 'CONFLICT', 'Payroll already exists for this employee and period.')),
             ('negative bonus', ('post', url, {'json': {**other, 'bonuses': -1}}), err(400, 'VALIDATION_ERROR', 'bonuses and deductions cannot be negative.')),
             ('bad bonus', ('post', url, {'json': {**other, 'bonuses': 'x'}}), err(400, 'VALIDATION_ERROR', 'bonuses and deductions must be numeric.')),
-            ('negative salary', ('post', url, {'json': {**other, 'base_salary': -1}}), err(400, 'VALIDATION_ERROR', 'base_salary cannot be negative.')),
+            ('negative salary', ('post', url, {'json': {**other, 'base_salary': -1}}), err(400, 'VALIDATION_ERROR', 'base_salary cannot be negative.', SALARY)),
             ('bad payment date', ('post', url, {'json': {**other, 'payment_date': 'x'}}), err(400, 'VALIDATION_ERROR', 'payment_date must be in YYYY-MM-DD format.')),
             ('bad status', ('post', url, {'json': {**other, 'status': 'Later'}}), err(400, 'VALIDATION_ERROR', 'status must be Pending or Paid.')),
         ])

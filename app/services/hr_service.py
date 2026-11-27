@@ -42,6 +42,23 @@ class HRService:
                            fields={field_name: 'invalid'}) from None
 
     @staticmethod
+    def _base_salary(value) -> Decimal:
+        """A base salary from a staff or payroll request (create, edit and payroll alike): a finite,
+        non-negative amount, or VALIDATION_ERROR with ``fields: {"base_salary": "invalid"}``."""
+        try:
+            amount = to_decimal(value)
+            negative = amount < 0
+            if not amount.is_finite():
+                raise ValueError(value)
+        except (TypeError, ValueError, ArithmeticError):
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400,
+                           fields={'base_salary': 'invalid'}) from None
+        if negative:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400,
+                           fields={'base_salary': 'invalid'})
+        return amount
+
+    @staticmethod
     def _parse_int(value, field_name: str, *, minimum: Optional[int] = None):
         if value in (None, ''):
             return None
@@ -74,12 +91,7 @@ class HRService:
             if existing:
                 raise ApiError(ErrorCode.CONFLICT, 'An employee with this id_number already exists for this tenant.', 409)
 
-        try:
-            base_salary = Decimal(str(base_salary_raw))
-            if base_salary < 0:
-                raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
-        except (TypeError, ValueError, ArithmeticError):
-            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400)
+        base_salary = HRService._base_salary(base_salary_raw)
 
         role = (data.get('role') or '').strip() or None
         status_raw = data.get('status')
@@ -214,13 +226,7 @@ class HRService:
                 raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc), 400)
 
         if 'base_salary' in data or 'baseSalary' in data:
-            try:
-                base_salary = to_decimal(data.get('base_salary', data.get('baseSalary')))
-                if base_salary < 0:
-                    raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
-                employee.base_salary = base_salary
-            except (TypeError, ValueError, ArithmeticError):
-                raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400)
+            employee.base_salary = HRService._base_salary(data.get('base_salary', data.get('baseSalary')))
 
         if 'loan_balance' in data or 'loanBalance' in data:
             # Sending the unchanged balance is fine; changing it here would race with concurrent advances.
@@ -393,13 +399,7 @@ class HRService:
         except (TypeError, ValueError, ArithmeticError):
             raise ApiError(ErrorCode.VALIDATION_ERROR, 'bonuses and deductions must be numeric.', 400)
 
-        try:
-            base_salary = to_decimal(data.get('base_salary', employee.base_salary))
-        except (TypeError, ValueError, ArithmeticError):
-            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary must be numeric.', 400,
-                           fields={'base_salary': 'invalid'}) from None
-        if base_salary < 0:
-            raise ApiError(ErrorCode.VALIDATION_ERROR, 'base_salary cannot be negative.', 400)
+        base_salary = HRService._base_salary(data.get('base_salary', employee.base_salary))
 
         net_pay = base_salary + bonuses - deductions
         if net_pay < 0:
