@@ -155,6 +155,7 @@ class ErrorCode:
 
     # -- Reserved for later phases (documented now, not returned yet) ---------------------------
     SUBSCRIPTION_READ_ONLY = _register('SUBSCRIPTION_READ_ONLY', 402, 'The trial or paid period and its grace have ended: the farm can sign in, view and export, and change only its own profile and password (`details`: `status`, `read_only_since`). Every role, staff included.', 'Subscription')
+    SUBSCRIPTION_NOT_STARTED = _register('SUBSCRIPTION_NOT_STARTED', 403, "The farm's trial has not started: it starts when the owner verifies their phone. Until then the farm can sign in and view, and change only its own profile, password and phone (`details`: `status`). Every role, staff included; never the demo.", 'Subscription')
     SUBSCRIPTION_GRACE = _register('SUBSCRIPTION_GRACE', None, 'Informational: the period has ended and the farm is in its grace period (not an error status).', 'Subscription', reserved=True)
     MPESA_NOT_CONFIGURED = _register('MPESA_NOT_CONFIGURED', 503, 'M-Pesa payments are not configured on this server.', 'Subscription', reserved=True)
 

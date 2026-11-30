@@ -70,6 +70,9 @@ def session_fields(user, *, tenant, active_farm, farms, auth_method: str, jti: O
         'capabilities': capabilities_for(user, jti),
         # The roles this user may give an invited member; [] when they may not invite (BR-037).
         'assignable_roles': assignable_roles,
+        # The roles this user may give a staff member's login (staff onboarding, staff invites);
+        # [] without staff.onboard (BR-044). The same helper decides at those routes.
+        'assignable_staff_roles': staff_roles,
         # BR-041: the page keys and which page includes which (every session), and the default
         # pages of each role this user may give a member or a staff login ({} when none), so the
         # page access form starts from the backend's defaults.

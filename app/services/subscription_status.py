@@ -2,9 +2,11 @@
 
 Rules (every day is a farm day, Africa/Nairobi; app/utils/clock.py turns them into instants):
 
-* The trial covers ``trial_days`` days from ``trial_start`` (the later of the launch day and the
-  day the farm was created). A farm whose owner's phone already had a trial has none: it is
-  READ_ONLY from its first day until a payment or comp, with no grace.
+* The trial covers ``trial_days`` days from ``trial_start``: for a farm created before the launch,
+  the launch day; for a farm created on or after it, the farm day its owner's phone was verified
+  (until then the farm is NOT_STARTED: it can be viewed, not changed). A farm whose owner's phone
+  already had a trial has none: it is READ_ONLY from that day until a payment or comp, with no
+  grace.
 * A period ends at the end (23:59:59) of its last day. GRACE then lasts ``GRACE_DAYS`` days,
   fully writable. After that the farm is READ_ONLY.
 * A payment (months) or comp (days) made before READ_ONLY starts (during a period or its grace)
@@ -36,6 +38,9 @@ class Status:
     ACTIVE = 'ACTIVE'
     GRACE = 'GRACE'
     READ_ONLY = 'READ_ONLY'
+    # Created on or after the launch, and its owner's phone is not verified yet: no trial has
+    # started, and nothing can be changed until it does.
+    NOT_STARTED = 'NOT_STARTED'
 
     WRITABLE = frozenset({EXEMPT, TRIAL, ACTIVE, GRACE})
 

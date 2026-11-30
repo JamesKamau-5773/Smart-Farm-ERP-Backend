@@ -25,7 +25,7 @@ from app.services.subscription_status import (
     FOUNDING_BONUS_DAYS, FOUNDING_CAP, FOUNDING_WINDOW_DAYS, TRIAL_DAYS, Coverage, Status, Timeline,
     build_timeline, price_lock_last_day, status_on,
 )
-from app.utils.clock import farm_day_bounds, farm_day_last_second, farm_today, to_farm_date
+from app.utils.clock import farm_day_bounds, farm_day_last_second, farm_today, to_farm_date, utc_now
 from app.utils.secret_hashing import hash_secret
 
 _TRIAL_PHONE_PURPOSE = 'subscription-trial-phone'
@@ -45,6 +45,11 @@ class SubscriptionState:
     @property
     def is_read_only(self) -> bool:
         return self.status == Status.READ_ONLY
+
+    @property
+    def refuses_writes(self) -> bool:
+        """READ_ONLY, or NOT_STARTED (the owner's phone is not verified yet)."""
+        return self.status not in Status.WRITABLE
 
     @property
     def price_lock_last_day(self) -> Optional[date]:
@@ -99,9 +104,20 @@ def revoked_ids(entries) -> set:
     return {entry.revokes_entry_id for entry in entries if entry.kind == LedgerKind.REVOCATION}
 
 
+def trial_grant(entries) -> Optional[SubscriptionLedgerEntry]:
+    return next((entry for entry in entries if entry.kind == LedgerKind.TRIAL_GRANT), None)
+
+
+def created_before_launch(tenant: Tenant, launch: Optional[date]) -> bool:
+    """Farms created before the launch day (all of them while no launch is set) have a trial
+    derived from the launch and never a grant row."""
+    created = to_farm_date(tenant.created_at)
+    return launch is None or created is None or created < launch
+
+
 def trial_days_for(tenant: Tenant, entries, founding: bool) -> int:
-    grant = next((entry for entry in entries if entry.kind == LedgerKind.TRIAL_GRANT), None)
-    # Farms created before Phase 2 have no grant row: the standard trial.
+    grant = trial_grant(entries)
+    # A farm created before the launch has no grant row: the standard trial.
     days = TRIAL_DAYS if grant is None else int(grant.days or 0)
     return days + FOUNDING_BONUS_DAYS if days > 0 and founding else days
 
@@ -138,8 +154,17 @@ def compute_state(tenant: Tenant, *, today: Optional[date] = None) -> Optional[S
         for entry in entries
         if entry.kind in LedgerKind.REVOCABLE and entry.id not in revoked
     ]
-    timeline = build_timeline(trial_start=max(created, launch), trial_days=trial_days_for(tenant, entries, founding),
-                              coverage=coverage)
+    grant = trial_grant(entries)
+    if grant is None and not created_before_launch(tenant, launch):
+        # The trial starts when the owner's phone is verified. A payment or comp before that
+        # covers the farm from the day it is made, with no trial.
+        if not coverage:
+            return SubscriptionState(status=Status.NOT_STARTED, is_founding=founding)
+        trial_start, trial_days = created, 0
+    else:
+        trial_start = max(to_farm_date(grant.effective_at), launch) if grant is not None else max(created, launch)
+        trial_days = trial_days_for(tenant, entries, founding)
+    timeline = build_timeline(trial_start=trial_start, trial_days=trial_days, coverage=coverage)
     status, days_left = status_on(timeline, today)
     return SubscriptionState(status=status, days_left=days_left, timeline=timeline, is_founding=founding,
                              credit_balance_kes=credit_balance(entries))
@@ -172,6 +197,12 @@ def read_only_since(state: SubscriptionState) -> Optional[str]:
 def is_read_only(tenant: Optional[Tenant]) -> bool:
     state = state_for(tenant)
     return state is not None and state.is_read_only
+
+
+def refuses_writes(tenant: Optional[Tenant]) -> bool:
+    """Whether this farm's records may not be changed now: READ_ONLY or NOT_STARTED."""
+    state = state_for(tenant)
+    return state is not None and state.refuses_writes
 
 
 # -- prices ------------------------------------------------------------------------------------
@@ -238,14 +269,14 @@ def describe(tenant: Optional[Tenant]) -> Optional[dict]:
         return {**dict.fromkeys(PAYLOAD_FIELDS), 'status': Status.EXEMPT}
     cows = active_cows(tenant.id)
     tier = price_table_for(state, farm_today()).tier_for(cows)
-    timeline = state.timeline
+    timeline = state.timeline   # None while NOT_STARTED: no dates yet
     return {
         'status': state.status,
         'tier': tier.name,
         'active_cows': cows,
-        'trial_ends_at': _day_end(timeline.trial_last_day),
-        'period_ends_at': _day_end(timeline.period_last_day),
-        'grace_ends_at': _day_end(timeline.grace_last_day),
+        'trial_ends_at': _day_end(timeline.trial_last_day) if timeline else None,
+        'period_ends_at': _day_end(timeline.period_last_day) if timeline else None,
+        'grace_ends_at': _day_end(timeline.grace_last_day) if timeline else None,
         'read_only_since': read_only_since(state),
         'days_left': state.days_left,
         'is_founding': state.is_founding,
@@ -262,10 +293,36 @@ def trial_phone_hash(phone_e164: str) -> str:
     return hash_secret(phone_e164, purpose=_TRIAL_PHONE_PURPOSE)
 
 
-def grant_trial(tenant: Tenant, owner_phone: Optional[str]) -> Optional[SubscriptionLedgerEntry]:
-    """Records the new workspace's trial (the caller commits): 30 days, or none when the owner's
-    phone already had a trial on another farm. Exempt tenants get no entry. A phone is never
-    stored, only its keyed hash."""
+def tenant_owner_id(tenant_id: int) -> Optional[int]:
+    """The workspace's owner: the first account created in the tenant (lowest id)."""
+    from app.models.user import User
+
+    return db.session.query(func.min(User.id)).filter(User.tenant_id == tenant_id).scalar()
+
+
+def grant_trial_on_phone_verified(user, *, verified_at: Optional[datetime] = None) -> Optional[SubscriptionLedgerEntry]:
+    """Called when ``user``'s phone has just been verified (the caller commits), or by
+    ``flask subscription backfill-trials`` with the time it was verified. Writes the farm's trial
+    grant, counting from ``verified_at`` (default now), when ``user`` is its owner and the farm,
+    created on or after the launch, has none yet. A farm created before the launch never gets one
+    (its trial is derived)."""
+    tenant = db.session.get(Tenant, user.tenant_id)
+    if tenant is None or is_exempt(tenant) or created_before_launch(tenant, launch_date()):
+        return None
+    if tenant_owner_id(tenant.id) != user.id:
+        return None
+    if db.session.query(SubscriptionLedgerEntry.id).filter_by(
+            tenant_id=tenant.id, kind=LedgerKind.TRIAL_GRANT).first() is not None:
+        return None
+    return grant_trial(tenant, user.phone_number, effective_at=verified_at)
+
+
+def grant_trial(tenant: Tenant, owner_phone: str, *,
+                effective_at: Optional[datetime] = None) -> Optional[SubscriptionLedgerEntry]:
+    """Records the farm's trial from ``effective_at``, default now (the caller commits): 30 days
+    (the founding bonus is added when the status is computed), or none when the owner's
+    verified phone already had a trial on another farm. Exempt tenants get no entry. A phone is
+    never stored, only its keyed hash."""
     if is_exempt(tenant):
         return None
     phone_hash = trial_phone_hash(owner_phone) if owner_phone else None
@@ -278,6 +335,7 @@ def grant_trial(tenant: Tenant, owner_phone: Optional[str]) -> Optional[Subscrip
     entry = SubscriptionLedgerEntry(
         tenant_id=tenant.id, kind=LedgerKind.TRIAL_GRANT, days=0 if already else TRIAL_DAYS,
         trial_phone_hash=phone_hash, reason='phone_already_had_trial' if already else None,
+        effective_at=effective_at or utc_now(),
     )
     db.session.add(entry)
     db.session.flush()

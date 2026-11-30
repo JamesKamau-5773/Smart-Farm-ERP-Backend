@@ -4,8 +4,12 @@ from decimal import Decimal
 
 from app import db
 from app.models.audit import AuditLog
+from app.models.auth import ChallengePurpose, VerificationChallenge
 from app.models.subscription import LedgerKind, SubscriptionLedgerEntry
-from app.utils.clock import farm_today
+from app.models.tenant import Tenant
+from app.models.user import Role, User
+from app.services import subscription_service
+from app.utils.clock import farm_day_bounds, farm_today, to_farm_date, utc_now
 from tests.base import BaseTestCase
 from tests.factories import make_cow
 
@@ -17,6 +21,9 @@ class SubscriptionCliTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = farm_today() - timedelta(days=1)
+        # Created before the launch: the derived trial, with no grant row.
+        self.tenant.created_at = self.tenant.created_at - timedelta(days=2)
+        db.session.commit()
         self.farm_id = f'tenant_{self.tenant_id}'
 
     def _cli(self, *args, input='y\n'):
@@ -114,3 +121,109 @@ class SubscriptionCliTestCase(BaseTestCase):
         self.assertIn('exempt', exempt.output)
         unknown = self._cli('status', '--farm', 'tenant_9999')
         self.assertIn('No farm', unknown.output)
+
+
+class BackfillTrialsTestCase(BaseTestCase):
+    """flask subscription backfill-trials: dry run by default, --apply writes, idempotent, counts only."""
+
+    def setUp(self):
+        super().setUp()
+        self.launch = farm_today() - timedelta(days=20)
+        self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = self.launch
+        # The default tenant was created before the launch: never a grant.
+        self.tenant.created_at = self.tenant.created_at - timedelta(days=40)
+        self._owner(self.tenant, 'default_owner', '+254700000100')
+        self.verified_day = farm_today() - timedelta(days=5)
+
+    def _farm(self, name, *, days_ago=10, **flags):
+        tenant = Tenant(name=name, tenant_type='single', **flags)
+        db.session.add(tenant)
+        db.session.flush()
+        tenant.created_at = utc_now() - timedelta(days=days_ago)
+        db.session.commit()
+        return tenant
+
+    def _owner(self, tenant, username, phone, *, verified=True, role=Role.FARMER, active=True):
+        user = User(tenant_id=tenant.id, identifier=f'{username}_id', username=username, name=username.title(),
+                    phone_number=phone, phone_verified=verified, role=role, is_active=active)
+        user.set_unusable_password()
+        db.session.add(user)
+        db.session.commit()
+        return user
+
+    def _proof(self, user, day):
+        """A consumed WhatsApp verification of the user's phone on farm day ``day``."""
+        at = farm_day_bounds(day)[0] + timedelta(hours=9)
+        db.session.add(VerificationChallenge(
+            public_id=f'pv_{user.id}', user_id=user.id, purpose=ChallengePurpose.PHONE_VERIFICATION,
+            channel='whatsapp', target=user.phone_number, secret_hash='x' * 64, expires_at=at,
+            verified_at=at, consumed_at=at, created_at=at))
+        db.session.commit()
+
+    def _grant(self, tenant):
+        return SubscriptionLedgerEntry.query.filter_by(tenant_id=tenant.id, kind=LedgerKind.TRIAL_GRANT).one_or_none()
+
+    def _run(self, *args):
+        result = self.app.test_cli_runner().invoke(args=['subscription', 'backfill-trials', *args])
+        db.session.expire_all()
+        self.assertEqual(result.exit_code, 0, result.output)
+        return result.output
+
+    def test_dry_run_then_apply_then_idempotent(self):
+        proven = self._farm('Proven')
+        proven_owner = self._owner(proven, 'proven', '+254700000101')
+        self._proof(proven_owner, self.verified_day)
+        no_record = self._farm('No record')
+        self._owner(no_record, 'no_record', '+254700000102')
+        unverified = self._farm('Unverified')
+        self._owner(unverified, 'unverified', '+254700000103', verified=False)
+        granted = self._farm('Already granted')
+        self._owner(granted, 'granted', '+254700000104')
+        existing = SubscriptionLedgerEntry(tenant_id=granted.id, kind=LedgerKind.TRIAL_GRANT, days=30)
+        db.session.add(existing)
+        before_launch = self._farm('Before launch', days_ago=30)
+        self._owner(before_launch, 'early', '+254700000105')
+        demo = self._farm('Demo', is_demo=True)
+        self._owner(demo, 'demo_owner', '+254700000106')
+        platform = self._farm('Platform', is_platform=True)
+        # Only the super admin may be active there; the backfill ignores is_active, so only the
+        # exemption keeps this farm out.
+        self._owner(platform, 'platform_owner', '+254700000107', active=False)
+        db.session.commit()
+
+        dry = self._run()
+        self.assertIn('with no trial grant: 3', dry)
+        self.assertIn('grant to write: 2', dry)
+        self.assertIn('counted from today (no verification record): 1', dry)
+        self.assertIn('not verified (stays NOT_STARTED until it is): 1', dry)
+        self.assertIn('Dry run', dry)
+        self.assertEqual(SubscriptionLedgerEntry.query.filter_by(kind=LedgerKind.TRIAL_GRANT).count(), 1)
+        self.assertEqual(self._audits('SUBSCRIPTION_TRIAL_BACKFILLED'), [])
+        for secret in ('+2547', 'Proven', 'proven'):   # counts only: no phone, farm or name
+            self.assertNotIn(secret, dry)
+
+        applied = self._run('--apply')
+        self.assertIn('grant written: 2', applied)
+        proven_grant, other_grant = self._grant(proven), self._grant(no_record)
+        self.assertEqual((proven_grant.days, to_farm_date(proven_grant.effective_at)), (30, self.verified_day))
+        self.assertEqual(to_farm_date(other_grant.effective_at), farm_today())
+        self.assertEqual(self._grant(granted).id, existing.id)
+        for skipped in (unverified, before_launch, demo, platform, self.tenant):
+            self.assertIsNone(self._grant(skipped), skipped.name)
+        self.assertEqual(len(self._audits('SUBSCRIPTION_TRIAL_BACKFILLED')), 2)
+        self.assertEqual(subscription_service.compute_state(db.session.get(Tenant, proven.id)).status, 'TRIAL')
+
+        again = self._run('--apply')
+        self.assertIn('with no trial grant: 1', again)   # only the unverified farm is left
+        self.assertIn('grant written: 0', again)
+        self.assertEqual(SubscriptionLedgerEntry.query.filter_by(kind=LedgerKind.TRIAL_GRANT).count(), 3)
+        self.assertEqual(len(self._audits('SUBSCRIPTION_TRIAL_BACKFILLED')), 2)
+
+    def test_refused_without_a_launch_date(self):
+        self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = None
+        result = self.app.test_cli_runner().invoke(args=['subscription', 'backfill-trials', '--apply'])
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn('SUBSCRIPTION_LAUNCH_DATE is not set', result.output)
+
+    def _audits(self, action):
+        return AuditLog.query.filter_by(action=action).all()

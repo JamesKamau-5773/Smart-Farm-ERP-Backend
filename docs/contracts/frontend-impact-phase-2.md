@@ -39,7 +39,7 @@ The farm (tenant) is billed, so every member of a farm sees the same object.
 
 | Field | Meaning |
 |---|---|
-| `status` | `TRIAL`, `ACTIVE`, `GRACE`, `READ_ONLY` (or `EXEMPT`). Computed live on each request: no refresh job, and it changes at farm midnight (Africa/Nairobi). |
+| `status` | `TRIAL`, `ACTIVE`, `GRACE`, `READ_ONLY`, `NOT_STARTED` (Phase 2b, below) (or `EXEMPT`). Computed live on each request: no refresh job, and it changes at farm midnight (Africa/Nairobi). |
 | `tier` | `SMALL` (1–10 active cows), `MEDIUM` (11–30), `LARGE` (31+). It only sets the price; every tier has every feature, and there are no plan limits. |
 | `active_cows` | The count the tier was set from. |
 | `trial_ends_at` | The end of the trial (23:59:59 farm time on its last day, as UTC). `null` when the farm got no trial (the owner's phone already had one). |
@@ -97,3 +97,74 @@ work. Nothing to change in the app.
 
 Payment from the app, reminders (days 7, 3 and 1, in-app and email), price-change notices, and an
 admin screen for subscriptions come in later phases.
+
+# Phase 2b
+
+## B1. The trial starts when the owner's phone is verified
+
+No sign-up writes a trial any more. A farm created on or after the launch day starts its trial on
+the farm day its owner (the account that signed up) verifies their phone by WhatsApp, through the
+existing flow (`POST /api/auth/phone/verification`, then the `VERIFY-…` message). Farms created
+before the launch keep the trial from the launch day. Nothing changes before
+`SUBSCRIPTION_LAUNCH_DATE` is set (`subscription: null`).
+
+**Sign-up screens: no change.** Register and Google sign-up return the same bodies as before.
+Google sign-up still returns `auth_state: PHONE_VERIFICATION_REQUIRED` and its `phone_verification`
+object; password sign-up still returns `auth_state: ACTIVE`.
+
+What the frontend sees until the owner verifies (only once subscriptions have started):
+
+- `subscription.status` is the new value **`NOT_STARTED`**. `trial_ends_at`, `period_ends_at`,
+  `grace_ends_at`, `read_only_since` and `days_left` are `null`; `tier`, prices and `is_founding`
+  are filled in.
+- Every write is refused with **`403 SUBSCRIPTION_NOT_STARTED`**, for every role, staff included
+  (the same allowlist as `SUBSCRIPTION_READ_ONLY`: sign-in, profile, password, phone and email
+  verification still work):
+  ```json
+  { "code": "SUBSCRIPTION_NOT_STARTED",
+    "error": "This farm's trial starts when the owner verifies their phone number; until then records cannot be changed.",
+    "details": { "status": "NOT_STARTED" } }
+  ```
+  Like `402`, it is refused before idempotency: keep a queued write and its key.
+- Write actions are missing from `capabilities`, as in `READ_ONLY`.
+- The WhatsApp bot answers farm writes with "the trial starts when the owner verifies their phone",
+  in English and Kiswahili.
+
+To do in the app: English and Kiswahili text for `SUBSCRIPTION_NOT_STARTED`, and a `NOT_STARTED`
+state in the subscription banner that sends the owner to verify their phone (the existing
+`/verify-phone` screen; `account_flags.phone_verified` is `false`). A password owner is not gated
+by `auth_state`, so this banner is how they learn to verify.
+
+Once verified, the status is `TRIAL` (30 days from that day; 60 for a founding farm), or
+`READ_ONLY` straight away when that phone already had a trial on another farm (Phase 2 rule).
+
+## B2. The demo never asks for a phone
+
+A demo session is never refused with `PHONE_VERIFICATION_REQUIRED` or `SUBSCRIPTION_NOT_STARTED`
+(its subscription is `EXEMPT`), and its `auth_state` is `ACTIVE`. Its `account_flags` now say
+`needs_phone: false` and `phone_verified: null` (the demo account has no phone, and the question
+does not apply). Before, `needs_phone` was `true`.
+
+**Frontend fix needed:** `getPhonePrompt` (`src/lib/authState.js`) returns `'add'` when
+`!user.phone_number`, whatever the flags say, so `PhoneVerificationBanner` (in `DashboardLayout`)
+still shows "add your phone" on the demo, whose `phone_number` is `null`. Skip the prompt when
+`is_demo` is true, or rely on `needs_phone` alone.
+
+## B3. `assignable_staff_roles` in the session (BR-044)
+
+`GET /api/auth/me` and every answer that starts a session now send `assignable_staff_roles`: the
+roles this user may give a staff member's login (staff onboarding, staff invites), sorted. `[]` when
+the user may not onboard staff (no `staff.onboard`). The backend checks the same list at those
+routes and refuses any other role with `400 MEMBER_ROLE_NOT_ASSIGNABLE`.
+
+| Who | `assignable_staff_roles` |
+|---|---|
+| Single-farm FARMER, ADMIN | `FARM_ADMIN`, `FARM_HAND`, `FARM_MANAGER`, `FARM_SUPERVISOR`, `VETERINARY_DOCTOR` |
+| FARM_ADMIN | `FARM_HAND`, `FARM_MANAGER`, `FARM_SUPERVISOR`, `VETERINARY_DOCTOR` |
+| Cooperative member FARMER (onboards staff, cannot invite members) | `FARM_HAND`, `FARM_MANAGER`, `FARM_SUPERVISOR`, `VETERINARY_DOCTOR` |
+| Anyone without `staff.onboard` | `[]` |
+
+**Can do now:** offer the staff login role choices from `assignable_staff_roles` and drop the
+`role_page_defaults`-minus-FARMER rule (marked `TODO(BR-044)`). The values are the same as that
+rule gives today, so nothing on screen changes. Keep using `role_page_defaults` for each role's
+default pages.

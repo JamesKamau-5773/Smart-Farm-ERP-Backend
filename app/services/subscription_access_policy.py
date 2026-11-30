@@ -6,8 +6,9 @@ write succeeds when it is retried after renewal. Endpoints never check the subsc
 themselves.
 
 While the session's farm is READ_ONLY (app/services/subscription_service.py) every request with a
-write method is refused with 402 ``SUBSCRIPTION_READ_ONLY``, for every role, staff included,
-except the endpoints below. Reads (every GET, exports included) always pass. tests/
+write method is refused with 402 ``SUBSCRIPTION_READ_ONLY``, and while it is NOT_STARTED (the
+owner's phone is not verified yet) with 403 ``SUBSCRIPTION_NOT_STARTED``, for every role, staff
+included, except the endpoints below. The demo and the platform are exempt. Reads (every GET, exports included) always pass. tests/
 test_subscription_gate.py sends every write route in the app and fails when one is neither
 refused nor listed here.
 """

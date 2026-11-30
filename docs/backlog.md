@@ -128,15 +128,12 @@ renewal after the change; the effective-dated table and the amounts stored per e
 support this). Needs a stored language per user. That also lets the WhatsApp bot answer in one
 language instead of sending English and Kiswahili together.
 
-## Trial phone check for Google sign-ups
+## tenants.owner_user_id: explicit owner, set at sign-up, changed only by transfer
 
-A Google sign-up creates its workspace before the owner has a phone, so its trial grant has no
-phone hash and the one-trial-per-phone rule can't see it. Decide whether verifying the phone later
-checks it (and what happens to a trial already running).
-
-## BR-044: assignable staff roles in the session
-
-Send assignable_staff_roles in the session (the roles this user may give a staff login), so the
-frontend stops deriving it from role_page_defaults. Until then the staff login forms offer the keys
-of `role_page_defaults` without FARMER (frontend, marked `TODO(BR-044)`). The backend already
-computes it (`staff_roles_assignable_by` in app/services/access_policy.py).
+The workspace owner is derived as the first account created in the tenant (lowest users.id;
+`tenant_owner_id` in app/services/subscription_service.py), which decides whose phone
+verification starts the trial. Store it instead: a nullable `tenants.owner_user_id` (add-only
+migration), set by sign-up and cooperative creation, filled from the first account for existing
+farms, and changed only by an explicit ownership transfer. Needed once owners can be deactivated
+or replaced: today a deactivated first account that never verified leaves its farm NOT_STARTED.
+Owner by role is not an alternative: FARMER and ADMIN are not unique in a tenant.

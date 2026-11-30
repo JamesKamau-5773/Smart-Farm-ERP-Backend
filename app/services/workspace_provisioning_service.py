@@ -8,7 +8,6 @@ from app import db
 from app.models.farm import Farm
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.services import subscription_service
 
 
 @dataclass(frozen=True)
@@ -29,7 +28,8 @@ class WorkspaceRequest:
 class WorkspaceProvisioningService:
     @staticmethod
     def create(request: WorkspaceRequest) -> Tuple[User, Tenant, Farm]:
-        """Adds the records to the session and flushes; the caller commits."""
+        """Adds the records to the session and flushes; the caller commits. No trial grant yet:
+        it is written when the owner's phone is verified (subscription_service)."""
         tenant = Tenant(name=request.tenant_name, tenant_type=request.tenant_type)
         db.session.add(tenant)
         db.session.flush()
@@ -55,5 +55,4 @@ class WorkspaceProvisioningService:
             user.set_unusable_password()
         db.session.add(user)
         db.session.flush()
-        subscription_service.grant_trial(tenant, request.phone_number)
         return user, tenant, farm

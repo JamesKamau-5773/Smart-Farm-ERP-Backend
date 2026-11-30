@@ -7,6 +7,7 @@ audit row carries no personal data (ids, amounts, the reference and the operator
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import List, Optional
@@ -201,3 +202,77 @@ def status_lines(tenant: Tenant) -> List[str]:
             f'{" - " + entry.reason if entry.reason else ""}'
         )
     return lines
+
+
+# -- backfill-trials ----------------------------------------------------------------------------
+
+TRIAL_BACKFILL_AUDIT_ACTION = 'SUBSCRIPTION_TRIAL_BACKFILLED'
+
+
+class BackfillRefused(Exception):
+    pass
+
+
+@dataclass
+class TrialBackfill:
+    """Counts only: no farm, phone or name."""
+    launch: date
+    without_grant: int = 0          # farms created on or after the launch with no trial grant
+    granted: int = 0                # grants written (or, in a dry run, that would be)
+    granted_no_trial: int = 0       # ... of which 0 days: the phone already had a trial elsewhere
+    counted_from_today: int = 0     # ... of which no verification record: counted from today
+    owner_not_verified: int = 0     # skipped: the owner's phone is not verified (stays NOT_STARTED)
+
+
+def backfill_trials(*, apply: bool) -> TrialBackfill:
+    """Writes the trial grant of every farm created on or after the launch whose owner's phone is
+    verified but which has none (for example when the launch date was set to a past day after the
+    owner had verified). Uses the same function as verification, counting from the farm day the
+    phone was verified. Idempotent: a farm that has a grant is never touched. Without ``apply``
+    everything is rolled back."""
+    from app.models.user import User
+    from app.services.phone_verification_service import PhoneVerificationService
+
+    launch = subscriptions.launch_date()
+    if launch is None:
+        raise BackfillRefused('SUBSCRIPTION_LAUNCH_DATE is not set: every farm counts as created before '
+                              'the launch and needs no grant. Nothing was changed.')
+    has_grant = db.session.query(SubscriptionLedgerEntry.id).filter(
+        SubscriptionLedgerEntry.tenant_id == Tenant.id, SubscriptionLedgerEntry.kind == LedgerKind.TRIAL_GRANT,
+    ).exists()
+    farms = Tenant.query.filter(
+        subscriptions._exempt_filter(),
+        Tenant.created_at >= farm_day_bounds(launch)[0],
+        ~has_grant,
+    ).order_by(Tenant.id).all()
+
+    result = TrialBackfill(launch=launch, without_grant=len(farms))
+    try:
+        for tenant in farms:
+            owner_id = subscriptions.tenant_owner_id(tenant.id)
+            owner = db.session.get(User, owner_id) if owner_id else None
+            if owner is None or not owner.phone_verified or not owner.phone_number:
+                result.owner_not_verified += 1
+                continue
+            verified_at = PhoneVerificationService.verified_at(owner)
+            entry = subscriptions.grant_trial_on_phone_verified(owner, verified_at=verified_at)
+            if entry is None:
+                continue
+            result.granted += 1
+            result.granted_no_trial += entry.days == 0
+            result.counted_from_today += verified_at is None
+            record_audit(
+                user_id=None, action=TRIAL_BACKFILL_AUDIT_ACTION, entity_type='Tenant', entity_id=tenant.id,
+                old_value=None, new_value={
+                    'entry_id': entry.id, 'kind': entry.kind, 'days': entry.days,
+                    'counts_from': to_farm_date(entry.effective_at).isoformat(), **_cli_actor(),
+                }, ip_address=None,
+            )
+        if apply:
+            db.session.commit()
+        else:
+            db.session.rollback()
+    except Exception:
+        db.session.rollback()
+        raise
+    return result

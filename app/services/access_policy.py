@@ -11,7 +11,7 @@ A request passes three layers, mirrored by ``allows()``:
    explicit grant of ``Action.grant_page`` by the farm owner; or, for ``inherit=False`` actions,
    exactly the listed roles; then ``Action.condition`` (a farm-level fact, such as the tenant type);
 3. farm-wide rules for write actions (``FARM_RULES``): the read-only demo, and a farm whose
-   subscription is READ_ONLY (app/services/subscription_service.py).
+   subscription is READ_ONLY or NOT_STARTED (app/services/subscription_service.py).
 
 Roles and page access are read live from the database, never from token claims.
 """
@@ -278,7 +278,7 @@ def _subscription_allows_writes(action: Action, user) -> bool:
         return True
     from app.services import subscription_service
 
-    return not subscription_service.is_read_only(getattr(user, 'tenant', None))
+    return not subscription_service.refuses_writes(getattr(user, 'tenant', None))
 
 
 # Each rule answers whether `user` may take `action` at farm level.

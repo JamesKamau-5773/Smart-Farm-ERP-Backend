@@ -11,6 +11,7 @@ from app.services import subscription_service
 from app.services import whatsapp_message_service as messages
 from app.services.audit_service import record_audit
 from app.services.production_service import ProductionService
+from app.services.subscription_status import Status
 
 
 class CommandId:
@@ -53,6 +54,12 @@ SUBSCRIPTION_READ_ONLY_REPLY = (
     "Usajili wa shamba hili umeisha: bado unaweza kuona rekodi lakini huwezi kuzibadilisha. "
     "Lipia upya ili uendelee kurekodi."
 )
+SUBSCRIPTION_NOT_STARTED_REPLY = (
+    "This farm's trial starts when the owner verifies their phone number in the app. "
+    "Until then you can view records but not change them.\n"
+    "Kipindi cha majaribio cha shamba hili kitaanza mmiliki atakapothibitisha nambari yake ya simu "
+    "kwenye programu. Hadi wakati huo unaweza kuona rekodi lakini huwezi kuzibadilisha."
+)
 
 
 def extract_command_id(message: dict) -> str:
@@ -90,9 +97,12 @@ def route_command(session, message: dict) -> dict:
         ChatSessionRepository.reset(session)
         return messages.build_main_menu_message()
 
-    if _is_write(session, command_id) and subscription_service.is_read_only(db.session.get(Tenant, session.tenant_id)):
-        ChatSessionRepository.reset(session)
-        return messages.build_text_message(SUBSCRIPTION_READ_ONLY_REPLY)
+    if _is_write(session, command_id):
+        state = subscription_service.state_for(db.session.get(Tenant, session.tenant_id))
+        if state is not None and state.refuses_writes:
+            ChatSessionRepository.reset(session)
+            reply = SUBSCRIPTION_NOT_STARTED_REPLY if state.status == Status.NOT_STARTED else SUBSCRIPTION_READ_ONLY_REPLY
+            return messages.build_text_message(reply)
 
     handler = _STEP_HANDLERS.get(session.current_step, _handle_main_menu)
     return handler(session, user, command_id, message)

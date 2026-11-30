@@ -15,6 +15,7 @@ from app.repositories.user_repo import UserRepository
 from app.services import auth_message_templates as templates
 from app.services.email_sender import dispatch_email, email_delivery_enabled
 from app.services.password_reset_link_service import PasswordResetLinkService
+from app.services.phone_verification_service import PhoneVerificationService
 from app.services.verification_challenge_service import CodeMatchStatus, VerificationChallengeService
 from app.utils.auth_errors import AuthError, invalid_phone_error
 from app.utils.phone import InvalidPhoneNumber, to_e164
@@ -118,8 +119,8 @@ class PasswordRecoveryService:
         challenge = match.challenge
         user = challenge.user
         VerificationChallengeService.consume(challenge)
-        if user.phone_number == sender:
-            user.phone_verified = True
+        if user.phone_number == sender and not user.phone_verified:
+            PhoneVerificationService.mark_verified(user)
         link = PasswordResetLinkService.issue(user, channel=RecoveryChannel.WHATSAPP, target=sender)
         db.session.commit()
         return templates.whatsapp_reset_link_reply(link.url, int(VerificationChallengeService.ttl().total_seconds()))

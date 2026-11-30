@@ -272,6 +272,27 @@ def refund_note(farm, amount, reference, reason, dry_run):
     _run_ledger_plan(plan_refund_note(_farm(farm), amount_kes=amount, reference=reference, reason=reason), dry_run)
 
 
+@subscription_cli.command('backfill-trials')
+@click.option('--apply', 'apply', is_flag=True, help='Write the grants. Without it, a dry run: nothing is written.')
+def backfill_trials(apply):
+    """Write the missing trial grant of farms created on or after the launch whose owner's phone is
+    verified (counted from the day it was verified). Idempotent; prints counts only."""
+    from app.services.subscription_admin_service import BackfillRefused, backfill_trials as run
+
+    try:
+        result = run(apply=apply)
+    except BackfillRefused as error:
+        raise click.ClickException(str(error)) from None
+    click.echo(f'Farms created on or after the launch ({result.launch.isoformat()}) with no trial grant: '
+               f'{result.without_grant}')
+    click.echo(f"  owner's phone verified, grant {'written' if apply else 'to write'}: {result.granted}")
+    click.echo(f'    of which 0 days (the phone already had a trial): {result.granted_no_trial}')
+    click.echo(f'    of which counted from today (no verification record): {result.counted_from_today}')
+    click.echo(f"  owner's phone not verified (stays NOT_STARTED until it is): {result.owner_not_verified}")
+    click.echo('Grants written, with an audit entry each.' if apply
+               else 'Dry run: nothing was written. Run again with --apply to write.')
+
+
 jobs_cli = AppGroup('jobs', help='Scheduled jobs (Render Cron Jobs run `flask jobs run <name>`).')
 
 
