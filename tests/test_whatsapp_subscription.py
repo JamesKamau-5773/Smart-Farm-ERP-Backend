@@ -10,7 +10,7 @@ from app.models.messaging import ChatFlow, ChatSession, ChatStep
 from app.models.subscription import LedgerKind, SubscriptionLedgerEntry
 from app.models.supply import MilkLog
 from app.models.user import Role
-from app.services.whatsapp_command_router import SUBSCRIPTION_READ_ONLY_REPLY
+from app.services.whatsapp_command_router import SUBSCRIPTION_NOT_STARTED_REPLY, SUBSCRIPTION_READ_ONLY_REPLY
 from app.utils.clock import farm_today
 from tests.factories import make_cow
 from tests.base import BaseTestCase
@@ -78,3 +78,13 @@ class WhatsAppReadOnlyTestCase(BaseTestCase):
         self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = None
         self._send('log_milk', 'm-40')
         self.assertNotEqual(self._reply_text(mock_send), SUBSCRIPTION_READ_ONLY_REPLY)
+
+    @mock.patch(SEND)
+    def test_a_farm_whose_trial_has_not_started_is_refused_in_both_languages(self, mock_send):
+        SubscriptionLedgerEntry.query.filter_by(tenant_id=self.tenant_id).delete()   # owner not verified yet
+        db.session.commit()
+        self._send('log_milk', 'm-50')
+        reply = self._reply_text(mock_send)
+        self.assertEqual(reply, SUBSCRIPTION_NOT_STARTED_REPLY)
+        self.assertIn('verifies', reply)
+        self.assertIn('thibitisha', reply)

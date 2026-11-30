@@ -12,7 +12,6 @@ from app import db
 from app.models.farm import Farm
 from app.models.tenant import Tenant
 from app.models.user import Role, User
-from app.services import subscription_service
 from app.services.audit_service import record_audit
 from app.services.auth_service import AuthService
 from app.services.account_invitation_service import AccountInvitationService
@@ -119,7 +118,7 @@ class CooperativeService:
             admin_user.set_password(admin_password)
             db.session.add(admin_user)
             db.session.flush()
-            subscription_service.grant_trial(tenant, admin_phone or None)
+            # The trial is granted when the admin (the owner) verifies their phone.
             record_audit(
                 user_id=actor_id, action='COOPERATIVE_CREATED', entity_type='Tenant', entity_id=tenant.id,
                 old_value=None,

@@ -17,6 +17,9 @@ class SubscriptionCliTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = farm_today() - timedelta(days=1)
+        # Created before the launch: the derived trial, with no grant row.
+        self.tenant.created_at = self.tenant.created_at - timedelta(days=2)
+        db.session.commit()
         self.farm_id = f'tenant_{self.tenant_id}'
 
     def _cli(self, *args, input='y\n'):

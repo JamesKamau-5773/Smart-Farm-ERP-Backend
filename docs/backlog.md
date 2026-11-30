@@ -128,12 +128,6 @@ renewal after the change; the effective-dated table and the amounts stored per e
 support this). Needs a stored language per user. That also lets the WhatsApp bot answer in one
 language instead of sending English and Kiswahili together.
 
-## Trial phone check for Google sign-ups
-
-A Google sign-up creates its workspace before the owner has a phone, so its trial grant has no
-phone hash and the one-trial-per-phone rule can't see it. Decide whether verifying the phone later
-checks it (and what happens to a trial already running).
-
 ## BR-044: assignable staff roles in the session
 
 Send assignable_staff_roles in the session (the roles this user may give a staff login), so the

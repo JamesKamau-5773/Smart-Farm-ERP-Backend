@@ -154,5 +154,6 @@ Every error response has this shape:
 | Code | Status | When |
 |---|---|---|
 | `SUBSCRIPTION_READ_ONLY` | 402 | The trial or paid period and its grace have ended: the farm can sign in, view and export, and change only its own profile and password (`details`: `status`, `read_only_since`). Every role, staff included. |
+| `SUBSCRIPTION_NOT_STARTED` | 403 | The farm's trial has not started: it starts when the owner verifies their phone. Until then the farm can sign in and view, and change only its own profile, password and phone (`details`: `status`). Every role, staff included; never the demo. |
 | `SUBSCRIPTION_GRACE` | — | **Reserved, not returned yet.** Informational: the period has ended and the farm is in its grace period (not an error status). |
 | `MPESA_NOT_CONFIGURED` | 503 | **Reserved, not returned yet.** M-Pesa payments are not configured on this server. |

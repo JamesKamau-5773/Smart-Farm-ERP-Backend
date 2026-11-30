@@ -14,6 +14,7 @@ from app.models.user import User
 from app.repositories.user_repo import UserRepository
 from app.repositories.verification_challenge_repo import VerificationChallengeRepository
 from app.services import auth_message_templates as templates
+from app.services import subscription_service
 from app.services.audit_service import record_audit
 from app.services.verification_challenge_service import CodeMatchStatus, VerificationChallengeService
 from app.utils.auth_errors import AuthError, invalid_phone_error
@@ -88,10 +89,17 @@ class PhoneVerificationService:
             PhoneVerificationService._reclaim(holder, sender, new_owner=user)
 
         user.phone_number = sender
-        user.phone_verified = True
+        PhoneVerificationService.mark_verified(user)
         VerificationChallengeService.consume(challenge)
         db.session.commit()
         return templates.WHATSAPP_PHONE_VERIFIED
+
+    @staticmethod
+    def mark_verified(user: User) -> None:
+        """Records that ``user`` holds their phone_number (the caller commits). The owner's
+        verification starts the farm's trial (rule 1, app/services/subscription_service.py)."""
+        user.phone_verified = True
+        subscription_service.grant_trial_on_phone_verified(user)
 
     @staticmethod
     def _resolve_target(user: User, raw_phone: Optional[str]) -> str:

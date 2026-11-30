@@ -18,8 +18,10 @@ class AuthState:
 class AccountStateService:
     @staticmethod
     def requires_phone_verification(user: User, auth_method: str) -> bool:
-        # Only social sign-ins are gated; password users get the needs_phone nudge.
-        return auth_method == AuthMethod.GOOGLE and not user.phone_verified
+        # Only social sign-ins are gated; password users get the needs_phone nudge. The demo never.
+        from app.services.demo_account import DemoAccount
+
+        return auth_method == AuthMethod.GOOGLE and not user.phone_verified and not DemoAccount.is_demo_user(user)
 
     @staticmethod
     def auth_state(user: User, auth_method: str) -> str:
@@ -31,9 +33,14 @@ class AccountStateService:
 
     @staticmethod
     def account_flags(user: User) -> dict:
+        from app.services.demo_account import DemoAccount
+
+        # The demo account has no phone and is never asked for one: needs_phone false and
+        # phone_verified null ("does not apply"), so no add- or verify-phone prompt shows.
+        is_demo = DemoAccount.is_demo_user(user)
         return {
-            'needs_phone': user.needs_phone,
-            'phone_verified': bool(user.phone_verified),
+            'needs_phone': False if is_demo else user.needs_phone,
+            'phone_verified': None if is_demo else bool(user.phone_verified),
             'email_verified': bool(user.email_verified),
             'has_password': bool(user.has_password),
             'linked_providers': SocialAccountRepository.providers_for_user(user.id) if user.id else [],

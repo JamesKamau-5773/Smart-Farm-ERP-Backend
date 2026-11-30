@@ -187,12 +187,20 @@ def enforce_subscription_read_only():
 
     from app.models.tenant import Tenant
     from app.services import subscription_service
+    from app.services.subscription_status import Status
 
     tenant_id = current_tenant_id()
     tenant = db.session.get(Tenant, tenant_id) if tenant_id is not None else None
     state = subscription_service.state_for(tenant)
-    if state is None or not state.is_read_only:
+    if state is None or not state.refuses_writes:
         return None
+    if state.status == Status.NOT_STARTED:
+        return error_response(
+            ErrorCode.SUBSCRIPTION_NOT_STARTED,
+            "This farm's trial starts when the owner verifies their phone number; until then records cannot be changed.",
+            status=403,
+            details={'status': state.status},
+        )
     return error_response(
         ErrorCode.SUBSCRIPTION_READ_ONLY,
         'The subscription has ended: this farm can view and export its records but not change them.',

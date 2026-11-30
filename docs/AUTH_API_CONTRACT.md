@@ -100,7 +100,7 @@ Informational. Use it for banners and nudges.
 | Field | Meaning |
 |---|---|
 | `needs_phone` | The account has no phone. This affects older accounts and accounts whose number was flagged during migration. **Login still works.** Show a "please add your phone" banner. |
-| `phone_verified` | The phone was confirmed through WhatsApp. |
+| `phone_verified` | The phone was confirmed through WhatsApp. `null` for the demo account, which has no phone and is never asked for one (`needs_phone` is `false` there too). |
 | `email_verified` | The email was confirmed through a link. Email reset and Google auto-linking need this. |
 | `has_password` | `false` for accounts created through Google until the user sets a password. Hide "change password" and prefer "set password" via forgot-password. |
 | `linked_providers` | Social providers linked to the account. |
