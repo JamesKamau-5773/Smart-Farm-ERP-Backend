@@ -1,8 +1,10 @@
 """The demo farm's milk, sales, deliveries, payments and receipts are internally consistent and
 recorded the way the app records them today (charged sales, allocated payments)."""
 from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal
 
+import time_machine
 from sqlalchemy import func
 
 from app import db
@@ -13,7 +15,8 @@ from app.models.finance import (
 from app.models.supply import MilkDisposition, MilkLog
 from app.services.buyer_service import BuyerService
 from app.services.demo_account import DemoAccount
-from app.utils.clock import farm_today, to_farm_date
+from app.services.demo_seed_service import DemoSeedService
+from app.utils.clock import farm_timezone, farm_today, to_farm_date
 from tests.test_demo_account import DemoTestCase
 
 CENT = Decimal('0.01')
@@ -68,17 +71,44 @@ class DemoAccountingTests(DemoTestCase):
             self.assertAlmostEqual(listed[name]['current_balance'], float(charged - paid), places=2)
             self.assertGreater(charged - paid, 0, name)
 
+    # Farm wall-clock moments (FARM_TIMEZONE) -> hotel sales expected in that ISO week. The hotel buys on
+    # Wednesdays and Saturdays, so on a Monday its open week has no sales yet. 01:30 on the farm is still
+    # the previous day in UTC, so "this week" must come from the farm day.
+    PAYMENT_PATTERN_DAYS = {
+        'Monday, no hotel sale yet this week': (datetime(2026, 11, 30, 1, 30), 0),
+        'Wednesday, a hotel sale today': (datetime(2026, 12, 2, 1, 30), 1),
+    }
+
     def test_payment_pattern(self):
-        today = farm_today()
-        coop = self.buyers['Kaptembwo Dairy Cooperative']
-        for sale in SalesLedger.query.filter_by(tenant_id=self.t, buyer_id=coop.id):
+        for label, (wall_clock, hotel_sales_this_week) in self.PAYMENT_PATTERN_DAYS.items():
+            moment = wall_clock.replace(tzinfo=farm_timezone())
+            with self.subTest(label), time_machine.travel(moment, tick=False):
+                DemoSeedService.seed()
+                self.assertEqual(farm_today(), wall_clock.date())
+                self._assert_payment_pattern(farm_today(), hotel_sales_this_week)
+
+    def _assert_payment_pattern(self, today, hotel_sales_this_week):
+        """The cooperative owes only this month; the hotel owes only this ISO week, and its latest weekly
+        payment left exactly one earlier sale part-paid."""
+        tenant_id = DemoAccount.tenant().id  # the seed above rebuilt the demo workspace
+        buyers = {b.name: b for b in Buyer.query.filter_by(tenant_id=tenant_id)}
+        coop = buyers['Kaptembwo Dairy Cooperative']
+        for sale in SalesLedger.query.filter_by(tenant_id=tenant_id, buyer_id=coop.id):
             this_month = (sale.date.year, sale.date.month) == (today.year, today.month)
             self.assertEqual(sale.payment_status, PaymentStatus.UNPAID if this_month else PaymentStatus.PAID, sale.date)
-        hotel = self.buyers['Menengai Hills Hotel']
-        statuses = [s.payment_status for s in SalesLedger.query.filter_by(tenant_id=self.t, buyer_id=hotel.id)]
+
+        hotel = buyers['Menengai Hills Hotel']
+        this_week = tuple(today.isocalendar()[:2])
+        open_sales, earlier = [], []
+        for sale in SalesLedger.query.filter_by(tenant_id=tenant_id, buyer_id=hotel.id):
+            (open_sales if tuple(sale.date.isocalendar()[:2]) == this_week else earlier).append(sale)
+        self.assertEqual(len(open_sales), hotel_sales_this_week)
+        for sale in open_sales:
+            self.assertEqual(sale.payment_status, PaymentStatus.UNPAID, sale.date)
+        statuses = [sale.payment_status for sale in earlier]
         self.assertEqual(statuses.count(PaymentStatus.PARTIALLY_PAID), 1)
         self.assertIn(PaymentStatus.PAID, statuses)
-        self.assertIn(PaymentStatus.UNPAID, statuses)
+        self.assertNotIn(PaymentStatus.UNPAID, statuses)
 
     def test_customer_balances_are_deliveries_minus_payments(self):
         for customer in Customer.query.filter_by(tenant_id=self.t):
