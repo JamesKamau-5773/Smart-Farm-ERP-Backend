@@ -127,3 +127,13 @@ language; notices before a price change takes effect (a farm keeps its price unt
 renewal after the change; the effective-dated table and the amounts stored per entry already
 support this). Needs a stored language per user. That also lets the WhatsApp bot answer in one
 language instead of sending English and Kiswahili together.
+
+## tenants.owner_user_id: explicit owner, set at sign-up, changed only by transfer
+
+The workspace owner is derived as the first account created in the tenant (lowest users.id;
+`tenant_owner_id` in app/services/subscription_service.py), which decides whose phone
+verification starts the trial. Store it instead: a nullable `tenants.owner_user_id` (add-only
+migration), set by sign-up and cooperative creation, filled from the first account for existing
+farms, and changed only by an explicit ownership transfer. Needed once owners can be deactivated
+or replaced: today a deactivated first account that never verified leaves its farm NOT_STARTED.
+Owner by role is not an alternative: FARMER and ADMIN are not unique in a tenant.

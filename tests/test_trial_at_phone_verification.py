@@ -9,14 +9,16 @@ from itertools import count
 from unittest import mock
 
 from app import db
+from app.models.idempotency import IdempotencyRecord
 from app.models.subscription import LedgerKind, SubscriptionLedgerEntry
+from app.models.supply import InventoryItem
 from app.models.tenant import Tenant
 from app.models.user import Role, User
 from app.services import subscription_service
 from app.services.demo_account import DemoAccount
 from app.services.demo_seed_service import DemoSeedService
 from app.services.google_identity_provider import GoogleIdentity
-from app.utils.clock import farm_today, to_farm_date
+from app.utils.clock import farm_day_last_second, farm_today, to_farm_date, utc_now
 from tests.auth_helpers import AuthFlowMixin
 from tests.base import BaseTestCase
 
@@ -31,8 +33,9 @@ def _bearer(token):
     return {'Authorization': f'Bearer {token}'}
 
 
-@mock.patch('app.services.whatsapp_message_service.send_message')
-class TrialAtPhoneVerificationTestCase(AuthFlowMixin, BaseTestCase):
+class _SignupFlow(AuthFlowMixin, BaseTestCase):
+    """Subscriptions started yesterday; helpers to sign up and verify. No tests of its own."""
+
     def setUp(self):
         super().setUp()
         self.configure_channels()
@@ -73,6 +76,10 @@ class TrialAtPhoneVerificationTestCase(AuthFlowMixin, BaseTestCase):
 
     def _status(self, headers):
         return self.client.get('/api/auth/me', headers=headers).get_json()['subscription']['status']
+
+
+@mock.patch('app.services.whatsapp_message_service.send_message')
+class TrialAtPhoneVerificationTestCase(_SignupFlow):
 
     # -- password sign-up ----------------------------------------------------------------------
 
@@ -179,6 +186,65 @@ class TrialAtPhoneVerificationTestCase(AuthFlowMixin, BaseTestCase):
         tenant.created_at = tenant.created_at - timedelta(days=1)
         db.session.commit()
         self.assertEqual(self._status(headers), 'TRIAL')
+
+
+@mock.patch('app.services.whatsapp_message_service.send_message')
+class TrialLengthAndQueuedWritesTestCase(_SignupFlow):
+    """End to end: the session shows the trial that verification starts (60 days for a founding
+    farm, 30 otherwise), and a write refused while NOT_STARTED is kept for after verification."""
+
+    @staticmethod
+    def _day_end(day):
+        return subscription_service.iso_instant(farm_day_last_second(day))
+
+    def _verified_owner_session(self):
+        body, _ = self._register()
+        headers = _bearer(body['access_token'])
+        self.assertEqual(body['subscription']['status'], 'NOT_STARTED')
+        self._verify(headers)
+        return headers
+
+    def test_a_founding_farm_gets_60_days_from_verification(self, _send):
+        # Created the day after the launch (inside the 60-day window) and among the first 100.
+        sub = self.client.get('/api/auth/me', headers=self._verified_owner_session()).get_json()['subscription']
+        self.assertEqual((sub['status'], sub['is_founding'], sub['days_left']), ('TRIAL', True, 60))
+        self.assertEqual(sub['trial_ends_at'], self._day_end(farm_today() + timedelta(days=59)))
+        self.assertEqual(sub['period_ends_at'], sub['trial_ends_at'])
+
+    def test_a_farm_created_after_the_founding_window_gets_30_days(self, _send):
+        # Created 60 days after the launch: past the founding window.
+        self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = farm_today() - timedelta(days=60)
+        sub = self.client.get('/api/auth/me', headers=self._verified_owner_session()).get_json()['subscription']
+        self.assertEqual((sub['status'], sub['is_founding'], sub['days_left']), ('TRIAL', False, 30))
+        self.assertEqual(sub['trial_ends_at'], self._day_end(farm_today() + timedelta(days=29)))
+
+    def test_a_farm_past_the_founding_cap_gets_30_days(self, _send):
+        # Created after the launch, inside the 60-day window, but 100 non-exempt farms came first.
+        earlier = utc_now() - timedelta(days=30)
+        db.session.add_all([Tenant(name=f'Earlier {n}', created_at=earlier) for n in range(100)])
+        db.session.commit()
+        sub = self.client.get('/api/auth/me', headers=self._verified_owner_session()).get_json()['subscription']
+        self.assertEqual((sub['status'], sub['is_founding'], sub['days_left']), ('TRIAL', False, 30))
+        self.assertEqual(sub['trial_ends_at'], self._day_end(farm_today() + timedelta(days=29)))
+
+    def test_a_refused_write_is_retried_with_its_key_after_verification_once(self, _send):
+        body, owner = self._register()
+        headers = {**_bearer(body['access_token']), 'Idempotency-Key': 'queued-item-1'}
+
+        refused = self.client.post('/api/inventory/items', json=INVENTORY_ITEM, headers=headers)
+        self.assertEqual((refused.status_code, refused.get_json()['code']), (403, 'SUBSCRIPTION_NOT_STARTED'))
+        self.assertEqual(IdempotencyRecord.query.count(), 0)   # the key was not used up
+
+        self._verify(_bearer(body['access_token']))
+
+        retried = self.client.post('/api/inventory/items', json=INVENTORY_ITEM, headers=headers)
+        self.assertEqual(retried.status_code, 201, retried.get_json())
+        self.assertEqual(retried.headers.get('Idempotency-Replayed'), 'false')
+        again = self.client.post('/api/inventory/items', json=INVENTORY_ITEM, headers=headers)
+        self.assertEqual(again.status_code, 201)
+        self.assertEqual(again.headers.get('Idempotency-Replayed'), 'true')
+        self.assertEqual(InventoryItem.query.filter_by(tenant_id=owner.tenant_id, name='Salt lick').count(), 1)
+        self.assertEqual(IdempotencyRecord.query.count(), 1)
 
 
 class DemoIsNeverPhoneGatedTestCase(BaseTestCase):
