@@ -5,8 +5,7 @@ from dataclasses import dataclass
 
 from flask import g
 
-from app.utils.api_errors import ApiError
-from app.utils.context import get_tenant_id_from_context
+from app.utils.context import require_tenant_id
 from app.utils.jwt_payload import parse_public_int_id
 
 
@@ -17,9 +16,7 @@ class FarmScope:
 
     @classmethod
     def from_request(cls) -> 'FarmScope':
-        tenant_id = get_tenant_id_from_context()
-        if not tenant_id:
-            raise ApiError('VALIDATION_ERROR', 'Tenant context is missing.', status=400)
+        tenant_id = require_tenant_id()
         farm_id = None
         raw_farm = getattr(g, 'farm_id', None)
         if raw_farm is not None:

@@ -12,7 +12,7 @@ class HerdAPITestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.auth_headers = self.get_auth_headers()
-        self.farmer_id = self.farmer.id
+        self.farmer_id = self.auth_user.id
 
     def test_soft_delete_cow_archives_record(self):
         """Test that 'deleting' a cow sets its is_active flag to False (soft delete)."""

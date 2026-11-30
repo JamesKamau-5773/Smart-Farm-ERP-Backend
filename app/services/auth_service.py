@@ -19,18 +19,19 @@ from app.services.session_service import AuthMethod, SessionService
 from app.services.workspace_provisioning_service import WorkspaceProvisioningService, WorkspaceRequest
 from app.utils.auth_errors import AuthError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.person_name import name_field, require_person_name
+from app.utils.user_display import name_for_user
+from app.services.session_payload import session_fields
 from app.utils.phone import InvalidPhoneNumber, phone_identifier, phone_username, to_e164, try_to_e164
 from app.utils.jwt_payload import (
     build_auth_payload,
     normalize_tenant_type,
     parse_public_int_id,
 )
-from app.services.page_access import normalize_page_access
+from app.services.page_access import stored_page_access
 from app.services.platform_account_service import NewSuperAdmin, PlatformAccountService, SuperAdminExists
 from app.services.platform_tenant import PlatformTenant
-
-def _error(code, message, status):
-    return jsonify({"code": code, "error": message}), status
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
 
 
 def _normalize_email(value):
@@ -164,7 +165,7 @@ class AuthService:
 
         payload = build_auth_payload(
             user_id=user.id,
-            name=(user.name or user.username),
+            name=name_for_user(user),
             username=user.username,
             phone_number=phone_number,
             role=user.role,
@@ -176,7 +177,7 @@ class AuthService:
             active_farm_pk=active_farm.id if active_farm else None,
             active_farm_name=active_farm.name if active_farm else None,
             available_farms=available_farms,
-            page_access=normalize_page_access(getattr(user, 'page_access', None), user.role),
+            page_access=stored_page_access(user),
         )
 
         additional_claims = dict(payload)
@@ -193,22 +194,26 @@ class AuthService:
         if on_issued is not None:
             on_issued(issued['jti'], datetime.fromtimestamp(issued['exp'], tz=timezone.utc))
 
-        # Response-only (not in the token): read live from the database.
-        payload.update(AccountStateService.describe(user, auth_method, jti=issued['jti']))
-        return access_token, payload
+        # The answer's body is the session fields, read live (the same as GET /api/auth/me);
+        # `sub` stays for older clients.
+        body = {'sub': payload['sub'], **session_fields(
+            user, tenant=tenant, active_farm=active_farm, farms=farms, auth_method=auth_method,
+            jti=issued['jti'], expires_at=datetime.fromtimestamp(issued['exp'], tz=timezone.utc),
+        )}
+        return access_token, body
 
     @staticmethod
     def start_session(user, *, farm_id=None, auth_method=AuthMethod.PASSWORD, expires_delta=None, on_issued=None):
         """Issue a session for an already-authenticated user: the access token in
         the JSON body and in the httpOnly cookie. Every sign-in route ends here."""
         if not user.is_active:
-            return _error("ACCOUNT_DISABLED", "Account is disabled. Contact Farm Administrator.", 403)
+            return error_response(ErrorCode.ACCOUNT_DISABLED, "Account is disabled. Contact Farm Administrator.", status=403)
 
         tenant, farms = AuthService._ensure_default_tenant_and_farm(user)
         try:
             active_farm = AuthService._pick_active_farm(tenant=tenant, farms=farms, requested_farm_id=farm_id)
         except ValueError as e:
-            return _error("INVALID_FARM", str(e), 400)
+            return error_response(ErrorCode.INVALID_FARM, str(e), status=400)
 
         expires_delta = AuthService._session_lifetime(user, expires_delta)
         try:
@@ -221,13 +226,12 @@ class AuthService:
                 expires_delta=expires_delta,
                 on_issued=on_issued,
             )
-        except ValueError as e:
-            return jsonify({"error": str(e)}), 500
+        except ValueError:
+            current_app.logger.exception('Could not build the session for user %s.', user.id)
+            return error_response(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE, status=500)
 
-        expires_at = datetime.fromtimestamp(decode_token(access_token)['exp'], tz=timezone.utc)
         response = jsonify({
             "access_token": access_token,
-            "session_expires_at": expires_at.isoformat().replace('+00:00', 'Z'),
             **payload,
         })
 
@@ -245,7 +249,7 @@ class AuthService:
         if user:
             return AuthService.start_session(user, farm_id=farm_id)
 
-        return _error("INVALID_CREDENTIALS", "Invalid username or password", 401)
+        return error_response(ErrorCode.INVALID_CREDENTIALS, "Invalid username or password", status=401)
 
     @staticmethod
     def update_profile(user, data, *, ip_address=None):
@@ -262,14 +266,12 @@ class AuthService:
             if len((data.get(field) or '').strip() if isinstance(data.get(field), str) else '') > limit
         }
         if too_long:
-            return jsonify({
-                "code": "VALIDATION_ERROR",
-                "error": "name is limited to 120 characters and farm_location to 150.",
-                "fields": too_long,
-            }), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "name is limited to 120 characters and farm_location to 150.", status=400, extra={'fields': too_long})
+        # Setting a name: a real one (BR-033). This is how an account with name_required sets it.
+        new_name = require_person_name(data.get('name'), 'name') if 'name' in data else None
         try:
-            if 'name' in data:
-                user.name = (data.get('name') or '').strip() or user.name
+            if new_name is not None:
+                user.name = new_name
             if 'farm_location' in data:
                 user.farm_location = (data.get('farm_location') or '').strip() or None
 
@@ -278,7 +280,7 @@ class AuthService:
                 normalized = to_e164(raw) if raw else None
                 if normalized != user.phone_number:
                     if normalized and UserRepository.get_by_phone(normalized):
-                        return _error("PHONE_IN_USE", "phone_number is already in use by another account", 409)
+                        return error_response(ErrorCode.PHONE_IN_USE, "phone_number is already in use by another account", status=409)
                     # Empty/null clears the number (disconnects the WhatsApp bot).
                     user.phone_number = normalized
                     user.phone_verified = False
@@ -288,7 +290,7 @@ class AuthService:
                 if normalized_email != user.email:
                     conflict = UserRepository.get_by_email_ci(normalized_email) if normalized_email else None
                     if conflict and conflict.id != user.id:
-                        return _error("EMAIL_IN_USE", "email is already in use by another account", 409)
+                        return error_response(ErrorCode.EMAIL_IN_USE, "email is already in use by another account", status=409)
                     user.email = normalized_email
                     user.email_verified = False
                     email_changed = bool(normalized_email)
@@ -296,16 +298,16 @@ class AuthService:
             db.session.commit()
         except InvalidPhoneNumber:
             db.session.rollback()
-            return _error("INVALID_PHONE", "phone_number must be a valid phone number.", 400)
+            return error_response(ErrorCode.INVALID_PHONE, "phone_number must be a valid phone number.", status=400)
         except AuthError as error:
             db.session.rollback()
             return error.to_response()
         except IntegrityError:
             db.session.rollback()
-            return _error("DUPLICATE_FIELD", "phone_number or email is already in use by another account", 409)
+            return error_response(ErrorCode.DUPLICATE_FIELD, "phone_number or email is already in use by another account", status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({"error": "Failed to update profile"}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, "Failed to update profile", status=500)
 
         if email_changed:
             EmailVerificationService.send_if_possible(user, ip_address=ip_address)
@@ -313,7 +315,7 @@ class AuthService:
         return jsonify({
             "message": "Profile updated",
             "id": user.id,
-            "name": user.name,
+            "name": name_for_user(user),
             "farm_location": getattr(user, 'farm_location', None),
             "phone_number": user.phone_number,
             "email": user.email,
@@ -332,13 +334,13 @@ class AuthService:
         bootstrap_key = (data.get('bootstrap_key') or data.get('bootstrapKey') or '').strip()
 
         if not farm_name and requested_role != 'SUPER_ADMIN':
-            return _error("VALIDATION_ERROR", "farm_name is required", 400)
+            return error_response(ErrorCode.VALIDATION_ERROR, "farm_name is required", status=400)
         if not raw_phone:
-            return _error("VALIDATION_ERROR", "phone_number is required", 400)
+            return error_response(ErrorCode.VALIDATION_ERROR, "phone_number is required", status=400)
         try:
             phone_number = to_e164(raw_phone)
         except InvalidPhoneNumber:
-            return _error("INVALID_PHONE", "phone_number must be a valid phone number.", 400)
+            return error_response(ErrorCode.INVALID_PHONE, "phone_number must be a valid phone number.", status=400)
         try:
             email = _normalize_email(data.get('email'))
         except AuthError as error:
@@ -347,9 +349,9 @@ class AuthService:
 
         if requested_role == 'SUPER_ADMIN':
             if not AuthService.bootstrap_available():
-                return _error("BOOTSTRAP_UNAVAILABLE", "SUPER_ADMIN bootstrap is unavailable.", 403)
+                return error_response(ErrorCode.BOOTSTRAP_UNAVAILABLE, "SUPER_ADMIN bootstrap is unavailable.", status=403)
             if not AuthService._bootstrap_key_matches(bootstrap_key):
-                return _error("INVALID_BOOTSTRAP_KEY", "Invalid bootstrap key for SUPER_ADMIN registration.", 403)
+                return error_response(ErrorCode.INVALID_BOOTSTRAP_KEY, "Invalid bootstrap key for SUPER_ADMIN registration.", status=403)
             return AuthService._bootstrap_super_admin(data, phone_number, email, username, password)
         role = 'FARMER'
 
@@ -358,7 +360,7 @@ class AuthService:
             if existing_user.check_password(password):
                 tenant = getattr(existing_user, 'tenant', None) or db.session.get(Tenant, existing_user.tenant_id)
                 if tenant is None:
-                    return jsonify({"error": "Registration failed"}), 500
+                    return error_response(ErrorCode.INTERNAL_ERROR, "Registration failed", status=500)
                 farms = list(getattr(tenant, 'farms', []) or [])
                 if not farms:
                     farm = Farm(tenant_id=tenant.id, name=farm_name)
@@ -380,22 +382,23 @@ class AuthService:
                 })
                 set_access_cookies(response, access_token)
                 return response, 200
-            return _error("PHONE_IN_USE", "phone_number is already in use", 409)
+            return error_response(ErrorCode.PHONE_IN_USE, "phone_number is already in use", status=409)
 
+        # A new account needs a real name: never the phone number (BR-033).
+        display_name = require_person_name(*name_field(data, 'full_name', 'name'))
         if email and UserRepository.get_by_email_ci(email):
-            return _error("EMAIL_IN_USE", "email is already in use", 409)
+            return error_response(ErrorCode.EMAIL_IN_USE, "email is already in use", status=409)
         try:
             PasswordPolicy.enforce(password, personal_values=[username, phone_number, (email or '').split('@')[0]])
         except AuthError as error:
             return error.to_response()
 
         tenant_name = (data.get('tenant_name') or '').strip() or f"{farm_name} Tenant"
-        display_name = (data.get('name') or data.get('full_name') or '').strip() or username
 
         try:
             tenant_type = normalize_tenant_type(data.get('tenant_type'))
         except ValueError as e:
-            return _error("VALIDATION_ERROR", str(e), 400)
+            return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
 
         try:
             user, tenant, farm = WorkspaceProvisioningService.create(WorkspaceRequest(
@@ -413,10 +416,10 @@ class AuthService:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return _error("DUPLICATE_ACCOUNT", "Could not complete registration due to duplicate fields", 409)
+            return error_response(ErrorCode.DUPLICATE_ACCOUNT, "Could not complete registration due to duplicate fields", status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({"error": "Registration failed"}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, "Registration failed", status=500)
 
         if email:
             EmailVerificationService.send_if_possible(user, ip_address=ip_address)
@@ -440,9 +443,10 @@ class AuthService:
     def _bootstrap_super_admin(data, phone_number, email, username, password):
         """Creates the one super admin, in the platform tenant. Only reached with a valid bootstrap key."""
         if AuthService._find_user_by_phone(phone_number) or UserRepository.get_by_username(username):
-            return _error("PHONE_IN_USE", "phone_number or username is already in use", 409)
+            return error_response(ErrorCode.PHONE_IN_USE, "phone_number or username is already in use", status=409)
+        name = require_person_name(*name_field(data, 'full_name', 'name'))
         if email and UserRepository.get_by_email_ci(email):
-            return _error("EMAIL_IN_USE", "email is already in use", 409)
+            return error_response(ErrorCode.EMAIL_IN_USE, "email is already in use", status=409)
         try:
             PasswordPolicy.enforce(password, personal_values=[username, phone_number, (email or '').split('@')[0]])
         except AuthError as error:
@@ -452,7 +456,7 @@ class AuthService:
             user = PlatformAccountService.create_super_admin(NewSuperAdmin(
                 username=username,
                 identifier=data.get('identifier') or phone_identifier(phone_number),
-                name=(data.get('name') or data.get('full_name') or '').strip() or username,
+                name=name,
                 password=password,
                 phone_number=phone_number,
                 email=email,
@@ -460,10 +464,10 @@ class AuthService:
             db.session.commit()
         except SuperAdminExists:
             db.session.rollback()
-            return _error("BOOTSTRAP_UNAVAILABLE", "SUPER_ADMIN bootstrap is unavailable.", 403)
+            return error_response(ErrorCode.BOOTSTRAP_UNAVAILABLE, "SUPER_ADMIN bootstrap is unavailable.", status=403)
         except IntegrityError:
             db.session.rollback()
-            return _error("DUPLICATE_ACCOUNT", "Could not complete registration due to duplicate fields", 409)
+            return error_response(ErrorCode.DUPLICATE_ACCOUNT, "Could not complete registration due to duplicate fields", status=409)
 
         tenant = user.tenant
         access_token, payload = AuthService._issue_token_and_payload(
@@ -481,17 +485,17 @@ class AuthService:
     def switch_farm(user_id: str, farm_id: str, auth_method: str = AuthMethod.PASSWORD):
         user = UserRepository.get_by_id(int(user_id))
         if not user:
-            return jsonify({"error": "User not found"}), 404
+            return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
         tenant, farms = AuthService._ensure_default_tenant_and_farm(user)
         tenant_type = normalize_tenant_type(getattr(tenant, "tenant_type", None))
         if tenant_type != "cooperative":
-            return jsonify({"error": "Farm switching is only allowed for cooperative tenants"}), 403
+            return error_response(ErrorCode.FORBIDDEN, "Farm switching is only allowed for cooperative tenants", status=403)
 
         try:
             active_farm = AuthService._pick_active_farm(tenant=tenant, farms=farms, requested_farm_id=farm_id)
         except ValueError as e:
-            return jsonify({"error": str(e)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
 
         access_token, payload = AuthService._issue_token_and_payload(
             user=user,

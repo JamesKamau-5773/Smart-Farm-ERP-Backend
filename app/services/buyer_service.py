@@ -2,16 +2,17 @@
 
 import json
 import logging
-from datetime import date as date_type
 from decimal import Decimal
 from typing import Optional, Dict, Any
 
 from flask import g
 
 from app import db
-from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, TransactionCategory
+from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, Transaction, TransactionCategory
 from app.services.payment_service import PaymentService
+from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.clock import farm_today
 
 logger = logging.getLogger(__name__)
 
@@ -50,15 +51,16 @@ class BuyerService:
 
     @staticmethod
     def _get_performed_by() -> Optional[int]:
-        """Extract user_id from Flask g context if available."""
+        """The signed-in user (set by the request middleware as g.actor_id), if any."""
         try:
-            return int(g.get('user_id', None))
+            return int(g.get('actor_id', None))
         except (TypeError, ValueError):
             return None
 
     @staticmethod
     def _audit_log(tenant_id: int, buyer_id: Optional[int], action: str,
-                   previous_values: Optional[Dict] = None, new_values: Optional[Dict] = None):
+                   previous_values: Optional[Dict] = None, new_values: Optional[Dict] = None,
+                   performed_by: Optional[int] = None):
         """Log buyer action to audit trail."""
         log_entry = BuyerAuditLog(
             tenant_id=tenant_id,
@@ -66,7 +68,7 @@ class BuyerService:
             action=action,
             previous_values=previous_values,
             new_values=new_values,
-            performed_by=BuyerService._get_performed_by(),
+            performed_by=performed_by if performed_by is not None else BuyerService._get_performed_by(),
         )
         db.session.add(log_entry)
 
@@ -114,10 +116,8 @@ class BuyerService:
             rate = float(agreed_rate_per_liter)
             if rate <= 0:
                 raise ValueError("agreed_rate_per_liter must be positive")
-        except (TypeError, ValueError) as e:
-            if "required" in str(e):
-                raise
-            raise ValueError(f"agreed_rate_per_liter must be a positive number: {str(e)}")
+        except (TypeError, ValueError):
+            raise ValueError("agreed_rate_per_liter must be a positive number.") from None
 
         # Check uniqueness within tenant
         existing = Buyer.query.filter_by(
@@ -174,7 +174,7 @@ class BuyerService:
                 ledger_entry = SalesLedger(
                     tenant_id=tenant_id,
                     buyer_id=buyer.id,
-                    date=date_type.today(),
+                    date=farm_today(),
                     shift="Opening",
                     liters_sold=Decimal(0),
                     total_cost=Decimal(str(opening_amount)),
@@ -190,14 +190,36 @@ class BuyerService:
                     new_values={"opening_balance": opening_amount}
                 )
                 logger.info(f"Created opening balance ledger entry for buyer {buyer.id}: {opening_amount}")
-            except (TypeError, ValueError) as e:
+            except (TypeError, ValueError):
                 db.session.rollback()
-                raise ValueError(f"Invalid opening_balance: {str(e)}")
+                raise ValueError("opening_balance must be a number of 0 or more.") from None
         else:
             logger.info(f"Skipping opening_balance for buyer {buyer.id}: value={opening_balance}")
 
         db.session.commit()
         logger.info(f"Created buyer {buyer.id} ({name}) for tenant {tenant_id}")
+        return buyer
+
+    # GET /api/buyers?status=: which buyers the list shows (BR-039). Archived means is_active false.
+    LIST_STATUSES = {'active': (True,), 'archived': (False,), 'all': (True, False)}
+
+    @staticmethod
+    def list_for_tenant(tenant_id: int, status: Optional[str]) -> list:
+        """The tenant's buyers by name: active ones (the default), archived ones, or all."""
+        key = (status or 'active').strip().lower()
+        if key not in BuyerService.LIST_STATUSES:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'status must be one of active, archived, all.',
+                           fields={'status': 'invalid'})
+        return Buyer.query.filter(
+            Buyer.tenant_id == tenant_id, Buyer.is_active.in_(BuyerService.LIST_STATUSES[key]),
+        ).order_by(Buyer.name).all()
+
+    @staticmethod
+    def get_for_tenant(tenant_id: int, buyer_id: int) -> Buyer:
+        """The tenant's buyer (active or archived); 404 NOT_FOUND for any other id."""
+        buyer = Buyer.query.filter_by(id=buyer_id, tenant_id=tenant_id).first()
+        if buyer is None:
+            raise ApiError(ErrorCode.NOT_FOUND, 'Buyer not found.', 404)
         return buyer
 
     @staticmethod
@@ -230,9 +252,7 @@ class BuyerService:
                 "Use ledger entries instead."
             )
 
-        buyer = Buyer.query.filter_by(id=buyer_id, tenant_id=tenant_id).first()
-        if not buyer:
-            raise ValueError("Buyer not found for this tenant")
+        buyer = BuyerService.get_for_tenant(tenant_id, buyer_id)
 
         # Track previous values for audit
         previous_values = {
@@ -257,7 +277,7 @@ class BuyerService:
                 Buyer.is_active == True
             ).first()
             if existing:
-                raise ValueError(f"Buyer '{name_str}' already exists for this tenant")
+                raise DuplicateBuyerError(f"Buyer '{name_str}' already exists for this tenant")
             buyer.name = name_str
 
         if contact is not None:
@@ -275,8 +295,8 @@ class BuyerService:
                 if rate <= 0:
                     raise ValueError("agreed_rate_per_liter must be positive")
                 buyer.agreed_rate_per_liter = rate
-            except (TypeError, ValueError) as e:
-                raise ValueError(f"Invalid agreed_rate_per_liter: {str(e)}")
+            except (TypeError, ValueError):
+                raise ValueError("agreed_rate_per_liter must be a positive number.") from None
 
         if is_active is not None:
             buyer.is_active = bool(is_active)
@@ -362,11 +382,10 @@ class BuyerService:
     def get_buyer_balance(buyer_id: int, tenant_id: int) -> float:
         """Calculate current balance from ledger (source of truth)."""
         result = db.session.query(
-            db.func.coalesce(db.func.sum(SalesLedger.total_cost - SalesLedger.amount_paid), 0)
+            db.func.coalesce(db.func.sum(SalesLedger.outstanding_sql()), 0)
         ).filter(
             SalesLedger.buyer_id == buyer_id,
             SalesLedger.tenant_id == tenant_id,
-            SalesLedger.payment_status != PaymentStatus.PAID,
         ).scalar()
         return float(result or 0)
 
@@ -388,6 +407,60 @@ class BuyerService:
             "is_active": buyer.is_active,
             "farm_id": buyer.farm_id,
         }
+
+    @staticmethod
+    def apply_payment_to_sales(tenant_id: int, buyer_id: int, transaction: Transaction, amount: Decimal, *,
+                               note: Optional[str] = None, performed_by: Optional[int] = None) -> Dict[str, Any]:
+        """Applies a recorded payment to the buyer's unpaid sales, oldest first, and audits it.
+
+        The one place the allocation rule lives (allocate_payment and the demo seed use it). Each
+        sale keeps its charged amount (total_cost); its amount_paid and payment_status change.
+        Does not commit.
+        """
+        unpaid_rows = (
+            SalesLedger.query.filter_by(tenant_id=tenant_id, buyer_id=buyer_id)
+            .filter(SalesLedger.payment_status.in_([PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID]))
+            .order_by(SalesLedger.date.asc(), SalesLedger.id.asc())
+            .all()
+        )
+        remaining = amount
+        allocations = []
+        for row in unpaid_rows:
+            if remaining <= 0:
+                break
+            owed_on_sale = row.outstanding()
+            if owed_on_sale <= 0:
+                continue
+            apply_amount = min(remaining, owed_on_sale)
+            db.session.add(PaymentAllocation(
+                tenant_id=tenant_id, transaction_id=transaction.id, sales_ledger_id=row.id, amount_applied=apply_amount,
+            ))
+            row.record_payment(apply_amount)
+            db.session.add(row)
+            allocations.append({
+                "sales_ledger_id": row.id,
+                "date": row.date.isoformat() if row.date else None,
+                "applied_amount": float(apply_amount),
+                "remaining_on_entry": float(row.outstanding()),
+                "payment_status": row.payment_status,
+            })
+            remaining -= apply_amount
+
+        applied_total = amount - remaining
+        BuyerService._audit_log(
+            tenant_id=tenant_id,
+            buyer_id=buyer_id,
+            action="payment_received",
+            new_values={
+                "amount": float(amount),
+                "applied_amount": float(applied_total),
+                "unallocated_credit": float(remaining),
+                "note": note,
+                "transaction_id": transaction.id,
+            },
+            performed_by=performed_by,
+        )
+        return {"applied": applied_total, "unallocated": remaining, "allocations": allocations}
 
     @staticmethod
     def allocate_payment(
@@ -431,77 +504,8 @@ class BuyerService:
         from app.services.receipt_service import ReceiptService
         ReceiptService.issue(tx, issued_by=recorded_by)
 
-        # 2. Fetch all UNPAID or PARTIALLY_PAID sales, oldest first (FIFO).
-        unpaid_rows = (
-            SalesLedger.query.filter_by(
-                tenant_id=tenant_id,
-                buyer_id=buyer_id,
-            )
-            .filter(SalesLedger.payment_status.in_([PaymentStatus.UNPAID, PaymentStatus.PARTIALLY_PAID]))
-            .order_by(SalesLedger.date.asc(), SalesLedger.id.asc())
-            .all()
-        )
-
-        amount_remaining_to_allocate = payment_amount
-        allocations_made = []
-
-        # 3. Waterfall the payment across the oldest sales.
-        for row in unpaid_rows:
-            if amount_remaining_to_allocate <= 0:
-                break
-
-            owed_on_sale = Decimal(row.total_cost)
-            if owed_on_sale <= 0:
-                continue
-
-            apply_amount = min(amount_remaining_to_allocate, owed_on_sale)
-
-            # Create the bridge record linking the transaction to the sale.
-            allocation = PaymentAllocation(
-                tenant_id=tenant_id,
-                transaction_id=tx.id,
-                sales_ledger_id=row.id,
-                amount_applied=apply_amount,
-            )
-            db.session.add(allocation)
-
-            # Update the sale's payment tracker and status.
-            row.total_cost -= apply_amount
-            if row.total_cost <= 0:
-                row.total_cost = Decimal('0')
-                row.payment_status = PaymentStatus.PAID
-            else:
-                row.payment_status = PaymentStatus.UNPAID
-
-            # Explicitly add the modified row to the session to ensure it's tracked for commit.
-            db.session.add(row)
-
-            allocations_made.append(
-                {
-                    "sales_ledger_id": row.id,
-                    "date": row.date.isoformat() if row.date else None,
-                    "applied_amount": float(apply_amount),
-                    "remaining_on_entry": float(row.total_cost),
-                    "payment_status": row.payment_status,
-                }
-            )
-            amount_remaining_to_allocate -= apply_amount
-
-        applied_total = payment_amount - amount_remaining_to_allocate
-        current_balance = previous_balance - applied_total
-
-        BuyerService._audit_log(
-            tenant_id=tenant_id,
-            buyer_id=buyer_id,
-            action="payment_received",
-            new_values={
-                "amount": float(payment_amount),
-                "applied_amount": float(applied_total),
-                "unallocated_credit": float(amount_remaining_to_allocate),
-                "note": note,
-                "transaction_id": tx.id,
-            },
-        )
+        applied = BuyerService.apply_payment_to_sales(tenant_id, buyer_id, tx, payment_amount, note=note)
+        current_balance = previous_balance - applied['applied']
 
         # The single, atomic commit for the entire operation.
         db.session.commit()
@@ -509,9 +513,9 @@ class BuyerService:
         return {
             "buyer": buyer,
             "transaction": tx,
-            "applied_amount": float(applied_total),
-            "unallocated_credit": float(amount_remaining_to_allocate),
+            "applied_amount": float(applied['applied']),
+            "unallocated_credit": float(applied['unallocated']),
             "previous_balance": float(previous_balance),
             "current_balance": float(current_balance),
-            "allocations": allocations_made,
+            "allocations": applied['allocations'],
         }

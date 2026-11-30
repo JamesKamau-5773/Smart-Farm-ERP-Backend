@@ -9,7 +9,7 @@ from __future__ import annotations
 from app.models.supply import FeedBatch, FeedRecipe
 from app.services.group_feeding_plan_service import GroupFeedingPlanService
 from app.services.nutrition_service import NutritionService
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 
 _GROUP_FIELDS = (
     'feeding_group', 'headcount', 'quantity_basis', 'quantity_label', 'feeding_times_per_day',

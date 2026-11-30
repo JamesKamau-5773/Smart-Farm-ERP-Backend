@@ -5,8 +5,8 @@ This is the current backend contract for the frontend integration.
 ## Access Model
 
 - Protected routes require `Authorization: Bearer <token>`.
-- Role parity is enabled for elevated users: `FARMER`, `ADMIN`, and `SUPER_ADMIN` are treated as equivalent for endpoint authorization.
-- Tenant and farm are read from JWT claims. The backend does not rely on `X-Tenant-ID` or `X-Farm-ID` headers for request scoping.
+- Farm administrators (`FARMER`, `FARM_ADMIN`, `ADMIN`) pass every farm role check of their own tenant; `SUPER_ADMIN` passes none (platform routes check it separately). `GET /api/auth/me` returns `capabilities`, decided by the same rules as the routes; see [docs/contracts/capabilities.md](docs/contracts/capabilities.md).
+- Tenant and farm are read from JWT claims (the tenant must still be the user's tenant in the database). A missing or invalid tenant is `401 UNAUTHENTICATED` with `details.reason`; an `X-Tenant-ID` header that disagrees with the token is `403 FORBIDDEN`. Headers never choose the scope.
 
 ## Mutation Semantics
 
@@ -14,6 +14,10 @@ This is the current backend contract for the frontend integration.
 - `404` means a referenced tenant-scoped record does not exist.
 - `409` means the create or update hits a tenant-scoped uniqueness conflict.
 - Frontend create flows should treat `409` as a business conflict and allow the user to retry with new data.
+- Every error body is `{"code": "STRING_CODE", "error": "message", "details"?: {}, "fields"?: {}}`
+  (`fields`: per-field reason codes on validation errors); the codes are in
+  [docs/contracts/errors.md](docs/contracts/errors.md). Token errors are `401 UNAUTHENTICATED` with
+  `details.reason` (`missing`, `invalid`, `expired`, `revoked`).
 
 ## Pagination And Filters
 
@@ -47,8 +51,10 @@ Where implemented, filtering supports `q` and route-specific keys such as `statu
 
 - `GET /api/auth/me`: the signed-in user. Besides the account and farm fields it sends `role_label`
   (the role in words), `member_since` (`YYYY-MM-DD`) and `staff_profile`
-  (`{employee_id, full_name, job_title, hire_date, status}`, or null when the login has no employee record).
-- `PATCH /api/auth/me`: edit `name`, `farm_location`, `phone_number`, `email` (send only what changes; `''` or
+  (`{employee_id, full_name, job_title, hire_date, status}`, or null when the login has no employee record),
+  and `farm_timezone`, `farm_today` (`YYYY-MM-DD`, the farm's day now) and `milking_sessions`. `name` is null
+  while the account has no real name (`account_flags.name_required`).
+- `PATCH /api/auth/me`: edit `name` (a real name: `NAME_REQUIRED` / `NAME_IS_PHONE` otherwise), `farm_location`, `phone_number`, `email` (send only what changes; `''` or
   null clears phone or email). A changed phone or email is unverified again; a new email is sent a
   verification link. Errors: `PHONE_IN_USE` / `EMAIL_IN_USE` (409), `INVALID_PHONE` (400), and
   `400 VALIDATION_ERROR` with `fields.name` / `fields.farm_location` = `too_long` (120 / 150 characters).
@@ -162,6 +168,8 @@ The browser payload `{ id, name, breed, dob, hasCalved }` is accepted because `i
 - `POST /api/production/yield`
 - `GET /api/production/yield/<log_id>`
 - `DELETE /api/production/yield/<log_id>`
+- `GET /api/production/yield/daily` (one row per cow per farm day; same filters, paging and summary as the list)
+- `GET /api/farm/settings`, `PATCH /api/farm/settings` (`milking_sessions`; changing them needs `farm.settings.update`)
 - `GET /api/production/summary` (with `period=week|month|year`: period totals, see `docs/contracts/period-totals.md`)
 - `GET /api/production/group-totals`
 - `GET /api/breeding`
@@ -234,10 +242,12 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 
 ## Finance
 
-- `GET /api/finance/unit-cost`
 - `GET /api/finance/customers`
 - `POST /api/finance/customers`
 - `GET /api/finance/customers/<customer_id>`
+- `PATCH /api/finance/customers/<customer_id>` (`{"is_active": false}` archives)
+- `DELETE /api/finance/customers/<customer_id>` (BR-007): `409 CUSTOMER_HAS_HISTORY` (with `can_archive: true`) while deliveries or payments exist, `409 CUSTOMER_HAS_BALANCE` while a balance is owed; history is never deleted
+- `POST /api/finance/customers/<customer_id>/payments`
 - `GET /api/finance/ledger` (filters: `type`, `category`, `search`, `date_from`, `date_to`; each item carries `bucket`)
 - `GET /api/ledger/summary` (also `/api/finance/ledger/summary`)
 - `GET /api/ledger/group-totals` (also `/api/finance/ledger/group-totals`)
@@ -247,14 +257,14 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `GET /api/finance/receipts/<receipt_id>/pdf`
 - `POST /api/finance/receipts/<receipt_id>/void`
 - `GET /api/finance/receipts/<receipt_id>/audit`
-- `GET /api/finance/buyers`
+- `GET /api/finance/buyers` (also `/api/buyers`): `status=active` (default), `archived` or `all`
 - `POST /api/finance/buyers`
-- `GET /api/finance/buyers/<buyer_id>`
-- `PATCH /api/finance/buyers/<buyer_id>`
-- `POST /api/finance/buyers/<buyer_id>/invoice/generate`
-- `POST /api/finance/invoices/<invoice_id>/send`
+- `GET /api/finance/buyers/<buyer_id>` (also `/api/buyers/<buyer_id>`): the same object as one item of the buyer list; archived buyers too; `404 NOT_FOUND` otherwise
+- `PATCH /api/finance/buyers/<buyer_id>`: `name`, `contact` (or `phone_number`), `whatsapp`, `buyer_type` (or `type`), `agreed_rate_per_liter` (or `rate_per_liter`), `is_active`; `balance`, `current_balance` and `payment_status` are refused (`400`); a name already used is `409 CONFLICT`
+- `POST /api/finance/buyers/<buyer_id>/payments`
+- Not available: buyer invoices and statements (see docs/backlog.md).
 - `GET /statements/<token>`: disabled (BR-016). Always `404 { "code": "STATEMENT_LINK_INVALID" }` until opaque statement links exist.
-- M-Pesa: there is no STK push route, and the STK callback (`POST /mpesa/callback`) is not routed until callbacks are verified (Phase 0B).
+- M-Pesa: there is no STK push route, and the STK callback (/mpesa/callback) is not routed until callbacks are verified (Phase 0B).
 
 Posted revenue and payment transactions atomically issue one immutable, tenant- and farm-scoped receipt. Its sequence-backed `RCPT-YYYY-######` number is distinct from the submitted payment reference. The initially rendered PDF bytes and SHA-256 are retained; downloads never rerender the artifact. Corrections void the receipt with a reason and audit event rather than editing or deleting it. Expense and draft transactions are not eligible.
 

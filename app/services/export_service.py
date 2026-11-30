@@ -9,6 +9,7 @@ from app.models.livestock import BreedingLog, Cow, MedicalRecord, SemenInventory
 from app.models.supply import MilkLog
 from app.repositories.cow_repo import CowRepository
 from app.services.cow_status_service import CowStatusService
+from app.utils.clock import utc_now
 
 
 class AnimalPassportService:
@@ -129,5 +130,5 @@ class AnimalPassportService:
         return {
             'animal': animal_context,
             'events': events,
-            'generated_at': datetime.now(timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
+            'generated_at': utc_now().strftime('%d %b %Y, %H:%M UTC'),
         }

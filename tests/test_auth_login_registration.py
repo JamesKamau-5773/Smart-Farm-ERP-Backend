@@ -8,7 +8,7 @@ from tests.base import BaseTestCase
 
 class RegistrationTestCase(AuthFlowMixin, BaseTestCase):
     def _register(self, **overrides):
-        body = {'farm_name': 'Green Farm', 'phone_number': '0712345678', 'password': 'Maziwa2026x', **overrides}
+        body = {'farm_name': 'Green Farm', 'full_name': 'Jane Wanjiru', 'phone_number': '0712345678', 'password': 'Maziwa2026x', **overrides}
         return self.client.post('/api/auth/register', json=body)
 
     def test_registration_stores_e164_phone_and_unverified_flags(self):
@@ -19,7 +19,7 @@ class RegistrationTestCase(AuthFlowMixin, BaseTestCase):
         self.assertEqual(data['auth_state'], 'ACTIVE')
         self.assertEqual(data['account_flags'], {
             'needs_phone': False, 'phone_verified': False, 'email_verified': False,
-            'has_password': True, 'linked_providers': [],
+            'has_password': True, 'linked_providers': [], 'name_required': False,
         })
         user = User.query.filter_by(phone_number='+254712345678').one()
         self.assertEqual(user.identifier, 'phone_254712345678')

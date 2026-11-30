@@ -1,0 +1,406 @@
+# Production checklist
+
+Every manual production step, in deploy order, for each phase. All steps are done by a
+person with access to Render and Neon; the code never connects to production. Keep this file
+current: each phase adds its steps here.
+
+Conventions: **[once]** a one-time step; **[each deploy]** repeated on every deploy.
+
+> **Open hole in production:** `/mpesa/callback` is public on origin/main and lets anyone record a
+> fake customer payment. Closed by 287f39c (Phase 0A); deploy it alone if 0A is delayed.
+
+## Before any deploy [each deploy]
+
+1. Take a Neon backup branch of the production database (Neon console → Branches → New
+   branch from the production branch at the current point in time, named `pre-<phase>-<date>`).
+2. Read the phase's section below and set its environment variables first ("Save only" if Render
+   offers it, so the old code is not redeployed with them).
+
+## Phase 0A — security fixes
+
+1. [once] Change the production super admin's password (the account created between 2026-07-15
+   and 2026-10-29 had a hard-coded password that was public).
+2. [once] Run the read-only checks (users per role, where the super admin lives, what its tenant
+   holds) from the Phase 0A report. If there is more than one `SUPER_ADMIN`, resolve it first: the
+   migration refuses to run.
+3. [once] Render environment:
+   - set `MFA_ENCRYPTION_KEYS` (Fernet key; keep a copy in the password manager);
+   - make sure `ALLOW_SUPER_ADMIN_BOOTSTRAP` is unset or `False`;
+   - delete `BOOTSTRAP_SUPER_ADMIN_KEY`;
+   - rotate `SECRET_KEY` and `JWT_SECRET_KEY` (at least 32 characters each; everyone signs in again).
+4. Deploy. The log must show `Running upgrade p8a9b0c1d2e3 -> q9b0c1d2e3f4` and `-> r0c1d2e3f4a5`.
+5. [once] Render Shell: `flask --app run:app platform status`, then `move-super-admin` or
+   `split-super-admin` with `--dry-run`, then without it.
+6. [once] Enrol the super admin's 2FA (curl steps in the Phase 0A report); store the 10 recovery
+   codes offline.
+
+## Phase 1 — foundations
+
+Before deploying (environment first, "Save only"):
+
+1. [once] **Set `APP_ENV=production` in the Render dashboard before deploying.** From this phase the
+   app refuses to start on Render without it. (`render.yaml` declares it, but a service not synced
+   from `render.yaml` needs it set by hand.)
+2. [once] Email delivery: delete `AUTH_EMAIL_ASYNC` if it is set (it is no longer read). Leave
+   `EMAIL_DELIVERY` unset: the default `sync` sends during the request. Until now production
+   queued emails for a Celery worker that does not exist, so password-reset and verification
+   emails were never sent. Set `EMAIL_DELIVERY=celery` only after a worker service exists.
+3. [once] Check that `CLOUDINARY_URL` is set on the web service and `MEDIA_STORAGE` is unset.
+   From this phase an upload in production without it is refused with
+   `503 STORAGE_NOT_CONFIGURED` instead of being written to Render's disk, which is wiped on deploy.
+4. [optional] `LOG_LEVEL` (default `INFO`). `SENTRY_DSN` turns on error monitoring (off when
+   unset); install nothing else, `sentry-sdk` is in `requirements.txt`.
+5. [optional] `IDEMPOTENCY_RETENTION_DAYS` (default 30) on the cron service below.
+
+Deploy:
+
+6. Deploy the web service. The log must show
+   `Running upgrade r0c1d2e3f4a5 -> s1d2e3f4a5b6` (adds the `job_runs` table and an index on
+   `idempotency_records.created_at`; no rows change). Log lines are now one JSON object each,
+   with a `request_id`; every response carries an `X-Request-ID` header.
+7. [once] Create the cron service `maziwa-job-purge-idempotency-records` (Render → Blueprints →
+   sync `render.yaml`, or New → Cron Job with the settings in `render.yaml`): schedule
+   `15 0 * * *` (UTC, 03:15 EAT), start command
+   `flask --app run:app jobs run purge-idempotency-records`, and `APP_ENV`, `DATABASE_URL`,
+   `SECRET_KEY`, `JWT_SECRET_KEY`, `AUTH_CODE_PEPPER` from the web service. **Cron services are
+   billed separately** (per minute of run time; the job takes seconds).
+8. [once] Trigger the cron job once by hand (Render → the cron service → Trigger Run). Its log
+   ends with a JSON line `{"job": "purge-idempotency-records", "status": "succeeded", ...}`. The
+   first run deletes every idempotency record older than 30 days; later runs a day's worth.
+9. [once] Render Shell: `flask --app run:app uploads report` (read-only). It counts stored file
+   references by where they point. Local `/uploads/...` references in production point at files
+   Render has already deleted; they now answer `404 FILE_NOT_AVAILABLE`. Note the counts; do not
+   change any rows (cleaning them up is a later, separate decision).
+10. [once] Tell the frontend the response changes in
+    [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (token errors are
+    401 with a string `code`; integer `code`s are gone).
+
+## Phase 1b — cleanups
+
+No migrations and no new environment variables.
+
+1. [optional, after deploying] Render Shell: `flask --app run:app demo seed` rebuilds the public
+   demo on the current accounting (charged sales, allocated buyer payments) right away. Without it
+   the demo changes at its next daily refresh. It touches only the demo workspace.
+2. [once] Run these read-only checks in the Neon SQL editor (they work on the schema before
+   Phase 0A, so run them before or after deploying). Keep the output; change no rows. Any row is
+   a finding to investigate before anything is corrected.
+
+   - **C1**: records about a cow stored under a different tenant than the cow's.
+   - **C2**: users who recorded something about a cow but belong to another tenant. A user who
+     was moved to another tenant later shows up here too (a false positive): check when the user
+     moved against when the record was written.
+   - **C3**: calves whose dam is in another tenant.
+   - **C4** (weak signal): cows in the lowest-id tenant that no one has ever recorded anything
+     about. These are candidates only: a person judges each by tag number and name (is this cow
+     really that farm's?).
+   - **C5**: every customer payment recorded through the M-Pesa callback path
+     (`POST /mpesa/callback` → `process_stk_callback` → `PaymentService.record_customer_payment`,
+     which writes `recorded_by = 1`, no `payment_method` and the description
+     `M-Pesa payment from <phone>`). M-Pesa payments have never been run in production, so
+     **every row is suspect**. The two last columns say which mark matched; a payment that user 1
+     recorded by hand without a method also matches the second one.
+   - **C6**: how cooperatives are used: the number of cooperative tenants, then for each one its
+     cows and its users by role (ids and counts only). In a cooperative every member FARMER can
+     change every member's cows (see "Cooperative member ownership" in the backlog); this shows
+     how many workspaces and people that affects.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   -- C1. Records about a cow written under a different tenant than the cow's.
+   WITH refs AS (
+     SELECT 'animal_events' AS source, cow_id, tenant_id FROM animal_events
+     UNION ALL SELECT 'milk_logs', cow_id, tenant_id FROM milk_logs
+     UNION ALL SELECT 'milk_tests', cow_id, tenant_id FROM milk_tests
+     UNION ALL SELECT 'milk_drop_alerts', cow_id, tenant_id FROM milk_drop_alerts
+     UNION ALL SELECT 'breeding_logs', cow_id, tenant_id FROM breeding_logs
+     UNION ALL SELECT 'heat_observations', cow_id, tenant_id FROM heat_observations
+     UNION ALL SELECT 'medical_records', cow_id, tenant_id FROM medical_records
+     UNION ALL SELECT 'vet_visits', animal_id, tenant_id FROM vet_visits
+     UNION ALL SELECT 'animal_yield_targets', animal_id, tenant_id FROM animal_yield_targets
+     UNION ALL SELECT 'genetic_profiles', cow_id, tenant_id FROM genetic_profiles
+     UNION ALL SELECT 'animal_cost_allocations', cow_id, tenant_id FROM animal_cost_allocations
+     UNION ALL SELECT 'milk_dispositions (calf)', calf_id, tenant_id FROM milk_dispositions WHERE calf_id IS NOT NULL
+   )
+   SELECT c.id AS cow_id, c.tenant_id AS cow_tenant, r.source, r.tenant_id AS record_tenant, count(*) AS records
+   FROM cows c JOIN refs r ON r.cow_id = c.id
+   WHERE r.tenant_id <> c.tenant_id
+   GROUP BY c.id, c.tenant_id, r.source, r.tenant_id
+   ORDER BY c.id, r.source;
+
+   -- C2. People who recorded something about a cow but belong to another tenant.
+   WITH actors AS (
+     SELECT 'animal_events.created_by' AS source, cow_id, created_by AS user_id FROM animal_events
+     UNION ALL SELECT 'milk_logs.recorded_by', cow_id, recorded_by FROM milk_logs
+     UNION ALL SELECT 'milk_logs.verified_by', cow_id, verified_by FROM milk_logs
+     UNION ALL SELECT 'milk_tests.recorded_by', cow_id, recorded_by FROM milk_tests
+     UNION ALL SELECT 'milk_drop_alerts.investigated_by', cow_id, investigated_by FROM milk_drop_alerts
+     UNION ALL SELECT 'heat_observations.created_by', cow_id, created_by FROM heat_observations
+     UNION ALL SELECT 'medical_records.vet_id', cow_id, vet_id FROM medical_records
+     UNION ALL SELECT 'vet_visits.vet_id', animal_id, vet_id FROM vet_visits
+     UNION ALL SELECT 'milk_dispositions.recorded_by (calf)', calf_id, recorded_by FROM milk_dispositions WHERE calf_id IS NOT NULL
+     UNION ALL SELECT 'cows.hold_set_by', id, hold_set_by FROM cows
+     UNION ALL SELECT 'audit_logs (Livestock)', entity_id, user_id FROM audit_logs WHERE entity_type IN ('Livestock', 'Cow')
+   )
+   SELECT c.id AS cow_id, c.tenant_id AS cow_tenant, a.source, u.id AS user_id, u.tenant_id AS user_tenant,
+          u.role, count(*) AS records
+   FROM cows c JOIN actors a ON a.cow_id = c.id JOIN users u ON u.id = a.user_id
+   WHERE u.tenant_id IS DISTINCT FROM c.tenant_id
+   GROUP BY c.id, c.tenant_id, a.source, u.id, u.tenant_id, u.role
+   ORDER BY c.id, a.source;
+
+   -- C3. Calves whose dam is in another tenant.
+   SELECT c.id AS cow_id, c.tenant_id AS cow_tenant, d.id AS dam_id, d.tenant_id AS dam_tenant
+   FROM cows c JOIN cows d ON d.id = c.dam_id
+   WHERE d.tenant_id <> c.tenant_id
+   ORDER BY c.id;
+
+   -- C4. Weak signal: cows in the lowest-id tenant that nobody has ever recorded anything
+   -- about (a misfiled cow is invisible to the farm that registered it).
+   SELECT c.id AS cow_id, c.tag_number, c.name, c.created_at, t.id AS tenant_id, t.name AS tenant_name
+   FROM cows c JOIN tenants t ON t.id = c.tenant_id
+   WHERE t.id = (SELECT min(id) FROM tenants)
+     AND NOT EXISTS (SELECT 1 FROM milk_logs m WHERE m.cow_id = c.id)
+     AND NOT EXISTS (SELECT 1 FROM animal_events e WHERE e.cow_id = c.id)
+     AND NOT EXISTS (SELECT 1 FROM breeding_logs b WHERE b.cow_id = c.id)
+     AND NOT EXISTS (SELECT 1 FROM medical_records r WHERE r.cow_id = c.id)
+   ORDER BY c.created_at;
+
+   -- C5. Customer payments recorded through the M-Pesa callback path. The description is not
+   -- selected: it holds the payer's phone number.
+   SELECT t.id AS transaction_id, t.tenant_id, tn.name AS farm, t.customer_id, cu.name AS customer,
+          t.amount, t.timestamp, t.reference_code, t.status,
+          t.description LIKE 'M-Pesa payment from %' AS by_callback_description,
+          (t.recorded_by = 1 AND t.payment_method IS NULL) AS by_user_1_without_method
+   FROM transactions t
+   JOIN tenants tn ON tn.id = t.tenant_id
+   LEFT JOIN customers cu ON cu.id = t.customer_id
+   WHERE t.category = 'PAYMENT' AND t.customer_id IS NOT NULL
+     AND (t.description LIKE 'M-Pesa payment from %' OR (t.recorded_by = 1 AND t.payment_method IS NULL))
+   ORDER BY t.timestamp;
+
+   -- C6. Cooperative tenants: how many, then per tenant its cows and its users by role.
+   SELECT count(*) AS cooperative_tenants
+   FROM tenants WHERE lower(trim(tenant_type)) = 'cooperative';
+
+   SELECT t.id AS tenant_id,
+          (SELECT count(*) FROM cows c WHERE c.tenant_id = t.id) AS cows,
+          u.role, count(u.id) AS users
+   FROM tenants t LEFT JOIN users u ON u.tenant_id = t.id
+   WHERE lower(trim(t.tenant_type)) = 'cooperative'
+   GROUP BY t.id, u.role
+   ORDER BY t.id, u.role;
+
+   ROLLBACK;
+   ```
+
+## Phase 1c — backend requests
+
+1. [once] Run this read-only count in the Neon SQL editor (before or after deploying); change no
+   rows. It counts accounts with no real name (empty, or a phone number), by role, and staff
+   records whose name is a phone number. No names are invented: from this phase those accounts
+   get `account_flags.name_required: true` and their name is sent as `null` until the person sets
+   one (`PATCH /api/auth/me` with `name`). Note the counts; the numbers say how many people the
+   app will ask for a name.
+
+   **C7**, in the same block: per farm (tenant id), the cow-day-session slots that hold more than
+   one milk record (duplicates saved before the app refused them) and how many records they hold.
+   `/yield/daily` shows the latest record of such a slot with `record_count`; nothing is merged or
+   deleted. Ids and counts only.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   SELECT u.role, count(*) AS accounts_without_a_real_name
+   FROM users u
+   WHERE u.name IS NULL OR btrim(u.name) = ''
+      OR (btrim(u.name) ~ '^[0-9[:space:]+()-]+$' AND length(regexp_replace(u.name, '[^0-9]', '', 'g')) >= 9)
+   GROUP BY u.role
+   ORDER BY u.role;
+
+   SELECT count(*) AS staff_named_by_phone
+   FROM employees e
+   WHERE (btrim(e.full_name) ~ '^[0-9[:space:]+()-]+$' AND length(regexp_replace(e.full_name, '[^0-9]', '', 'g')) >= 9);
+
+   -- C7. Cow-day-session slots with more than one milk record, by farm (the farm day as the app
+   -- counts it: Africa/Nairobi).
+   SELECT tenant_id, count(*) AS slots_with_duplicates, sum(records) AS records_in_them
+   FROM (
+     SELECT tenant_id, cow_id, CAST(timezone('Africa/Nairobi', "timestamp") AS DATE) AS day,
+            lower(btrim(session)) AS session, count(*) AS records
+     FROM milk_logs
+     GROUP BY 1, 2, 3, 4
+     HAVING count(*) > 1
+   ) slots
+   GROUP BY tenant_id
+   ORDER BY tenant_id;
+
+   ROLLBACK;
+   ```
+
+2. Deploy. The log must show `Running upgrade s1d2e3f4a5b6 -> t2e3f4a5b6c7` (adds the nullable
+   column `farms.milking_sessions`; no rows change, so every farm keeps the default Morning and
+   Evening until its owner changes it in settings). No new environment variables.
+
+3. [once] Read-only, to tell the frontend what changes: legacy buyers whose
+   `outstanding_balance_kes` in the buyer performance report changes (it was the sales' full
+   amount; it is now what the ledger still owes). Ids only, no names.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   SELECT b.tenant_id, b.id AS buyer_id,
+          coalesce(sum(s.total_cost), 0) AS before_kes,
+          coalesce(sum(CASE WHEN s.payment_status = 'PAID' THEN 0 ELSE s.total_cost - s.amount_paid END), 0) AS after_kes
+   FROM buyers b
+   LEFT JOIN sales_ledger s ON s.buyer_id = b.id AND s.tenant_id = b.tenant_id
+   WHERE NOT EXISTS (SELECT 1 FROM customers c WHERE c.id = b.id AND c.tenant_id = b.tenant_id)
+   GROUP BY b.tenant_id, b.id
+   HAVING coalesce(sum(s.total_cost), 0)
+          <> coalesce(sum(CASE WHEN s.payment_status = 'PAID' THEN 0 ELSE s.total_cost - s.amount_paid END), 0)
+   ORDER BY b.tenant_id, b.id;
+
+   ROLLBACK;
+   ```
+4. [once] Tell the frontend the changes in
+   [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1c): the
+   register form must send `full_name`, and names can now be `null`.
+
+## Phase 1d — backend requests, batch 2
+
+No migrations and no new environment variables.
+
+1. [once] Read-only, before or after deploying: accounts whose stored `page_access` the app cannot
+   read. Until now their sign-in was a 500; from this phase they sign in with no pages (and the
+   log has one warning naming the user id). Expect no rows; give each listed account its pages
+   again in the staff screen. Ids and roles only.
+
+   ```sql
+   BEGIN READ ONLY;
+
+   SELECT u.id AS user_id, u.role
+   FROM users u
+   WHERE u.page_access IS NOT NULL
+     AND (json_typeof(u.page_access::json) NOT IN ('array', 'null')
+          OR EXISTS (
+            SELECT 1
+            FROM json_array_elements(CASE WHEN json_typeof(u.page_access::json) = 'array'
+                                          THEN u.page_access::json ELSE '[]'::json END) AS e(value)
+            WHERE json_typeof(e.value) <> 'string'
+               OR e.value #>> '{}' NOT IN ('breeding', 'customers', 'dashboard', 'feed', 'feeding', 'finance', 'herd',
+                                          'inventory', 'medical', 'member_admin', 'payroll', 'production', 'reports',
+                                          'safety', 'staff', 'tasks')))
+   ORDER BY u.id;
+
+   ROLLBACK;
+   ```
+2. [once] Tell the frontend the changes in
+   [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1d) and which
+   fallbacks it can delete.
+
+## Phase 1e — backend requests, batch 3
+
+No migrations and no new environment variables.
+
+1. [once] Before deploying, tell the cooperative and farm administrators what changes: a
+   FARM_ADMIN can no longer create FARMER members (in a cooperative, FARMER is a farm administrator)
+   or onboard a FARM_ADMIN; a cooperative FARMER can no longer onboard a FARM_ADMIN. ADMIN, a
+   single-farm FARMER and the platform admin still can. A CSV row without a role is refused unless
+   the import sends a default role. See docs/backlog.md (cooperative member ownership).
+2. [once] Members created by CSV import with role FARMER (BR-043): **imports before Phase 1e can't
+   be identified.** They wrote no audit entry, and CSV and single invites use the same invite-token
+   purpose (`member_invite`), so no query is given for them. If needed, check the cooperatives'
+   FARMER members by hand (check C6 counts them). From Phase 1e every import that creates members
+   writes a `MEMBERS_IMPORTED` audit entry (inviter id and member ids only). This read-only query
+   counts imported members per tenant and role. Ids and counts only:
+
+   ```sql
+   BEGIN READ ONLY;
+
+   -- new_value is the Python repr {'member_ids': [1, 2]}; pull the ids out with a regex.
+   SELECT a.entity_id AS tenant_id, u.role, count(*) AS members, array_agg(u.id ORDER BY u.id) AS user_ids
+   FROM audit_logs a
+   CROSS JOIN LATERAL regexp_matches(a.new_value, '(\d+)', 'g') AS m(id)
+   JOIN users u ON u.id = m.id[1]::int AND u.tenant_id = a.entity_id
+   WHERE a.action = 'MEMBERS_IMPORTED' AND a.entity_type = 'Tenant'
+   GROUP BY a.entity_id, u.role
+   ORDER BY a.entity_id, u.role;
+
+   ROLLBACK;
+   ```
+3. [once] Tell the frontend the changes in
+   [contracts/frontend-impact-phase-1.md](contracts/frontend-impact-phase-1.md) (Phase 1e) and which
+   copies it can delete.
+
+## Phase 2 — subscription core
+
+One migration (`u3f4a5b6c7d8`, add-only: a new table `subscription_ledger_entries` with an
+append-only trigger; no existing row is written). One new environment variable, which stays
+**unset** in this deploy.
+
+1. [once] Leave `SUBSCRIPTION_LAUNCH_DATE` **unset**. Unset, nothing changes for anyone: no gate,
+   no status, `subscription: null` in the session. **Set it only when Phase 4 (automatic M-Pesa
+   payments) is live**, because with only the CLI a READ_ONLY farm has no way to pay by itself. It is an
+   ISO farm day in Africa/Nairobi (`2027-01-01`); a malformed value stops the app from starting.
+2. [once] Deploy. `scripts/start_web.sh` runs `flask --app run:app db upgrade` on start; check the
+   deploy log shows `u3f4a5b6c7d8`.
+   Downgrade, if needed: `flask --app run:app db downgrade t2e3f4a5b6c7` drops the table and every
+   entry recorded in it.
+3. [each deploy] Don't change `AUTH_CODE_PEPPER` once trials are being granted. New workspaces store
+   a keyed hash of the owner's phone for the one-trial-per-phone rule. A new pepper forgets every
+   earlier phone (their farms keep their trials).
+4. [once, before setting the launch date] Read-only check of every farm and what it would get.
+   Replace `2027-01-01` with the planned launch day:
+   ```sql
+   BEGIN READ ONLY;
+   WITH farms AS (
+     SELECT t.id, t.tenant_type, (t.created_at AT TIME ZONE 'Africa/Nairobi')::date AS created_day,
+            row_number() OVER (ORDER BY coalesce(t.created_at, 'epoch'), t.id) AS creation_rank,
+            coalesce(g.days, 30) AS trial_days
+     FROM tenants t
+     LEFT JOIN subscription_ledger_entries g ON g.tenant_id = t.id AND g.kind = 'TRIAL_GRANT'
+     WHERE NOT t.is_demo AND NOT t.is_platform
+   ), judged AS (
+     SELECT *, creation_rank <= 100
+               AND coalesce(created_day, DATE '2027-01-01') < DATE '2027-01-01' + 60 AS founding
+     FROM farms
+   )
+   SELECT id, tenant_type, created_day, creation_rank, founding, trial_days,
+          greatest(coalesce(created_day, DATE '2027-01-01'), DATE '2027-01-01')
+            + trial_days + CASE WHEN founding AND trial_days > 0 THEN 30 ELSE 0 END - 1 AS trial_last_day
+   FROM judged ORDER BY creation_rank;
+   ROLLBACK;
+   ```
+   Spot-check a few against the app's own answer. This only reads: `SUBSCRIPTION_LAUNCH_DATE=2027-01-01
+   flask --app run:app subscription status --farm tenant_<id>` (the variable is set for that one
+   command only). Farms whose `trial_days` is 0 become READ_ONLY on the launch day.
+5. [once] Tell the frontend about [contracts/frontend-impact-phase-2.md](contracts/frontend-impact-phase-2.md)
+   (`subscription: null` until launch; `402 SUBSCRIPTION_READ_ONLY`; `subscription.pay`).
+
+## Runbook: record a subscription payment, comp or refund (Phase 2)
+
+Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks
+first; add `--dry-run` to only see it. Each writes one ledger entry and one audit row. Entries are
+never edited: correct one with `revoke` (a comp, or a payment recorded by mistake) or `refund-note`.
+
+```
+flask --app run:app subscription status --farm tenant_12
+flask --app run:app subscription record-payment --farm tenant_12 --amount 15000 --months 12 --reference SK12AB34CD [--paid-on 2027-02-01]
+flask --app run:app subscription comp --farm tenant_12 --days 30 --reason "<why, 10+ characters>"
+flask --app run:app subscription revoke --entry 41 --reason "<why>"
+flask --app run:app subscription refund-note --farm tenant_12 --amount 500 --reference <ref> --reason "<why>"
+```
+
+`record-payment` refuses an amount below the quote (tier from today's active cows, the founding
+lock applied) and a reference already recorded; anything above the quote becomes credit.
+
+## Runbook: the platform admin lost their password (Phase 1b)
+
+1. Render → the web service → Shell (never over HTTP; there is no route for this).
+2. `flask --app run:app platform reset-password --reason "<who asked, and why>" --dry-run` to see
+   the plan, then the same command without `--dry-run`.
+3. Type the new password twice at the hidden prompt (the password policy applies), then confirm.
+4. Every session of the account ends. Sign in with the new password; two-factor authentication
+   is unchanged, so enter the authenticator code as usual.
+5. If the authenticator is lost too, also run `flask --app run:app platform reset-2fa` (Phase 0A).

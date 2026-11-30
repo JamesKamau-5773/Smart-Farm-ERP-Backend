@@ -337,12 +337,15 @@ class TestAnimalYieldTargetAPI(BaseTestCase):
         data = json.loads(response.data)
         self.assertIn('message', data)
 
-        # Verify deletion
+        # Delete is a soft delete: the target stays readable, marked inactive, so the
+        # frontend can grey it out (YIELD_TARGET_VERIFICATION.md, "Show is_active status").
         get_response = self.client.get(
             f'/api/v1/animals/{test_cow.id}/yield-target',
             headers=self.auth_headers
         )
-        self.assertEqual(get_response.status_code, 404)
+        self.assertEqual(get_response.status_code, 200)
+        self.assertFalse(get_response.get_json()['is_active'])
+        self.assertEqual(get_response.get_json()['status'], 'Inactive')
 
     def test_tenant_isolation_in_api(self):
         """Test that API respects tenant isolation."""

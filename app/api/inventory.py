@@ -11,12 +11,15 @@ from app.services.ingredient_data_quality_service import IngredientDataQualitySe
 from app.services.inventory_audit_service import InventoryAuditService, item_snapshot
 from app.services.inventory_movement_service import LOSS_REASONS, Delivery, InventoryMovementService, Issue
 from app.services.inventory_standards_service import InventoryStandardsService
-from app.utils.decorators import require_tenant_context, role_required
-from app.utils import get_tenant_id_from_context
-from app.utils.error_envelope import register_error_envelope
+from app.services.access_policy import (
+    INVENTORY_ITEM_ARCHIVE, INVENTORY_ITEM_DATA_FIX, INVENTORY_ITEM_RESTORE, INVENTORY_MOVEMENT_RECORD,
+)
+from app.utils.decorators import require_tenant_context, role_required, requires
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
+from app.utils.pagination import page_params
 
 inventory_bp = Blueprint('inventory', __name__)
-register_error_envelope(inventory_bp)
 
 
 def _parse_movement_payload(raw_type: Optional[str]) -> Tuple[str, str]:
@@ -47,18 +50,6 @@ def _parse_movement_payload(raw_type: Optional[str]) -> Tuple[str, str]:
 
     raise ValueError(f"Unknown movement type: {raw_type}")
 
-
-def _pagination_params():
-    try:
-        page = max(int(request.args.get('page', 1)), 1)
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(request.args.get('per_page', 20))
-    except (TypeError, ValueError):
-        per_page = 20
-    per_page = min(max(per_page, 1), 200)
-    return page, per_page
 
 
 def _get_mix_share_defaults_by_mixer(tenant_id: int):
@@ -105,7 +96,7 @@ def _nutrient_range_error(data: dict):
     try:
         IngredientDataQualityService.validate_nutrient_ranges(_nutrient_fields(data))
     except ValueError as exc:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     return None
 
 
@@ -120,10 +111,7 @@ def _direct_stock_edit_error(item, data: dict):
         unchanged = False
     if unchanged:
         return None
-    return jsonify({
-        'code': 'STOCK_CHANGE_REQUIRES_MOVEMENT',
-        'error': 'Stock levels change only through Restock, Use or Stock Count, so every change is recorded.',
-    }), 400
+    return error_response(ErrorCode.STOCK_CHANGE_REQUIRES_MOVEMENT, 'Stock levels change only through Restock, Use or Stock Count, so every change is recorded.', status=400)
 
 
 def _serialize_item(item, *, mix_share_defaults_by_mixer=None, active_recipe_type=None):
@@ -261,28 +249,25 @@ def _serialize_movement(movement):
     }
 
 
-
 @inventory_bp.route('/api/v1/inventory/deduct', methods=['POST'])
 @jwt_required()
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def deduct_inventory():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     item_id = data.get('item_id')
     if not item_id:
-        return jsonify({"error": "item_id is required."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "item_id is required.", status=400)
 
     try:
         qty_to_deduct = float(data.get('quantity', 0))
     except (TypeError, ValueError):
-        return jsonify({"error": "quantity must be a valid number."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "quantity must be a valid number.", status=400)
 
     if qty_to_deduct <= 0:
-        return jsonify({"error": "Deduction quantity must be greater than zero."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Deduction quantity must be greater than zero.", status=400)
 
     note = data.get('notes') or 'Automated system deduction'
     user_id = data.get('logged_by') or get_jwt_identity()
@@ -296,10 +281,12 @@ def deduct_inventory():
             tenant_id=tenant_id,
         )
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 404 if "not found" in str(exc).lower() else 400
+        if "not found" in str(exc).lower():
+            return error_response(ErrorCode.NOT_FOUND, str(exc), status=404)
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception("Transaction failed")
-        return jsonify({"code": "INTERNAL_ERROR", "error": "Transaction failed"}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Transaction failed", status=500)
 
     return jsonify({
         "status": "success",
@@ -315,9 +302,7 @@ def deduct_inventory():
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def list_inventory_items():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
 
     query = InventoryItem.query.filter_by(tenant_id=tenant_id)
     if (request.args.get('include_archived') or '').strip().lower() not in {'1', 'true', 'yes'}:
@@ -361,7 +346,7 @@ def list_inventory_items():
         return jsonify({'items': serialized_items}), 200
 
     # Standard pagination for list views.
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     paginated = query.paginate(page=page, per_page=per_page, error_out=False)
     page_items = paginated.items
     serialized_items = [_serialize_item(item, mix_share_defaults_by_mixer=mix_share_defaults_by_mixer, active_recipe_type=requested_recipe_type) for item in page_items]
@@ -377,9 +362,7 @@ def get_quick_restock_items():
     Returns a prioritized list of inventory items that are running low,
     suitable for a "quick select" or "restock alert" widget on the frontend.
     """
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
 
     # 1. Fetch items where current_qty is at or below minimum_threshold (reorder_level)
     # 2. Order by how critically low they are (difference between threshold and current quantity)
@@ -401,15 +384,13 @@ def get_quick_restock_items():
 @require_tenant_context
 @role_required(Role.FARMER)
 def create_inventory_item():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     name = (data.get('name') or '').strip()
     category = (data.get('category') or '').strip()
     unit = (data.get('unit') or '').strip()
     if not name or not category or not unit:
-        return jsonify({'error': 'name, category, and unit are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'name, category, and unit are required.', status=400)
     range_error = _nutrient_range_error(data)
     if range_error:
         return range_error
@@ -434,7 +415,7 @@ def create_inventory_item():
             cost_per_kg=resolved_defaults['cost_per_kg'],
         )
         if field_errors:
-            return jsonify({'error': 'Bulk Feed nutrition/cost values cannot all be zero.', 'field_errors': field_errors}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Bulk Feed nutrition/cost values cannot all be zero.', status=400, extra={'field_errors': field_errors})
 
         item = InventoryRepository.create_item(
             tenant_id=tenant_id,
@@ -457,7 +438,7 @@ def create_inventory_item():
         mix_share_defaults_by_mixer = _get_mix_share_defaults_by_mixer(tenant_id)
         return jsonify(_serialize_item(item, mix_share_defaults_by_mixer=mix_share_defaults_by_mixer)), 201
     except ValueError as exc:
-        return jsonify({'code': 'CONFLICT', 'error': str(exc)}), 409
+        return error_response(ErrorCode.CONFLICT, str(exc), status=409)
 
 
 @inventory_bp.route('/api/inventory/items/<int:item_id>', methods=['PATCH'])
@@ -465,9 +446,7 @@ def create_inventory_item():
 @require_tenant_context
 @role_required(Role.FARMER)
 def update_inventory_item(item_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
 
     name_for_defaults = (data.get('name') or '').strip() if 'name' in data else None
@@ -475,7 +454,7 @@ def update_inventory_item(item_id):
     if name_for_defaults is None or category_for_defaults is None:
         current_item = InventoryRepository.get_item(item_id, tenant_id=tenant_id)
         if not current_item:
-            return jsonify({'error': 'Inventory item not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
         if name_for_defaults is None:
             name_for_defaults = current_item.name
         if category_for_defaults is None:
@@ -516,7 +495,7 @@ def update_inventory_item(item_id):
             cost_per_kg=resolved_defaults['cost_per_kg'],
         )
         if field_errors:
-            return jsonify({'error': 'Bulk Feed nutrition/cost values cannot all be zero.', 'field_errors': field_errors}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Bulk Feed nutrition/cost values cannot all be zero.', status=400, extra={'field_errors': field_errors})
 
     policy_payload = _parse_inventory_item_policy_payload(
         data,
@@ -526,7 +505,7 @@ def update_inventory_item(item_id):
 
     existing_item = InventoryRepository.get_item(item_id, tenant_id=tenant_id)
     if not existing_item:
-        return jsonify({'code': 'NOT_FOUND', 'error': 'Inventory item not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
     before = item_snapshot(existing_item)
     stock_error = _direct_stock_edit_error(existing_item, data)
     if stock_error:
@@ -550,7 +529,7 @@ def update_inventory_item(item_id):
         inclusion_percentage_main_meal=policy_payload['inclusion_percentage_main_meal'] if ('inclusion_percentage_main_meal' in data or 'inclusionPercentageMainMeal' in data) else None,
     )
     if not item:
-        return jsonify({'code': 'NOT_FOUND', 'error': 'Inventory item not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
     InventoryAuditService.item_updated(item, before)
     mix_share_defaults_by_mixer = _get_mix_share_defaults_by_mixer(tenant_id)
     return jsonify(_serialize_item(item, mix_share_defaults_by_mixer=mix_share_defaults_by_mixer)), 200
@@ -561,45 +540,35 @@ def update_inventory_item(item_id):
 @require_tenant_context
 @role_required(Role.FARMER)
 def delete_inventory_item(item_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     existing_item = InventoryRepository.get_item(item_id, tenant_id=tenant_id)
     before = item_snapshot(existing_item) if existing_item else None
     try:
         item = InventoryRepository.delete_item(item_id=item_id, tenant_id=tenant_id)
     except InventoryItemInUseError as error:
-        return jsonify({
-            'code': 'ITEM_IN_USE',
-            'error': (
-                f'{error.item.name} is used by saved feed mixes, batches or stock history, so it cannot be deleted. '
-                'Archive it instead: it keeps its history but is hidden and cannot be added to new mixes.'
-            ),
-            'can_archive': True,
-        }), 409
+        return error_response(ErrorCode.ITEM_IN_USE, f'{error.item.name} is used by saved feed mixes, batches or stock history, so it cannot be deleted. '
+                'Archive it instead: it keeps its history but is hidden and cannot be added to new mixes.', status=409, extra={'can_archive': True})
     if item:
         InventoryAuditService.item_deleted(item_id, before)
     if not item:
-        return jsonify({'error': 'Inventory item not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
     return jsonify({'message': 'Inventory item deleted successfully.', 'deleted': _serialize_item(item, mix_share_defaults_by_mixer={})}), 200
 
 
 @inventory_bp.route('/api/inventory/items/<int:item_id>/data-fixes', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER)
+@requires(INVENTORY_ITEM_DATA_FIX)
 def apply_inventory_data_fix(item_id):
     """Applies the server-computed correction for one of the item's data warnings."""
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': 'Missing or invalid tenant context.'}), 400
+    tenant_id = require_tenant_id()
     item = InventoryRepository.get_item(item_id, tenant_id=tenant_id)
     if not item:
-        return jsonify({'code': 'NOT_FOUND', 'error': 'Inventory item not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
     try:
         correction = IngredientDataQualityService.correction_for(item, (request.get_json(silent=True) or {}).get('code'))
     except ValueError as exc:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     before = item_snapshot(item)
     item = InventoryRepository.update_item(item_id=item_id, tenant_id=tenant_id, **correction)
     InventoryAuditService.item_updated(item, before)
@@ -610,7 +579,7 @@ def apply_inventory_data_fix(item_id):
 @inventory_bp.route('/api/inventory/items/<int:item_id>/archive', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER)
+@requires(INVENTORY_ITEM_ARCHIVE)
 def archive_inventory_item(item_id):
     return _set_item_active(item_id, False)
 
@@ -618,18 +587,16 @@ def archive_inventory_item(item_id):
 @inventory_bp.route('/api/inventory/items/<int:item_id>/restore', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER)
+@requires(INVENTORY_ITEM_RESTORE)
 def restore_inventory_item(item_id):
     return _set_item_active(item_id, True)
 
 
 def _set_item_active(item_id: int, is_active: bool):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': 'Missing or invalid tenant context.'}), 400
+    tenant_id = require_tenant_id()
     item = InventoryRepository.set_item_active(item_id, tenant_id, is_active)
     if not item:
-        return jsonify({'code': 'NOT_FOUND', 'error': 'Inventory item not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
     InventoryAuditService.item_archive_changed(item)
     mix_share_defaults_by_mixer = _get_mix_share_defaults_by_mixer(tenant_id)
     return jsonify(_serialize_item(item, mix_share_defaults_by_mixer=mix_share_defaults_by_mixer)), 200
@@ -640,14 +607,12 @@ def _set_item_active(item_id: int, is_active: bool):
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def list_inventory_movements():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     movements = InventoryRepository.list_transactions_by_tenant(tenant_id)
     movement_type = (request.args.get('movement_type') or '').strip().upper()
     if movement_type in {'IN', 'OUT'}:
         movements = [movement for movement in movements if movement.transaction_type == movement_type]
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     total = len(movements)
     start = (page - 1) * per_page
     end = start + per_page
@@ -658,11 +623,9 @@ def list_inventory_movements():
 @inventory_bp.route('/api/inventory/movements', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER, Role.FARM_HAND)
+@requires(INVENTORY_MOVEMENT_RECORD)
 def create_inventory_movement():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     item_id = data.get('item_id')
     transaction_type_raw = data.get('transaction_type') or data.get('movement_type')
@@ -671,10 +634,10 @@ def create_inventory_movement():
     try:
         movement_type, reason_code = _parse_movement_payload(transaction_type_raw)
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
 
     if not item_id or quantity is None:
-        return jsonify({'error': 'item_id, transaction_type (or movement_type), and quantity are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'item_id, transaction_type (or movement_type), and quantity are required.', status=400)
 
     actor_id = int(get_jwt_identity())
     try:
@@ -693,7 +656,7 @@ def create_inventory_movement():
                 item_id=item_id, quantity=quantity, reason_code=reason_code, notes=data.get('notes'),
             ), actor_id=actor_id)
     except ValueError as exc:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
 
     mix_share_defaults_by_mixer = _get_mix_share_defaults_by_mixer(tenant_id)
     return jsonify({
@@ -710,25 +673,23 @@ def create_inventory_movement():
 @require_tenant_context
 @role_required(Role.FARMER)
 def process_stock_audit(item_id):
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     physical_count_raw = data.get('physical_count')
     if physical_count_raw is None:
-        return jsonify({'error': 'physical_count is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'physical_count is required.', status=400)
 
     try:
         physical_count = float(physical_count_raw)
         if physical_count < 0:
             raise ValueError()
     except (TypeError, ValueError):
-        return jsonify({'error': 'physical_count must be a non-negative number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'physical_count must be a non-negative number.', status=400)
 
     item = InventoryRepository.get_item(item_id, tenant_id)
     if not item:
-        return jsonify({'error': 'Inventory item not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Inventory item not found.', status=404)
 
     system_count = float(item.current_qty)
     discrepancy = physical_count - system_count
@@ -749,7 +710,7 @@ def process_stock_audit(item_id):
                 item_id=item.id, quantity=qty_to_record, reason_code=reason, notes=notes,
             ), actor_id=actor_id)
     except ValueError as exc:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     return jsonify({
         "status": "reconciled",
         "adjustment": discrepancy,
@@ -763,7 +724,7 @@ def process_stock_audit(item_id):
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_ingredient_standards():
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     payload = InventoryStandardsService.list_standards(tenant_id=tenant_id)
     return jsonify(payload), 200
 
@@ -773,16 +734,16 @@ def list_ingredient_standards():
 @require_tenant_context
 @role_required(Role.FARMER)
 def upsert_ingredient_standard():
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     canonical_name = (data.get('canonical_name') or data.get('name') or '').strip()
     if not canonical_name:
-        return jsonify({'error': 'canonical_name is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'canonical_name is required.', status=400)
 
     required_fields = ['protein_grams_per_kg', 'energy_mj_per_kg', 'fiber_grams_per_kg']
     missing = [field for field in required_fields if data.get(field) is None]
     if missing:
-        return jsonify({'error': 'Missing required fields.', 'field_errors': [{'field': field, 'message': 'This field is required.'} for field in missing]}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing required fields.', status=400, extra={'field_errors': [{'field': field, 'message': 'This field is required.'} for field in missing]})
 
     canonical = InventoryStandardsService.upsert_standard(
         canonical_name=canonical_name,
@@ -799,9 +760,7 @@ def upsert_ingredient_standard():
 @require_tenant_context
 @role_required(Role.FARMER)
 def backfill_ingredient_standards_to_inventory():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
 
     payload = request.get_json(silent=True) or {}
     dry_run = bool(payload.get('dry_run', False))
@@ -827,9 +786,7 @@ def backfill_ingredient_standards_to_inventory():
 @require_tenant_context
 @role_required(Role.FARMER, Role.FARM_HAND)
 def inventory_stock_snapshot():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     items = InventoryRepository.list_stock_snapshot(tenant_id)
     mix_share_defaults_by_mixer = _get_mix_share_defaults_by_mixer(tenant_id)
     flag = (request.args.get('flag') or '').strip().lower()
@@ -845,7 +802,7 @@ def inventory_stock_snapshot():
         rows = [row for row in rows if row['lowStock']]
     elif flag == 'critical':
         rows = [row for row in rows if row['critical']]
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     total = len(rows)
     start = (page - 1) * per_page
     end = start + per_page

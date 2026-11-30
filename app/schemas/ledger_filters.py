@@ -6,8 +6,9 @@ never accept different filters.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 
+from app.utils.datetimes import parse_iso_date
 from app.models.finance import TransactionCategory, TransactionType
 from app.services import ledger_classification
 from app.utils.api_errors import ApiError
@@ -23,7 +24,7 @@ def _parse_date(args, *names: str) -> date | None:
         if raw in (None, ''):
             continue
         try:
-            return datetime.fromisoformat(str(raw).split('T')[0]).date()
+            return parse_iso_date(raw, allow_time=True)
         except (TypeError, ValueError):
             raise _invalid(f'{name} must be a valid date in YYYY-MM-DD format.') from None
     return None

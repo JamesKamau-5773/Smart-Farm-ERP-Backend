@@ -79,8 +79,18 @@ def deliver_email(message: EmailMessage) -> None:
         log.exception('Failed to deliver email with subject %r.', message.subject)
 
 
+EMAIL_DELIVERY_SYNC = 'sync'
+EMAIL_DELIVERY_CELERY = 'celery'
+
+
 def dispatch_email(message: EmailMessage) -> None:
-    if current_app.config.get('AUTH_EMAIL_ASYNC'):
+    """The one way the app sends email.
+
+    Synchronous unless EMAIL_DELIVERY is 'celery', which must only be set where a Celery worker
+    is running: without one, queued messages would wait forever. If queueing fails, the message
+    is delivered synchronously instead.
+    """
+    if current_app.config.get('EMAIL_DELIVERY') == EMAIL_DELIVERY_CELERY:
         try:
             from app.tasks.notification_tasks import send_email_task
             send_email_task.delay(asdict(message))

@@ -171,7 +171,9 @@ For an existing Render service, set its **Start Command** to:
 
 Set `DATABASE_URL` to the Render PostgreSQL **internal** connection string and
 set `APP_ENV=production`, `SECRET_KEY`, `JWT_SECRET_KEY` and `MFA_ENCRYPTION_KEYS` (needed for
-the platform admin's two-factor authentication). Then deploy again.
+the platform admin's two-factor authentication). Then deploy again. On Render (where `RENDER` is
+set) the app refuses to start unless `APP_ENV=production`. Every manual production step is listed
+in [docs/production-checklist.md](docs/production-checklist.md).
 
 
 #### Moving the Render service to Docker
@@ -202,10 +204,12 @@ To run the test suite, execute the following command from the `backend` director
 python -m pytest -q tests          # or: python -m unittest discover -s tests
 ```
 
-The tests run against a separate PostgreSQL database defined by `TEST_DATABASE_URL`. Every test
-drops and recreates the schema, so the suite refuses to start unless that database is local,
-different from `DATABASE_URL` and has "test" in its name (`tests/db_guard.py`;
-`TEST_DATABASE_LOCAL_HOSTS` adds host names such as a compose service).
+The tests run against a separate PostgreSQL database defined by `TEST_DATABASE_URL`. The suite
+drops and recreates the schema once per run and empties every table between tests, so it refuses
+to start unless that database is local, different from `DATABASE_URL` and has "test" in its name
+(`tests/db_guard.py`; `TEST_DATABASE_LOCAL_HOSTS` adds host names such as a compose service).
+Install `requirements-dev.txt` for the test-only packages; CI needs are in
+[docs/ci-requirements.md](docs/ci-requirements.md).
 
 ## Platform admin
 
@@ -215,6 +219,7 @@ the server only:
 
 ```bash
 flask platform status
+flask platform reset-password --reason "…" [--dry-run]
 flask platform reset-2fa --reason "…" [--dry-run]
 flask platform transfer-super-admin --to <phone> --reason "…" [--dry-run]
 flask platform move-super-admin --reason "…" [--dry-run]
@@ -222,6 +227,29 @@ flask platform split-super-admin --username <name> --reason "…" [--dry-run]
 ```
 
 See [docs/platform-admin.md](docs/platform-admin.md).
+
+## Operations
+
+- **Errors.** Every error response is `{"code": "STRING_CODE", "error": "message", "details"?: {}}`
+  (`app/utils/api_errors.py`). The codes are listed in
+  [docs/contracts/errors.md](docs/contracts/errors.md); after changing the registry run
+  `flask errors docs` (a test fails while the file is out of date). Routes return
+  `error_response(ErrorCode.X, ...)`; services raise `ApiError(ErrorCode.X, ...)`.
+- **Time.** "Now" and "today" come only from `app/utils/clock.py` (`utc_now`, `farm_today`,
+  `farm_day_bounds`): times are stored in UTC, farm days follow Africa/Nairobi. A test fails on
+  any direct `date.today()` or `datetime.now()` in `app/`.
+- **Logs.** One JSON line per event with the request id (`X-Request-ID`, echoed on every
+  response); `LOG_LEVEL` sets the level. Mask personal data with `app/utils/masking.py` before
+  logging it. `SENTRY_DSN` turns on Sentry, with events scrubbed of personal data.
+- **Scheduled jobs.** `flask jobs list`; `flask jobs run <name>` runs one job under a per-job
+  advisory lock and records it in `job_runs` (exit code 1 on failure). On Render each job is a
+  Cron Job service in `render.yaml`. `purge-idempotency-records` runs daily at 03:15 EAT and keeps
+  `IDEMPOTENCY_RETENTION_DAYS` (default 30) days.
+- **Email.** `EMAIL_DELIVERY=sync` (default) sends during the request; `celery` only where a
+  Celery worker is deployed.
+- **Uploads.** Production stores files on Cloudinary only (`CLOUDINARY_URL`); without it uploads
+  are refused with `503 STORAGE_NOT_CONFIGURED`. `flask uploads report` (read-only) counts stored
+  file references by where they point.
 
 ## Database Backups
 
@@ -248,7 +276,7 @@ A high-level overview of the available API endpoints:
 - `POST /api/auth/login`: Log in to get a JWT.
 - `POST /api/auth/logout`: Log out and invalidate the token.
 
-- `POST /api/operations/cows`: Add a new cow.
+- `POST /api/herd`: Add a new cow.
 - `POST /api/operations/cows/<id>/milk`: Record milk production.
 - `GET|POST /api/production/yield`, `GET|PATCH|DELETE /api/production/yield/<id>`: Milk records. Rows carry
   `milker_name`, `recorded_by_name`, `recorded_via`, `vs_avg_litres` and `significant_drop`; `POST` and `PATCH`
@@ -258,7 +286,7 @@ A high-level overview of the available API endpoints:
 - `POST /api/clinical/cows/<id>/medical`: Log a vet visit (VET only).
 - `PUT /api/clinical/cows/<id>/hardlock`: Lock/unlock a cow's milk for sale (FARMER only).
 
-- `GET /api/finance/unit-cost`: Calculate the daily cost per liter of milk.
+- `GET /api/reports/dairy-unit-economics`: Cost per litre and unit economics.
 
 - `POST /api/auth/mfa/enrollment`, `POST /api/auth/mfa/enrollment/confirm`, `POST /api/auth/mfa/verify`: platform admin two-factor authentication.
 - `POST /api/tenant/cooperatives` and `/api/tenant/cooperatives/<id>/members[/bulk]`: platform admin only (2FA-verified session).

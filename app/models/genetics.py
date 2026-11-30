@@ -1,6 +1,5 @@
-from datetime import datetime, timezone
-
 from app import db
+from app.utils.clock import utc_now
 
 
 class GeneticTraitDefinition(db.Model):
@@ -59,13 +58,13 @@ class GeneticProfile(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=utc_now,
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     trait_scores = db.relationship(
@@ -117,8 +116,8 @@ class GeneticTraitScore(db.Model):
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     trait_definition = db.relationship('GeneticTraitDefinition', lazy='joined')

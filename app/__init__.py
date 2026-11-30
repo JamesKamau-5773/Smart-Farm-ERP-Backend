@@ -5,7 +5,7 @@ from flask_jwt_extended import JWTManager
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_migrate import Migrate
-from config import Config
+from config import Config, assert_safe_runtime_environment
 from flask_cors import CORS
 
 from app.celery_utils import make_celery
@@ -17,8 +17,15 @@ migrate = Migrate()
 celery = None  # Initialised by create_app(); imported by app.tasks.*
 
 def create_app(config_class=Config):
+    assert_safe_runtime_environment()
     app = Flask(__name__)
     app.config.from_object(config_class)
+
+    # One logger (JSON lines with a request id) and optional Sentry, before anything can log.
+    from app.utils.logging_setup import configure_logging
+    from app.utils.monitoring import init_monitoring
+    configure_logging(app)
+    init_monitoring(app)
 
     # Behind Render's proxies REMOTE_ADDR is an internal address; use the visitor's.
     from app.utils import client_ip
@@ -46,7 +53,11 @@ def create_app(config_class=Config):
         "http://localhost:3000",
         "http://localhost:5173",
     })
-    CORS(app, supports_credentials=True, origins=sorted(cors_origins))
+    # Headers the browser may read on cross-origin responses: the frontend's wait countdown reads
+    # Retry-After on a 429, and support reports quote X-Request-ID. X-RateLimit-* stay unexposed.
+    from app.utils.logging_setup import REQUEST_ID_HEADER
+    CORS(app, supports_credentials=True, origins=sorted(cors_origins),
+         expose_headers=['Retry-After', REQUEST_ID_HEADER])
 
     global celery
     celery = make_celery(app)
@@ -70,14 +81,18 @@ def create_app(config_class=Config):
         enforce_phone_verification,
         enforce_platform_session,
         enforce_required_password_reset,
+        enforce_subscription_read_only,
         set_tenant_context,
     )
+    from app.utils.context import check_tenant_header
     app.before_request(set_tenant_context)
+    app.before_request(check_tenant_header)
     app.before_request(enforce_demo_read_only)
     app.before_request(enforce_platform_session)
     app.before_request(enforce_required_password_reset)
     app.before_request(enforce_phone_verification)
     app.before_request(enforce_page_access)
+    app.before_request(enforce_subscription_read_only)
     app.before_request(begin_idempotent_request)
     app.after_request(complete_idempotent_request)
 
@@ -105,6 +120,8 @@ def create_app(config_class=Config):
     from app.models.messaging import ChatSession
     from app.models.idempotency import IdempotencyRecord
     from app.models.mfa import MfaSession, UserMfaCredential, UserMfaRecoveryCode
+    from app.models.job_run import JobRun
+    from app.models.subscription import SubscriptionLedgerEntry
 
     from app.services.session_service import SessionService
 
@@ -136,6 +153,7 @@ def create_app(config_class=Config):
     from app.api.inventory import inventory_bp
     from app.api.finance import finance_bp
     from app.api.period_totals import period_totals_bp
+    from app.api.farm_settings import farm_settings_bp
     from app.api.webhooks import webhooks_bp
     from app.api.whatsapp_webhook import whatsapp_bp
     from app.api.hr import hr_bp
@@ -155,7 +173,7 @@ def create_app(config_class=Config):
     from app.api import api_bp
 
     # Register Global Error Handlers
-    from app.utils.errors import register_error_handlers
+    from app.utils.api_errors import register_error_handlers
     register_error_handlers(app)
 
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
@@ -188,6 +206,7 @@ def create_app(config_class=Config):
     app.register_blueprint(genetics_bp, url_prefix='/api/v1/genetics')
     app.register_blueprint(reports_bp)
     app.register_blueprint(period_totals_bp)
+    app.register_blueprint(farm_settings_bp)
     app.register_blueprint(uploads_bp)
     app.register_blueprint(milk_dispositions_bp)
     app.register_blueprint(onboarding_bp, url_prefix='/api/onboarding')

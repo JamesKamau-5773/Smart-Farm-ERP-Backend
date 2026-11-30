@@ -3,24 +3,22 @@ from datetime import date, time
 import pytest
 
 from app import create_app, db
-from app.models.farm import Farm
 from app.models.livestock import HerdsmanRoutineTemplate
-from app.models.supply import InventoryItem, InventoryTransaction, MilkLog
-from app.models.tenant import Tenant
-from app.models.user import User
+from app.models.supply import InventoryItem, InventoryTransaction
 from config import TestConfig
+from tests import database
+from tests.factories import login_headers, make_farm, make_milk_log, make_tenant, make_user
 
 
 @pytest.fixture
 def app():
     app = create_app(TestConfig)
     with app.app_context():
-        db.session.remove()
-        db.drop_all()
-        db.create_all()
-        yield app
-        db.session.remove()
-        db.drop_all()
+        database.start_test()
+        try:
+            yield app
+        finally:
+            database.finish_test()
 
 
 @pytest.fixture
@@ -30,43 +28,17 @@ def client(app):
 
 @pytest.fixture
 def tenant_factory(app):
-    def _create(*, name='Tenant', tenant_type='single'):
-        tenant = Tenant(name=name, tenant_type=tenant_type)
-        db.session.add(tenant)
-        db.session.flush()
-        return tenant
-
-    return _create
+    return make_tenant
 
 
 @pytest.fixture
 def farm_factory(app):
-    def _create(*, tenant, name='Farm'):
-        farm = Farm(tenant_id=tenant.id, name=name)
-        db.session.add(farm)
-        db.session.flush()
-        return farm
-
-    return _create
+    return make_farm
 
 
 @pytest.fixture
 def user_factory(app):
-    def _create(*, tenant, username, password='password', role='FARMER', name=None, email=None, identifier=None):
-        user = User(
-            tenant_id=tenant.id,
-            identifier=identifier or f'{username}_id',
-            username=username,
-            name=name or username,
-            email=email or f'{username}@example.com',
-            role=role,
-        )
-        user.set_password(password)
-        db.session.add(user)
-        db.session.flush()
-        return user
-
-    return _create
+    return make_user
 
 
 @pytest.fixture
@@ -130,17 +102,34 @@ def inventory_transaction_factory(app):
 @pytest.fixture
 def milk_log_factory(app):
     def _create(*, tenant, cow_id, amount_liters=0, session_name='Morning', recorded_by=None, day=None):
-        log = MilkLog(
-            tenant_id=tenant.id,
-            cow_id=cow_id,
-            amount_liters=amount_liters,
-            session=session_name,
-            recorded_by=recorded_by,
-        )
-        if day is not None:
-            log.timestamp = day
-        db.session.add(log)
-        db.session.flush()
-        return log
+        return make_milk_log(tenant=tenant, cow_id=cow_id, amount_liters=amount_liters,
+                             session_name=session_name, recorded_by=recorded_by, timestamp=day)
 
     return _create
+
+
+@pytest.fixture
+def default_tenant(app):
+    """The first tenant (id 1, ids restart per test) with its farm, committed."""
+    tenant = make_tenant(name='Default Tenant')
+    make_farm(tenant=tenant, name='Default Farm')
+    db.session.commit()
+    return tenant
+
+
+@pytest.fixture
+def app_context(app, default_tenant):
+    """An app context with the default tenant (id 1) in place; for service and repository tests."""
+    return app
+
+
+@pytest.fixture
+def auth_token(app, default_tenant):
+    """Access token of a farm owner (FARMER) in the default tenant.
+
+    Signs in through a separate client, so the test's ``client`` holds no session cookie and a
+    request without the token really is unauthenticated.
+    """
+    make_user(tenant=default_tenant, username='owner', role='FARMER')
+    db.session.commit()
+    return login_headers(app.test_client(), username='owner')['Authorization'].removeprefix('Bearer ')

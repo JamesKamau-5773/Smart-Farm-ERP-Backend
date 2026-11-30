@@ -21,7 +21,8 @@ from app.models.supply import (
     MilkLog,
 )
 from app.services.feeding_group_recipe_policy_service import FeedingGroupRecipePolicyService
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today, utc_now
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class InsufficientStockError(ValueError):
@@ -80,7 +81,7 @@ class NutritionService:
             end_date = batch.depleted_on + timedelta(days=3)
             end_dt = datetime.combine(end_date, datetime.max.time(), tzinfo=timezone.utc)
         else:
-            end_dt = datetime.now(timezone.utc)
+            end_dt = utc_now()
             end_date = end_dt.date()
 
         return start_date, end_date, start_dt, end_dt
@@ -164,7 +165,7 @@ class NutritionService:
     def get_batch_consumption_status(*, tenant_id: int, batch_id: int):
         batch = FeedBatch.query.filter_by(id=batch_id, tenant_id=tenant_id).first()
         if not batch:
-            return jsonify({'error': 'Batch not found for this tenant.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Batch not found for this tenant.', status=404)
 
         pace = NutritionService.batch_consumption_pace(batch, tenant_id=tenant_id)
         return jsonify({
@@ -185,33 +186,29 @@ class NutritionService:
         formula_id_raw = data.get('formulaId')
         formula_id = NutritionService._optional_int(formula_id_raw)
         if formula_id is None and formula_id_raw not in (None, '') and str(formula_id_raw).strip().lower() not in {'null', 'none'}:
-            return jsonify({'error': 'formulaId must be a valid positive integer or null.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'formulaId must be a valid positive integer or null.', status=400)
         ingredients_payload = data.get('ingredients') or []
 
         if not ingredients_payload:
-            return jsonify({'error': 'At least one ingredient is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'At least one ingredient is required.', status=400)
 
         try:
             total_weight = Decimal(str(data.get('totalWeight')))
         except (TypeError, InvalidOperation):
-            return jsonify({'error': 'totalWeight must be a valid number.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'totalWeight must be a valid number.', status=400)
 
         if total_weight <= 0:
-            return jsonify({'error': 'totalWeight must be greater than zero.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'totalWeight must be greater than zero.', status=400)
 
         submitted_weight_sum = Decimal('0')
         for entry in ingredients_payload:
             try:
                 submitted_weight_sum += Decimal(str(entry.get('weight') or 0))
             except (TypeError, InvalidOperation):
-                return jsonify({'error': 'Each ingredient requires a valid weight.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires a valid weight.', status=400)
         if submitted_weight_sum <= 0 or abs(submitted_weight_sum - total_weight) > (total_weight * Decimal('0.01')):
-            return jsonify({
-                'error': (
-                    f'Ingredient weights must sum to the batch total ({total_weight} kg); '
-                    f'got {submitted_weight_sum} kg.'
-                )
-            }), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, f'Ingredient weights must sum to the batch total ({total_weight} kg); '
+                    f'got {submitted_weight_sum} kg.', status=400)
 
         try:
             formula = None
@@ -228,7 +225,7 @@ class NutritionService:
                         .first()
                     )
                     if not planner_recipe:
-                        return jsonify({'error': 'Formula not found for this tenant.'}), 404
+                        return error_response(ErrorCode.NOT_FOUND, 'Formula not found for this tenant.', status=404)
 
             resolved_entries = []
             resolved_ingredient_ids = set()
@@ -404,7 +401,7 @@ class NutritionService:
                 cost_per_kg=cost_per_kg,
                 status='ACTIVE',
                 created_by=user_id,
-                posted_at=datetime.now(timezone.utc),
+                posted_at=utc_now(),
             )
             db.session.add(batch)
             db.session.flush()
@@ -425,7 +422,7 @@ class NutritionService:
                         reason_code='FEED_BATCH_MIX',
                         notes=f'Used in feed batch #{batch.id}: {batch.batch_name}',
                         logged_by=user_id,
-                        transaction_date=datetime.now(timezone.utc),
+                        transaction_date=utc_now(),
                     ))
 
                 batch_ingredient = BatchIngredient(
@@ -490,42 +487,37 @@ class NutritionService:
             return jsonify(response_payload), 201
         except InsufficientStockError as exc:
             db.session.rollback()
-            return jsonify({
-                'error': str(exc),
-                'code': 'INSUFFICIENT_STOCK',
-                'shortages': exc.shortages,
-                'maximumFeasibleBatchWeight': float(exc.max_batch_weight.quantize(Decimal('0.001'))),
-            }), 400
+            return error_response(ErrorCode.INSUFFICIENT_STOCK, str(exc), status=400, extra={'shortages': exc.shortages, 'maximumFeasibleBatchWeight': float(exc.max_batch_weight.quantize(Decimal('0.001')))})
         except ValueError as exc:
             db.session.rollback()
-            return jsonify({'error': str(exc)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
         except IntegrityError as exc:
             db.session.rollback()
             current_app.logger.exception('Batch processing integrity failure: %s', exc)
-            return jsonify({'error': 'Batch data conflicts with an existing tenant record.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Batch data conflicts with an existing tenant record.', status=409)
         except SQLAlchemyError as exc:
             db.session.rollback()
             current_app.logger.exception('Batch processing DB failure: %s', exc)
-            return jsonify({'error': 'Database transaction failed while processing batch.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Database transaction failed while processing batch.', status=500)
 
     @staticmethod
     def record_consumption_event(*, tenant_id: int, batch_id: int, user_id: int | None, data: dict):
         try:
             consumed_weight = Decimal(str(data.get('consumedWeight')))
         except (TypeError, InvalidOperation):
-            return jsonify({'error': 'consumedWeight must be a valid number.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'consumedWeight must be a valid number.', status=400)
 
         if consumed_weight <= 0:
-            return jsonify({'error': 'consumedWeight must be greater than zero.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'consumedWeight must be greater than zero.', status=400)
 
         consumed_on_raw = data.get('consumedOn')
         if consumed_on_raw:
             try:
                 consumed_on = datetime.fromisoformat(str(consumed_on_raw)).date()
             except ValueError:
-                return jsonify({'error': 'consumedOn must be a valid ISO date (YYYY-MM-DD).'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'consumedOn must be a valid ISO date (YYYY-MM-DD).', status=400)
             if consumed_on > farm_today():
-                return jsonify({'error': 'consumedOn cannot be in the future.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'consumedOn cannot be in the future.', status=400)
         else:
             consumed_on = farm_today()
 
@@ -534,9 +526,9 @@ class NutritionService:
                 data.get('feeding_group')
             )
         except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
         if feeding_group is None:
-            return jsonify({'error': 'feeding_group is required for every consumption event.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'feeding_group is required for every consumption event.', status=400)
 
         try:
             batch_query = FeedBatch.query.filter_by(id=batch_id, tenant_id=tenant_id)
@@ -544,10 +536,10 @@ class NutritionService:
                 batch_query = batch_query.with_for_update()
             batch = batch_query.first()
             if not batch:
-                return jsonify({'error': 'Batch not found for this tenant.'}), 404
+                return error_response(ErrorCode.NOT_FOUND, 'Batch not found for this tenant.', status=404)
 
             if batch.status == 'VOIDED':
-                return jsonify({'error': 'Cannot consume a voided batch.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Cannot consume a voided batch.', status=400)
 
             existing_consumed = (
                 db.session.query(func.coalesce(func.sum(FeedBatchConsumptionEvent.consumed_weight), 0))
@@ -560,14 +552,10 @@ class NutritionService:
             existing_consumed = Decimal(str(existing_consumed or 0))
             remaining_weight = max(Decimal('0'), Decimal(str(batch.total_weight)) - existing_consumed)
             if batch.status == 'DEPLETED' or remaining_weight <= 0:
-                return jsonify({'error': 'This batch is already depleted.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'This batch is already depleted.', status=400)
             if consumed_weight > remaining_weight:
-                return jsonify({
-                    'error': (
-                        f'Consumed weight cannot exceed the remaining batch weight of '
-                        f'{remaining_weight} kg.'
-                    )
-                }), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, f'Consumed weight cannot exceed the remaining batch weight of '
+                        f'{remaining_weight} kg.', status=400)
 
             event = FeedBatchConsumptionEvent(
                 tenant_id=tenant_id,
@@ -606,7 +594,7 @@ class NutritionService:
             }), 200
         except SQLAlchemyError:
             db.session.rollback()
-            return jsonify({'error': 'Database transaction failed while recording consumption event.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Database transaction failed while recording consumption event.', status=500)
 
     @staticmethod
     def get_feed_cost_efficiency(*, tenant_id: int, saleable_only: bool = False):
@@ -702,7 +690,7 @@ class NutritionService:
         """
         from app.models.supply import RecipeIngredient
 
-        today = datetime.now(timezone.utc).date()
+        today = farm_today()
 
         recipes = FeedRecipe.query.filter_by(tenant_id=tenant_id).all()
         recipe_signature = {}  # recipe_id -> frozenset of (name, rounded_pct)

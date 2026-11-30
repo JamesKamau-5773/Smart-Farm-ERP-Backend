@@ -1,6 +1,6 @@
 from __future__ import annotations
 from flask import Blueprint, request, jsonify, g, current_app, Response
-from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.services.livestock_service import LivestockService
 from app.services.production_service import ProductionService
 from app.services.breeding_service import BreedingService
@@ -16,44 +16,39 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import date, datetime, time as dt_time, timezone, timedelta
+from datetime import datetime, time as dt_time, timezone, timedelta
 from decimal import Decimal
 import time
+from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
+from app.utils.current_user import live_user
 from app.utils.decorators import role_required
-from app.utils.jwt_payload import parse_public_int_id
-from app.models.user import Role, User
+from app.models.user import Role
 from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticTraitScore
 from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
 from app.services.cow_status_service import CowStatusService
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
 from app.api.period_totals import production_period_summary
-from app.repositories.production_query import apply_production_filters, milk_status_sql
+from app.repositories.production_query import apply_production_filters
 from app.models.hr import Employee
+from app.models.farm import Farm
 from app.services.milk_row_context import milk_row_context
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
+from app.services.milk_lists import daily_page, list_summary
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import farm_timestamp_for, to_farm_date
+from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
+from app.utils.context import require_tenant_id
+from app.utils.pagination import page_params
+from app.utils.user_display import name_for_employee
 
 operations_bp = Blueprint('operations', __name__)
 operations_alias_bp = Blueprint('operations_alias', __name__)
 
 
-def _pagination_params():
-    try:
-        page = max(int(request.args.get('page', 1)), 1)
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(request.args.get('per_page', 20))
-    except (TypeError, ValueError):
-        per_page = 20
-    per_page = min(max(per_page, 1), 200)
-    return page, per_page
-
 
 def _paginate_query(query):
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     paginated = query.paginate(page=page, per_page=per_page, error_out=False)
     return paginated
 
@@ -61,13 +56,8 @@ def _paginate_query(query):
 def _age_months(dob):
     if not dob:
         return None
-    today = date.today()
+    today = farm_today()
     return max((today.year - dob.year) * 12 + (today.month - dob.month), 0)
-
-
-def _get_tenant_id_from_claims():
-    scope = _get_request_scope()
-    return scope['tenant_id']
 
 
 def _resolve_cow_by_identifier(animal_identifier, tenant_id):
@@ -97,28 +87,6 @@ def _serialize_dam_summary(dam_id, tenant_id):
     return {'id': dam.id, 'tag_number': dam.tag_number, 'name': dam.name}
 
 
-def _parse_public_or_int(value, prefix):
-    if value is None:
-        return None
-    try:
-        return parse_public_int_id(value, prefix)
-    except (TypeError, ValueError, AttributeError):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-
-
-def _get_request_scope():
-    claims = get_jwt() or {}
-    tenant_raw = getattr(g, 'tenant_id', None) or claims.get('tenant_id')
-    farm_raw = getattr(g, 'farm_id', None) or claims.get('farm_id')
-    return {
-        'tenant_id': _parse_public_or_int(tenant_raw, 'tenant_'),
-        'farm_id': _parse_public_or_int(farm_raw, 'farm_'),
-    }
-
-
 def _milk_log_status(log):
     # Flags are authoritative over the column's generic 'RECORDED' default; only an explicit
     # VERIFIED status (or verified_at) should short-circuit the flag-derived status below.
@@ -134,26 +102,13 @@ def _milk_log_status(log):
     return MilkLog.STATUS_RECORDED
 
 
-def _user_can_verify_yield():
-    # The live role from the database, never the token's claim.
-    try:
-        user = db.session.get(User, int(get_jwt_identity()))
-    except (TypeError, ValueError):
-        user = None
-    return bool(user and user.is_active and user.role in {Role.FARM_ADMIN, Role.FARM_MANAGER, Role.ADMIN, Role.FARMER})
-
-
 def _parse_milker(data, tenant_id):
     """``(employee_id | None, error_response | None)`` for the optional ``milker_id`` field:
     the employee who milked, when it wasn't the person entering the record."""
     raw = data.get('milker_id')
     if raw in (None, ''):
         return None, None
-    invalid = (jsonify({
-        'code': 'VALIDATION_ERROR',
-        'error': 'milker_id must be an employee on this farm.',
-        'fields': {'milker_id': 'invalid'},
-    }), 400)
+    invalid = error_response(ErrorCode.VALIDATION_ERROR, 'milker_id must be an employee on this farm.', status=400, extra={'fields': {'milker_id': 'invalid'}})
     if isinstance(raw, bool):
         return None, invalid
     try:
@@ -187,12 +142,13 @@ def _serialize_milk_session(log, cow_tag=None, cow_name=None, context=None):
         'milkingDate': milking_date,
         'status': _milk_log_status(log),
         'milker': log.recorded_by,
-        # Who milked: the employee named on the record, else the person who entered it.
+        # Who milked: the employee named on the record; null when none was recorded.
         'milker_id': context.get('milker_id'),
         'milker_name': context.get('milker_name'),
         # Who entered it, and how ("WhatsApp" when there's no name to show).
         'recorded_by': log.recorded_by,
         'recorded_by_name': context.get('recorded_by_name'),
+        'recorded_by_is_milker': context.get('recorded_by_is_milker'),
         'recorded_via': getattr(log, 'source', None) or MilkLog.SOURCE_APP,
         # Against the cow's average over the drop rule's window (BR-025). significant_drop is
         # the drop rule's own verdict, the same one that raised any milk-drop alert.
@@ -215,17 +171,22 @@ def _parse_history_date_bounds(start_date_raw, end_date_raw):
     end_is_exclusive = False
 
     if start_date_raw:
-        parsed = datetime.fromisoformat(str(start_date_raw))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        start_dt = parsed
+        raw = str(start_date_raw)
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is None and len(raw) == 10:
+            # A date-only start is the start of that farm day.
+            start_dt = farm_day_bounds(parsed.date())[0]
+        else:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            start_dt = parsed
 
     if end_date_raw:
         raw = str(end_date_raw)
         parsed = datetime.fromisoformat(raw)
         if parsed.tzinfo is None and len(raw) == 10:
-            # Date-only end filters should include the whole day.
-            end_dt = datetime.combine(parsed.date() + timedelta(days=1), dt_time.min, tzinfo=timezone.utc)
+            # Date-only end filters include the whole farm day.
+            end_dt = farm_day_bounds(parsed.date())[1]
             end_is_exclusive = True
         else:
             if parsed.tzinfo is None:
@@ -254,7 +215,7 @@ def _compute_daily_average_and_peak(log_rows):
 
 
 def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
-    today = today or date.today()
+    today = today or farm_today()
     seven_day_start = today - timedelta(days=7)
     rows = (
         MilkLog.query.filter(
@@ -327,7 +288,7 @@ def _parse_milking_date(data):
     try:
         return datetime.strptime(raw, '%Y-%m-%d').date(), None
     except (ValueError, TypeError):
-        return None, (jsonify({'error': 'milking_date must be in YYYY-MM-DD format.'}), 400)
+        return None, error_response(ErrorCode.VALIDATION_ERROR, 'milking_date must be in YYYY-MM-DD format.', status=400)
 
 
 def _serialize_animal_summary(cow, tenant_id=None):
@@ -381,9 +342,7 @@ def _serialize_animal_event(event):
 @role_required(Role.FARM_HAND, Role.FARMER) # Only Farm Hands and Farmer log the daily yield
 def log_milk(cow_id_or_tag):
     user_id = get_jwt_identity() # This is the user ID, not the cow ID
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json()
 
@@ -391,14 +350,14 @@ def log_milk(cow_id_or_tag):
     session = data.get('session') # e.g., 'Morning', 'Evening', or 'Midday'
 
     if not amount or not session:
-        return jsonify({"error": "Amount and Session parameters are required."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Amount and Session parameters are required.", status=400)
 
     try:
         amount_float = float(amount)
         if amount_float <= 0:
-             return jsonify({"error": "Amount must be greater than 0."}), 400
+             return error_response(ErrorCode.VALIDATION_ERROR, "Amount must be greater than 0.", status=400)
     except ValueError:
-        return jsonify({"error": "Amount must be a valid number."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "Amount must be a valid number.", status=400)
 
     milking_date, date_error = _parse_milking_date(data)
     if date_error:
@@ -406,7 +365,7 @@ def log_milk(cow_id_or_tag):
 
     cow = _resolve_cow_by_identifier(cow_id_or_tag, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     milker_id, milker_error = _parse_milker(data, tenant_id)
     if milker_error:
@@ -424,32 +383,26 @@ def log_milk(cow_id_or_tag):
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def add_semen_inventory():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return BreedingService.add_semen_inventory(tenant_id, data)
+    return jsonify(BreedingService.add_semen_inventory(tenant_id, data)), 201
 
 
 @operations_bp.route('/semen-inventory', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
 def list_semen_inventory():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
-    return BreedingService.list_semen_inventory(tenant_id)
+    return jsonify(BreedingService.list_semen_inventory(tenant_id)), 200
 
 
 @operations_bp.route('/breeding-logs', methods=['POST'])
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def log_insemination():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     user_id = getattr(g, 'actor_id', None)
@@ -461,9 +414,10 @@ def log_insemination():
             ip_address=request.remote_addr,
         )
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    except RuntimeError as exc:
-        return jsonify({"error": str(exc)}), 500
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
+    except RuntimeError:
+        current_app.logger.exception('Recording an insemination with its expense failed.')
+        return error_response(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE, status=500)
 
 
 @operations_bp.route('/breeding-logs', methods=['GET'])
@@ -479,55 +433,45 @@ def list_insemination_logs():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def update_insemination_log(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
-    return BreedingService.update_insemination(tenant_id, log_id, request.get_json() or {})
+    return jsonify(BreedingService.update_insemination(tenant_id, log_id, request.get_json() or {})), 200
 
 
 @operations_bp.route('/breeding-logs/<int:log_id>/certificate', methods=['POST'])
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def upload_breeding_certificate(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
     file_storage = request.files.get('file') or request.files.get('certificate')
-    return BreedingService.attach_certificate_image(tenant_id, log_id, file_storage)
+    return jsonify(BreedingService.attach_certificate_image(tenant_id, log_id, file_storage)), 200
 
 
 @operations_bp.route('/breeding-logs/<int:log_id>/status', methods=['PUT'])
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def update_insemination_status(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return BreedingService.update_breeding_status(tenant_id, log_id, data)
+    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data)), 200
 
 
 @operations_bp.route('/breeding/performance', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def get_bull_performance_summary():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant in token."}), 400
+    tenant_id = require_tenant_id()
 
-    return BreedingService.bull_performance_summary(tenant_id)
+    return jsonify(BreedingService.bull_performance_summary(tenant_id)), 200
 
 
 @operations_bp.route('/api/herd', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_herd():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     status = request.args.get('status')
     search = (request.args.get('q') or '').strip()
     # Allow clients to request inactive animals if needed for archival views.
@@ -612,9 +556,7 @@ def list_herd():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_herd_member():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     tag_number = (
@@ -633,12 +575,12 @@ def create_herd_member():
     sire_pta_scores = data.get('sire_pta_scores') or data.get('sirePTAScores')
 
     if not tag_number or not date_of_birth:
-        return jsonify({'error': 'tag_number and date_of_birth are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'tag_number and date_of_birth are required.', status=400)
     from datetime import date
     try:
         dob = date.fromisoformat(str(date_of_birth))
     except ValueError:
-        return jsonify({'error': 'date_of_birth must be in YYYY-MM-DD format.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'date_of_birth must be in YYYY-MM-DD format.', status=400)
 
     # Check for an ACTIVE cow with the same tag number.
     # The unique constraint is on active cows, but this provides a clearer error message.
@@ -647,7 +589,7 @@ def create_herd_member():
         tenant_id=tenant_id, tag_number=tag_number, is_active=True
     ).first()
     if existing_cow:
-        return jsonify({'error': 'An active cow with this tag_number already exists for this tenant.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'An active cow with this tag_number already exists for this tenant.', status=409)
 
     try:
         cow = CowRepository.create_livestock(
@@ -659,7 +601,7 @@ def create_herd_member():
             dam_id=dam_id,
         )
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 409
+        return error_response(ErrorCode.CONFLICT, str(exc), status=409)
 
     # Wire genetic projection if dam_id is provided
     if dam_id and cow.id:
@@ -706,13 +648,11 @@ def create_herd_member():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def get_herd_member(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
     computed_fields = CowStatusService.compute_status_fields(cow, tenant_id)
     payload = {
         'id': cow.id,
@@ -747,25 +687,23 @@ def get_herd_member(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER)
 def update_herd_member(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
     data = request.get_json() or {}
     tag_number = data.get('tag_number') or data.get('tag') or data.get('tagNumber')
     if tag_number is not None:
         tag_number = str(tag_number).strip()
         if not tag_number:
-            return jsonify({'error': 'tag_number cannot be empty.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'tag_number cannot be empty.', status=400)
         if tag_number != cow.tag_number:
             duplicate = Cow.query.filter_by(
                 tenant_id=tenant_id, tag_number=tag_number, is_active=True
             ).filter(Cow.id != cow.id).first()
             if duplicate:
-                return jsonify({'error': 'An active cow with this tag_number already exists for this tenant.'}), 409
+                return error_response(ErrorCode.CONFLICT, 'An active cow with this tag_number already exists for this tenant.', status=409)
         cow.tag_number = tag_number
     if 'name' in data:
         cow.name = data.get('name')
@@ -776,7 +714,7 @@ def update_herd_member(cow_id=None, animal_id=None):
         try:
             cow.date_of_birth = datetime.strptime(date_of_birth_raw, '%Y-%m-%d').date()
         except ValueError:
-            return jsonify({'error': 'date_of_birth must be in YYYY-MM-DD format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'date_of_birth must be in YYYY-MM-DD format.', status=400)
     if 'current_status' in data:
         # FIX: Update the 'status' database column, not the 'current_status' property
         cow.status = data.get('current_status')
@@ -799,26 +737,26 @@ def update_herd_member(cow_id=None, animal_id=None):
             try:
                 cow.birth_weight_kg = round(float(birth_weight_raw), 2)
             except (TypeError, ValueError):
-                return jsonify({'error': 'birth_weight_kg must be a valid number.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'birth_weight_kg must be a valid number.', status=400)
 
     if 'last_calving_date' in data and data['last_calving_date'] is not None:
         try:
             cow.last_calving_date = datetime.strptime(data['last_calving_date'], '%Y-%m-%d').date()
         except ValueError:
-            return jsonify({'error': 'last_calving_date must be in YYYY-MM-DD format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'last_calving_date must be in YYYY-MM-DD format.', status=400)
     if 'pregnancy_status' in data:
         cow.pregnancy_status = data.get('pregnancy_status')
     if 'due_date' in data and data['due_date'] is not None:
         try:
             cow.due_date = datetime.strptime(data['due_date'], '%Y-%m-%d').date()
         except ValueError:
-            return jsonify({'error': 'due_date must be in YYYY-MM-DD format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'due_date must be in YYYY-MM-DD format.', status=400)
 
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'An active cow with this tag_number already exists for this tenant.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'An active cow with this tag_number already exists for this tenant.', status=409)
 
     # Return a comprehensive payload consistent with GET /api/animals/<cow_id>
     computed_fields = CowStatusService.compute_status_fields(cow, tenant_id)
@@ -845,13 +783,11 @@ def update_herd_member(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER)
 def upload_animal_photo(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     file_storage = request.files.get('file') or request.files.get('photo')
     from app.services.animal_photo_service import AnimalPhotoService
@@ -859,11 +795,11 @@ def upload_animal_photo(cow_id=None, animal_id=None):
     try:
         AnimalPhotoService.upload_photo(tenant_id=tenant_id, cow=cow, file_storage=file_storage)
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except MediaStorageError:
         # Storage is down or misconfigured (the log says which); the cow keeps its old photo.
         current_app.logger.exception('Animal photo upload failed for cow %s.', cow.id)
-        return jsonify({'code': 'STORAGE_UNAVAILABLE', 'error': "The photo couldn't be stored. Try again."}), 502
+        return error_response(ErrorCode.STORAGE_UNAVAILABLE, "The photo couldn't be stored. Try again.", status=502)
 
     return jsonify(_serialize_animal_summary(cow, tenant_id)), 200
 
@@ -874,13 +810,11 @@ def upload_animal_photo(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER)
 def remove_animal_photo(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     from app.services.animal_photo_service import AnimalPhotoService
     AnimalPhotoService.remove_photo(tenant_id=tenant_id, cow=cow)
@@ -898,9 +832,7 @@ def get_herd_genetic_progress():
     Each point is grouped by the daughter's birth year and only includes pairs
     where both animals have a milk_volume trait score.
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         mother = aliased(Cow)
@@ -965,7 +897,7 @@ def get_herd_genetic_progress():
         }), 200
     except Exception as e:
         current_app.logger.error(f"Failed to calculate genetic progress for tenant {tenant_id}: {str(e)}")
-        return jsonify({'error': 'An internal error occurred while calculating genetic progress.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An internal error occurred while calculating genetic progress.', status=500)
 
 
 @operations_bp.route('/api/herd/<int:cow_id>', methods=['DELETE'])
@@ -974,13 +906,11 @@ def get_herd_genetic_progress():
 @jwt_required()
 @role_required(Role.FARMER)
 def delete_herd_member(cow_id=None, animal_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
     cow = _resolve_cow_by_identifier(identifier, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     # Soft delete: mark the cow as inactive instead of deleting the record.
     cow.is_active = False
@@ -1000,12 +930,10 @@ def delete_herd_member(cow_id=None, animal_id=None):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def animal_milk_history(cow_id_or_tag):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     cow = _resolve_cow_by_identifier(cow_id_or_tag, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     query = MilkLog.query.filter(MilkLog.cow_id == cow.id, MilkLog.tenant_id == tenant_id)
 
@@ -1015,7 +943,7 @@ def animal_milk_history(cow_id_or_tag):
             request.args.get('end_date'),
         )
     except ValueError:
-        return jsonify({'error': 'start_date and end_date must be ISO format.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'start_date and end_date must be ISO format.', status=400)
 
     if start_dt is not None:
         query = query.filter(MilkLog.timestamp >= start_dt)
@@ -1071,12 +999,10 @@ def animal_milk_history(cow_id_or_tag):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def animal_events(animal_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     cow = _resolve_cow_by_identifier(animal_id, tenant_id)
     if not cow:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     if request.method == 'GET':
         query = AnimalTimelineEvent.query.filter_by(tenant_id=tenant_id, cow_id=cow.id).order_by(
@@ -1125,14 +1051,14 @@ def animal_events(animal_id):
         # so this fallback route matches the dedicated /calving endpoint's response contract.
         return jsonify(res_payload), status_code
 
-    event_date = datetime.now(timezone.utc)
+    event_date = utc_now()
     if event_date_raw:
         try:
             event_date = datetime.fromisoformat(str(event_date_raw))
             if event_date.tzinfo is None:
                 event_date = event_date.replace(tzinfo=timezone.utc)
         except ValueError:
-            return jsonify({'error': 'event_date must be ISO format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
 
     event = AnimalTimelineEvent(
         tenant_id=tenant_id,
@@ -1159,9 +1085,7 @@ def animal_events(animal_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def log_animal_calving(animal_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json(silent=True) or {}
     created_by = get_jwt_identity()
@@ -1180,6 +1104,24 @@ def log_animal_calving(animal_id):
     return jsonify(response_payload), status_code
 
 
+@operations_bp.route('/api/production/yield/daily', methods=['GET'])
+@jwt_required()
+@role_required(Role.FARMER, Role.FARM_HAND)
+def production_yield_daily():
+    """One row per cow per farm day (BR-034): same filters, paging, summary and access as the
+    milk list; each session keeps its record's id and fields."""
+    scope = FarmScope.from_request()
+    filters = ProductionFilters.from_args(request.args)
+    farm = Farm.query.filter_by(id=scope.farm_id, tenant_id=scope.tenant_id).first() if scope.farm_id else None
+    page, per_page = page_params()
+    rows, pages = daily_page(scope, filters, page=page, per_page=per_page,
+                             farm_sessions=farm.sessions if farm else list(MilkSession.FARM_DEFAULT),
+                             serialize_log=_serialize_milk_session)
+    meta = {'page': pages.page, 'per_page': pages.per_page, 'total': pages.total, 'pages': pages.pages,
+            'farm_today': farm_today().isoformat()}
+    return jsonify({'items': rows, 'meta': meta, 'summary': list_summary(scope, filters)}), 200
+
+
 @operations_bp.route('/api/production/yield', methods=['GET'])
 @operations_bp.route('/api/production/yield', methods=['POST'])
 @operations_bp.route('/api/production/yield/<int:log_id>', methods=['GET'])
@@ -1188,39 +1130,12 @@ def log_animal_calving(animal_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def production_yield_legacy(log_id=None):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     if request.method == 'GET' and log_id is None:
         scope = FarmScope.from_request()
         filters = ProductionFilters.from_args(request.args)
-        status_expr = milk_status_sql()
-        counts_query = apply_production_filters(
-            db.session.query(status_expr, func.count(MilkLog.id), func.coalesce(func.sum(MilkLog.amount_liters), 0)),
-            scope, filters,
-        ).group_by(status_expr)
-        status_counts = {status: 0 for status in MilkLog.STATUSES}
-        total_volume = 0.0
-        for status, count, volume in counts_query.all():
-            status_counts[status] = count
-            total_volume += float(volume or 0)
-        total_records = sum(status_counts.values())
-
-        summary = {
-            'total_records': total_records,
-            'verified_count': status_counts[MilkLog.STATUS_VERIFIED],
-            'recorded_count': status_counts[MilkLog.STATUS_RECORDED],
-            'flagged_count': status_counts[MilkLog.STATUS_FLAGGED],
-            'isolated_count': status_counts[MilkLog.STATUS_ISOLATED],
-            'total_volume': total_volume,
-            # Older aliases. "Pending" means recorded but not yet verified.
-            'pending_count': status_counts[MilkLog.STATUS_RECORDED],
-            'totalVolume': total_volume,
-            'verifiedEntries': status_counts[MilkLog.STATUS_VERIFIED],
-            'pendingEntries': status_counts[MilkLog.STATUS_RECORDED],
-            'flaggedEntries': status_counts[MilkLog.STATUS_FLAGGED],
-        }
+        summary = list_summary(scope, filters)
 
         paginated_query = db.session.query(
             MilkLog,
@@ -1238,24 +1153,26 @@ def production_yield_legacy(log_id=None):
             _serialize_milk_session(log, cow_tag=cow_tag, cow_name=cow_name, context=context.get(log.id))
             for log, cow_tag, cow_name in paginated.items
         ]
-        return jsonify({'items': rows, 'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages}, 'summary': summary}), 200
+        meta = {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total,
+                'pages': paginated.pages, 'farm_today': farm_today().isoformat()}
+        return jsonify({'items': rows, 'meta': meta, 'summary': summary}), 200
     if request.method == 'POST' and log_id is None:
         data = request.get_json() or {}
         cow_identifier = data.get('cow_id')
         amount = data.get('amount')
         session = data.get('session')
         if not cow_identifier or amount is None or not session:
-            return jsonify({'error': 'cow_id, amount, and session are required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'cow_id, amount, and session are required.', status=400)
         cow = _resolve_cow_by_identifier(cow_identifier, tenant_id)
         if not cow:
-            return jsonify({'error': 'Cow not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Cow not found.', status=404)
         user_id = get_jwt_identity()
         try:
             amount_float = float(amount)
             if amount_float <= 0:
-                return jsonify({'error': 'Amount must be greater than 0.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be greater than 0.', status=400)
         except ValueError:
-            return jsonify({'error': 'Amount must be a valid number.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be a valid number.', status=400)
         milking_date, date_error = _parse_milking_date(data)
         if date_error:
             return date_error
@@ -1270,7 +1187,7 @@ def production_yield_legacy(log_id=None):
     if request.method == 'GET':
         log = db.session.query(MilkLog).filter_by(id=log_id, tenant_id=tenant_id).first()
         if not log:
-            return jsonify({'error': 'Production record not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Production record not found.', status=404)
         cow = CowRepository.get_by_id(log.cow_id, tenant_id=tenant_id)
         cow_sessions_query = (
             MilkLog.query
@@ -1300,31 +1217,27 @@ def production_yield_legacy(log_id=None):
     if request.method == 'PATCH':
         log = db.session.query(MilkLog).filter_by(id=log_id, tenant_id=tenant_id).first()
         if not log:
-            return jsonify({'error': 'Production record not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Production record not found.', status=404)
         data = request.get_json() or {}
         previous = (float(log.amount_liters), log.session, to_farm_date(log.timestamp))
         if 'amount' in data and data.get('amount') is not None:
             try:
                 amount_float = float(data['amount'])
                 if amount_float <= 0:
-                    return jsonify({'error': 'Amount must be greater than 0.'}), 400
+                    return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be greater than 0.', status=400)
             except (TypeError, ValueError):
-                return jsonify({'error': 'Amount must be a valid number.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be a valid number.', status=400)
             log.amount_liters = amount_float
         if data.get('session'):
             new_session = MilkSession.normalize(data['session'])
             if new_session is None:
-                return jsonify({
-                    'code': 'VALIDATION_ERROR',
-                    'error': 'session must be Morning, Midday or Evening.',
-                    'fields': {'session': 'invalid'},
-                }), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'session must be Morning, Midday or Evening.', status=400, extra={'fields': {'session': 'invalid'}})
             log.session = new_session
         milking_date, date_error = _parse_milking_date(data)
         if date_error:
             return date_error
         if milking_date:
-            log.timestamp = farm_timestamp_for(milking_date, log.timestamp or datetime.now(timezone.utc))
+            log.timestamp = farm_timestamp_for(milking_date, log.timestamp or utc_now())
         if 'milker_id' in data:
             milker_id, milker_error = _parse_milker(data, tenant_id)
             if milker_error:
@@ -1365,22 +1278,20 @@ def production_yield_legacy(log_id=None):
 @operations_bp.route('/api/production/yield/<int:log_id>/verify', methods=['PATCH'])
 @jwt_required()
 def verify_production_yield(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
-    if not _user_can_verify_yield():
-        return jsonify({'error': 'Forbidden.'}), 403
+    if not role_allows(live_user(), PRODUCTION_YIELD_VERIFY):
+        return error_response(ErrorCode.FORBIDDEN, 'Forbidden.', status=403)
 
     log = db.session.query(MilkLog).filter_by(id=log_id, tenant_id=tenant_id).first()
     if not log:
-        return jsonify({'error': 'Production record not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Production record not found.', status=404)
 
     if _milk_log_status(log) == MilkLog.STATUS_VERIFIED:
         return jsonify(_serialize_milk_session(log)), 200
 
     log.verified_by = int(get_jwt_identity())
-    log.verified_at = datetime.now(timezone.utc)
+    log.verified_at = utc_now()
     log.status = MilkLog.STATUS_VERIFIED
     db.session.commit()
 
@@ -1406,13 +1317,10 @@ def verify_production_yield(log_id):
 def production_summary_alias():
     if 'period' in request.args:
         return production_period_summary()
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
-    today = datetime.now(timezone.utc).date()
-    start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
-    next_day = start_of_day + timedelta(days=1)
+    today = farm_today()
+    start_of_day, next_day = farm_day_bounds(today)
 
     # Base query for today's milk logs
     base_milk_log_query = db.session.query(MilkLog).filter(
@@ -1548,9 +1456,7 @@ def list_milkers():
     what the picker needs: no pay, ID or contact details. ``is_me`` marks the caller's own
     employee record, the picker's natural default.
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     try:
         me = int(get_jwt_identity())
     except (TypeError, ValueError):
@@ -1568,7 +1474,7 @@ def list_milkers():
     )
     items = [{
         'id': employee.id,
-        'name': employee.full_name,
+        'name': name_for_employee(employee),
         'job_title': employee.role,
         'status': (employee.status or 'ACTIVE').upper(),
         'is_me': me is not None and employee.user_id == me,
@@ -1580,9 +1486,7 @@ def list_milkers():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_milk_drop_alerts():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     query = MilkDropAlert.query.filter_by(tenant_id=tenant_id)
     status = request.args.get('status')
     if status:
@@ -1616,16 +1520,14 @@ def list_milk_drop_alerts():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def investigate_milk_drop_alert(alert_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     alert = MilkDropAlert.query.filter_by(id=alert_id, tenant_id=tenant_id).first()
     if not alert:
-        return jsonify({'error': 'Milk-drop alert not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Milk-drop alert not found.', status=404)
     data = request.get_json() or {}
     alert.status = (data.get('status') or 'INVESTIGATING').strip().upper()
     if alert.status not in {'OPEN', 'INVESTIGATING', 'RESOLVED'}:
-        return jsonify({'error': 'status must be OPEN, INVESTIGATING, or RESOLVED.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'status must be OPEN, INVESTIGATING, or RESOLVED.', status=400)
     alert.investigation_notes = data.get('notes')
     alert.selected_reasons = data.get('selected_reasons') or data.get('reasons') or []
     user_id = get_jwt_identity()
@@ -1633,7 +1535,7 @@ def investigate_milk_drop_alert(alert_id):
         alert.investigated_by = int(user_id) if user_id is not None else None
     except (TypeError, ValueError):
         alert.investigated_by = None
-    alert.investigated_at = datetime.now(timezone.utc)
+    alert.investigated_at = utc_now()
     db.session.commit()
     return jsonify({'id': alert.id, 'status': alert.status, 'investigation_notes': alert.investigation_notes, 'selected_reasons': alert.selected_reasons, 'investigated_at': alert.investigated_at.isoformat() if alert.investigated_at else None}), 200
 
@@ -1642,9 +1544,7 @@ def investigate_milk_drop_alert(alert_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def breeding_alias_list():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     from app.models.livestock import BreedingLog
     query = BreedingLog.query.filter_by(tenant_id=tenant_id)
     status = request.args.get('status')
@@ -1684,22 +1584,18 @@ def breeding_alias_list():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def breeding_alias_create():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
-    return BreedingService.log_insemination(tenant_id, data)
+    return jsonify(BreedingService.log_insemination(tenant_id, data)), 201
 
 
 @operations_bp.route('/api/breeding/<int:log_id>', methods=['PATCH'])
 @jwt_required()
 @role_required(Role.FARMER, Role.VET)
 def breeding_alias_update(log_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
-    return BreedingService.update_breeding_status(tenant_id, log_id, data)
+    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data)), 200
 
 
 @operations_bp.route('/api/lab/entries', methods=['GET'])
@@ -1707,9 +1603,7 @@ def breeding_alias_update(log_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_lab_or_clerk_entries():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     query = MilkLog.query.filter_by(tenant_id=tenant_id).order_by(MilkLog.timestamp.desc(), MilkLog.id.desc())
     paginated = _paginate_query(query)
     rows = [
@@ -1737,18 +1631,18 @@ def create_lab_or_clerk_entry():
     amount = data.get('amount')
     session = data.get('session')
     if not cow_identifier or amount is None or not session:
-        return jsonify({'error': 'cow_id, amount, and session are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'cow_id, amount, and session are required.', status=400)
     user_id = get_jwt_identity()
-    tenant_id = _get_tenant_id_from_claims()
+    tenant_id = require_tenant_id()
     cow = _resolve_cow_by_identifier(cow_identifier, tenant_id)
     if not cow:
-        return jsonify({'error': 'Cow not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Cow not found.', status=404)
     try:
         amount_float = float(amount)
         if amount_float <= 0:
-            return jsonify({'error': 'Amount must be greater than 0.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be greater than 0.', status=400)
     except ValueError:
-        return jsonify({'error': 'Amount must be a valid number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be a valid number.', status=400)
     milking_date, date_error = _parse_milking_date(data)
     if date_error:
         return date_error
@@ -1838,6 +1732,11 @@ def production_history_alias(cow_id):
 @operations_alias_bp.route('/api/production/yield/<int:log_id>', methods=['GET', 'PATCH', 'DELETE'])
 def production_yield_alias(log_id=None):
     return production_yield_legacy(log_id)
+
+
+@operations_alias_bp.route('/api/production/yield/daily', methods=['GET'])
+def production_yield_daily_alias():
+    return production_yield_daily()
 
 
 @operations_alias_bp.route('/api/production/yield/<int:log_id>/verify', methods=['PATCH'])

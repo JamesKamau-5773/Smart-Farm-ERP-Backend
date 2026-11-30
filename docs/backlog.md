@@ -1,0 +1,142 @@
+# Backend backlog
+
+Agreed work that is not scheduled yet. Each item says what it is, why, and what it needs.
+
+## Buyer statement endpoint
+
+`GET /api/finance/buyers/<id>/statement?from=YYYY-MM-DD&to=YYYY-MM-DD`, computed on the server:
+
+- `buyer`: the buyer object, as the single-buyer route returns it.
+- `lines`: each sale in the period (`date`, `shift`, `liters`, `rate`, `amount`, `amount_paid`,
+  `payment_status`), from `SalesLedger`.
+- `payments`: each payment in the period (`date`, `amount`, `method`, `reference_code`, receipt
+  number), from `Transaction` and `PaymentAllocation`.
+- `summary`: `liters_delivered`, `invoice_total`, `payments_received`, `opening_balance` and
+  `outstanding_balance`.
+
+Thin over existing data: no new tables. It supplies what the frontend's WhatsApp statement builder
+(`src/lib/billing.js`) reads (`summary` and a per-day `consumption_breakdown`). Numbered invoices,
+PDFs and tax are separate: they need decisions on numbering and tax rules first. The frontend has
+never called the old invoice routes (`/buyers/<id>/invoice/generate`, `/invoices/<id>/send`).
+
+## Phase 0B M-Pesa rebuild
+
+Phase 0B M-Pesa rebuild (per-farm credentials, STK query verification, idempotent callbacks,
+reconciliation); Phase 4 depends on it. Paused: it is a later feature, not part of the current
+phases. Until then the callback stays unrouted (287f39c, Phase 0A).
+
+## Cooperative member ownership
+
+Cows have no owner/member column, so in a cooperative workspace every member FARMER can view and
+change every member's cows (edit, milk, treatments, hold/release, delete). Needs a product
+decision on how cooperatives use the app before any change. Production check C6
+(`production-checklist.md`, Phase 1b) counts the cooperatives and their members.
+
+How cooperative staff add member farmers (FARMER counts as a farm administrator in a cooperative);
+FARM_ADMIN can't assign FARMER until this is designed. Since Phase 1e nobody may assign a role
+more powerful than their own (`member_roles_assignable_by` in `app/services/access_policy.py`), so
+today only ADMIN, a single-farm FARMER and the platform admin can create FARMER members.
+
+## Services that still build HTTP responses
+
+13 service modules still call `jsonify` / `error_response` (listed in
+`tests/test_service_layer.py`, which only lets the list shrink): account_invitation,
+account_provisioning, auth, breeding_accounting, cooperative, demo_session, medical, mpesa,
+nutrition, page_access, password_reset, production, vet_visit. Convert a few at a time as breeding
+and HR were: pin every response with tests against the old code first (coverage shows which paths
+no test reaches), then return data / raise `ApiError` and let the route build the response.
+
+## Name the remaining role checks as actions
+
+18 protected actions are in the policy registry (`app/services/access_policy.py`) and in the
+session's `capabilities`. 162 route functions still use `@role_required(...)` (Phase 1d count);
+it evaluates the same role model, but those routes have no action name, so the frontend cannot ask
+about them (BR-037 named the ones the frontend gated with its own role checks).
+Name them a few at a time, recording each route's current answers per role and page case first
+(`WRITE_ACCESS_MATRIX=1` adds new actions to `tests/fixtures/access_matrix.json` and keeps the
+recorded ones). By file:
+
+| File | Routes |
+|---|---|
+| `app/api/nutrition.py` | 41 |
+| `app/api/operations.py` | 31 |
+| `app/api/finance.py` | 24 |
+| `app/api/hr.py` | 22 |
+| `app/api/inventory.py` | 12 |
+| `app/api/clinical.py` | 11 |
+| `app/api/reports.py` | 6 |
+| `app/api/genetics.py` | 4 |
+| `app/api/breeding.py` | 4 |
+| `app/api/period_totals.py` | 3 |
+| `app/api/milk_dispositions.py` | 2 |
+| `app/api/herd.py` | 1 |
+| `app/api/export.py` | 1 |
+
+## Consolidate the duplicate unit-conversion paths
+
+`/api/units/conversions` and `/api/v1/nutrition/units/conversions` serve the same feature
+through two route functions each (GET and POST). Both now follow the same rules
+(`units.list`, `units.save`); keep one path, point the frontend at it and retire the other.
+
+## Milk list litre figures as decimal strings
+
+Convert /api/production/yield litre figures to decimal strings to match /yield/daily.
+
+## Production group totals per cow-day and per session (BR-034 §3, BR-029)
+
+`GET /api/production/group-totals`: `cow_days` next to `entries` (so a day's count matches its
+`/yield/daily` rows), `cow_count` on the day level, a `session` level under `day`, and
+`recorded_at` (the entry time) on milk rows. Not built in Phase 1c.
+
+## Milk records only for the farm's sessions
+
+`farms.milking_sessions` decides the columns and the record form's choices, but
+`POST /api/production/yield` still accepts any of Morning, Midday, Evening. Decide whether a
+session the farm does not milk is refused (and how old records of it are shown).
+
+## Typed technician names
+
+`breeding_logs.technician_name` is typed text (often an AI service's name), not a person's
+account, so the name rule (app/utils/person_name.py) does not apply to it. Decide whether a
+phone number typed there should be refused or hidden too.
+
+## Always save the milker
+
+Recording form: default the milker to the signed-in user's employee so the milker is always saved explicitly (frontend + backend).
+
+## Subscriptions, Phase 3: admin API and outreach
+
+An HTTP admin API for the platform admin (after two-factor authentication) over what
+`flask subscription` does today: list farms with their derived status, record payments, comps,
+revocations and refund notes, each audited. Plus the day-20 outreach list: farms on day 20 of
+their trial, for a personal call. Builds on app/services/subscription_admin_service.py.
+
+## Subscriptions, Phase 4: automatic M-Pesa payments
+
+STK push from the app behind `subscription.pay` (Safaricom sandbox first), matching each callback
+to its payment request by request ID, idempotent callbacks, and `MPESA_NOT_CONFIGURED` (503, reserved
+today) when the server has no credentials. A matched payment writes the same ledger PAYMENT entry
+the CLI writes, quoted at the farm's tier and lock. Depends on the Phase 0B rebuild above.
+Customer-to-farmer M-Pesa stays paused. `SUBSCRIPTION_LAUNCH_DATE` is set only once this is live
+(docs/production-checklist.md, Phase 2).
+
+## Subscriptions, Phase 5: reminders and price-change notices
+
+Reminders on days 7, 3 and 1 before a period ends, in the app and by email, in each user's
+language; notices before a price change takes effect (a farm keeps its price until its next
+renewal after the change; the effective-dated table and the amounts stored per entry already
+support this). Needs a stored language per user. That also lets the WhatsApp bot answer in one
+language instead of sending English and Kiswahili together.
+
+## Trial phone check for Google sign-ups
+
+A Google sign-up creates its workspace before the owner has a phone, so its trial grant has no
+phone hash and the one-trial-per-phone rule can't see it. Decide whether verifying the phone later
+checks it (and what happens to a trial already running).
+
+## BR-044: assignable staff roles in the session
+
+Send assignable_staff_roles in the session (the roles this user may give a staff login), so the
+frontend stops deriving it from role_page_defaults. Until then the staff login forms offer the keys
+of `role_page_defaults` without FARMER (frontend, marked `TODO(BR-044)`). The backend already
+computes it (`staff_roles_assignable_by` in app/services/access_policy.py).

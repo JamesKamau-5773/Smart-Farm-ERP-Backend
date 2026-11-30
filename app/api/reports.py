@@ -1,19 +1,23 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 from sqlalchemy import func
 
 from app import db
+from app.utils.datetimes import parse_iso_date
 from app.models.farm import Farm
 from app.models.finance import Buyer, CostClass, Customer, Delivery, SalesLedger, Transaction, TransactionStatus, TransactionType
 from app.models.supply import MilkLog
 from app.models.user import Role
+from app.services import buyer_performance_service
 from app.services.animal_economics_service import AnimalEconomicsService
-from app.utils import get_tenant_id_from_context
 from app.utils.decorators import require_tenant_context, role_required
+from app.utils.clock import farm_today, local_date_sql
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 reports_bp = Blueprint('reports', __name__)
 
@@ -24,8 +28,8 @@ def _parse_date_param(param_name: str, default: date) -> date:
     if not raw:
         return default
     try:
-        # Handles both 'YYYY-MM-DD' and full ISO 'YYYY-MM-DDTHH:MM:SS'
-        return datetime.fromisoformat(raw.split('T')[0]).date()
+        # Accepts 'YYYY-MM-DD' and a full ISO date-time; an unreadable value falls back to the default.
+        return parse_iso_date(raw, allow_time=True)
     except (ValueError, TypeError):
         return default
 
@@ -126,7 +130,7 @@ def _build_dairy_unit_economics_for_tenant(
             Transaction.transaction_type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.POSTED.value,
             Transaction.cost_class == CostClass.COGS,
-            func.date(Transaction.timestamp).between(start_date, end_date),
+            local_date_sql(Transaction.timestamp).between(start_date, end_date),
         ).scalar()
     )
 
@@ -218,7 +222,7 @@ def _build_dairy_unit_economics_for_tenant(
             Transaction.transaction_type == TransactionType.EXPENSE,
             Transaction.status == TransactionStatus.POSTED.value,
             Transaction.cost_class == CostClass.CUSTOMER_ACQUISITION,
-            func.date(Transaction.timestamp).between(start_date, end_date),
+            local_date_sql(Transaction.timestamp).between(start_date, end_date),
         ).scalar()
     )
     marketing_spend = float(marketing_spend_override) if marketing_spend_override is not None else inferred_marketing_spend
@@ -269,7 +273,7 @@ def _build_dairy_unit_economics_for_tenant(
             'current_net_balance_kes': round(receivables_net, 2),
             'current_outstanding_kes': round(receivables_outstanding, 2),
             'current_customer_credit_kes': round(customer_credit_total, 2),
-            'as_of': date.today().isoformat(),
+            'as_of': farm_today().isoformat(),
             'scope': 'current_account_balances_not_period_revenue',
         },
         'results': {
@@ -305,21 +309,19 @@ def milk_inventory_report():
     """
     Provides a historical report of milk produced vs. sold over a date range.
     """
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+    tenant_id = require_tenant_id()
 
-    end_date = _parse_date_param('end_date', date.today())
+    end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=29))
 
     # 1. Get daily production of saleable milk
     production_data = db.session.query(
-        func.date(MilkLog.timestamp).label('date'),
+        local_date_sql(MilkLog.timestamp).label('date'),
         func.sum(MilkLog.amount_liters).label('total_produced')
     ).filter(
         MilkLog.tenant_id == tenant_id,
         MilkLog.is_saleable.is_(True),
-        func.date(MilkLog.timestamp).between(start_date, end_date)
+        local_date_sql(MilkLog.timestamp).between(start_date, end_date)
     ).group_by('date').all()
 
     # 2. Get daily sales to buyers
@@ -381,14 +383,12 @@ def milk_inventory_report():
 @role_required(Role.FARMER, Role.FARM_MANAGER, Role.ADMIN)
 def dairy_unit_economics_report():
     """Returns tenant-scoped dairy CAC/LTV/unit economics metrics for a date range."""
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+    tenant_id = require_tenant_id()
 
-    end_date = _parse_date_param('end_date', date.today())
+    end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
     if end_date < start_date:
-        return jsonify({'error': 'end_date cannot be earlier than start_date.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'end_date cannot be earlier than start_date.', status=400)
 
     marketing_spend_override = request.args.get('marketing_spend_kes', type=float)
     new_customers_override = request.args.get('new_customers_acquired', type=int)
@@ -416,14 +416,12 @@ def dairy_unit_economics_by_farm_report():
     Note: financial and milk sales tables are currently tenant-scoped, so per-farm
     attribution is a mirrored tenant metric until farm_id is added to source tables.
     """
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+    tenant_id = require_tenant_id()
 
-    end_date = _parse_date_param('end_date', date.today())
+    end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=89))
     if end_date < start_date:
-        return jsonify({'error': 'end_date cannot be earlier than start_date.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'end_date cannot be earlier than start_date.', status=400)
 
     farms = db.session.query(Farm).filter(Farm.tenant_id == tenant_id).order_by(Farm.id.asc()).all()
     tenant_report = _build_dairy_unit_economics_for_tenant(
@@ -472,7 +470,7 @@ def dairy_unit_economics_calculator():
     ]
     missing = [field for field in required_fields if field not in payload]
     if missing:
-        return jsonify({'error': f"Missing required fields: {', '.join(missing)}"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, f"Missing required fields: {', '.join(missing)}", status=400)
 
     try:
         sales_marketing_spend = float(payload['sales_marketing_spend_kes'])
@@ -481,10 +479,10 @@ def dairy_unit_economics_calculator():
         gross_margin_per_liter = float(payload['gross_margin_per_liter_kes'])
         lifespan_months = float(payload['customer_lifespan_months'])
     except (TypeError, ValueError):
-        return jsonify({'error': 'All calculator inputs must be numeric.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'All calculator inputs must be numeric.', status=400)
 
     if sales_marketing_spend < 0 or new_customers < 0 or liters_per_month < 0 or lifespan_months < 0:
-        return jsonify({'error': 'Inputs cannot be negative.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Inputs cannot be negative.', status=400)
 
     cac = (sales_marketing_spend / new_customers) if new_customers > 0 else None
     ltv = liters_per_month * gross_margin_per_liter * lifespan_months
@@ -518,151 +516,20 @@ def dairy_unit_economics_calculator():
 @role_required(Role.FARMER, Role.FARM_MANAGER, Role.ADMIN)
 def animal_economics_report(cow_id: int):
     """Returns lifecycle economics for one animal without altering customer metrics."""
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         report = AnimalEconomicsService().get_animal_economics(tenant_id=tenant_id, cow_id=cow_id)
     except LookupError:
-        return jsonify({'error': 'Animal not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
     return jsonify(report), 200
-# Ensure these are imported at the top of reports.py if not already present:
-# from app.models.finance import Customer, Buyer, Delivery, SalesLedger, Transaction, TransactionType, TransactionStatus
-# from app.utils.decorators import role_required
-# from flask_jwt_extended import jwt_required
-
 @reports_bp.route('/api/reports/buyer-performance', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_buyer_performance():
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Missing or invalid tenant context.'}), 400
-
-    buyer_id_raw = request.args.get('buyer_id')
-    if not buyer_id_raw:
-        return jsonify({'error': 'buyer_id is required.'}), 400
-
-    try:
-        buyer_id = int(buyer_id_raw)
-        # Permanently resolving the TypeError by satisfying the positional argument requirement
-        start_date = _parse_date_param('start_date', None)
-        end_date = _parse_date_param('end_date', None)
-    except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
-
-    contact_name = None
-    outstanding_balance = 0.0
-    daily_stats = []
-    payments = []
-
-    # 1. Check Customer Table first (Primary)
-    customer = db.session.query(Customer).filter_by(id=buyer_id, tenant_id=tenant_id).first()
-    if customer:
-        contact_name = customer.name
-        outstanding_balance = float(customer.account_balance or 0.0)
-
-        daily_stats = db.session.query(
-            Delivery.date.label('date'),
-            func.sum(Delivery.liters_delivered).label('liters'),
-            func.sum(Delivery.total_price).label('revenue')
-        ).filter(
-            Delivery.tenant_id == tenant_id,
-            Delivery.customer_id == buyer_id,
-            Delivery.date >= start_date,
-            Delivery.date <= end_date
-        ).group_by(Delivery.date).all()
-
-        payments = db.session.query(
-            func.date(Transaction.timestamp).label('date'),
-            func.sum(Transaction.amount).label('paid')
-        ).filter(
-            Transaction.tenant_id == tenant_id,
-            Transaction.customer_id == buyer_id,
-            Transaction.transaction_type == TransactionType.PAYMENT,
-            Transaction.status == TransactionStatus.POSTED.value,
-            func.date(Transaction.timestamp) >= start_date,
-            func.date(Transaction.timestamp) <= end_date
-        ).group_by(func.date(Transaction.timestamp)).all()
-
-    # 2. Check Buyer Table if not found in Customers (Legacy/Consolidated Support)
-    else:
-        buyer = db.session.query(Buyer).filter_by(id=buyer_id, tenant_id=tenant_id).first()
-        if not buyer:
-            return jsonify({'error': 'Customer/Buyer not found.'}), 404
-
-        contact_name = buyer.name
-        buyer_balance = db.session.query(
-            func.coalesce(func.sum(SalesLedger.total_cost), 0)
-        ).filter(
-            SalesLedger.tenant_id == tenant_id,
-            SalesLedger.buyer_id == buyer_id
-        ).scalar() or 0.0
-        outstanding_balance = float(buyer_balance)
-
-        daily_stats = db.session.query(
-            SalesLedger.date.label('date'),
-            func.sum(SalesLedger.liters_sold).label('liters'),
-            func.sum(SalesLedger.total_cost).label('revenue')
-        ).filter(
-            SalesLedger.tenant_id == tenant_id,
-            SalesLedger.buyer_id == buyer_id,
-            SalesLedger.date >= start_date,
-            SalesLedger.date <= end_date
-        ).group_by(SalesLedger.date).all()
-
-        payments = db.session.query(
-            func.date(Transaction.timestamp).label('date'),
-            func.sum(Transaction.amount).label('paid')
-        ).filter(
-            Transaction.tenant_id == tenant_id,
-            Transaction.buyer_id == buyer_id,
-            Transaction.transaction_type == TransactionType.PAYMENT,
-            Transaction.status == TransactionStatus.POSTED.value,
-            func.date(Transaction.timestamp) >= start_date,
-            func.date(Transaction.timestamp) <= end_date
-        ).group_by(func.date(Transaction.timestamp)).all()
-
-    # 3. Consolidate results by date
-    report_dict = {}
-    for stat in daily_stats:
-        date_str = stat.date.isoformat() if hasattr(stat.date, 'isoformat') else str(stat.date)
-        report_dict[date_str] = {
-            'date': date_str,
-            'milk_delivered_liters': float(stat.liters or 0.0),
-            'revenue_kes': float(stat.revenue or 0.0),
-            'amount_paid_kes': 0.0
-        }
-
-    for pay in payments:
-        date_str = pay.date.isoformat() if hasattr(pay.date, 'isoformat') else str(pay.date)
-        if date_str not in report_dict:
-            report_dict[date_str] = {
-                'date': date_str,
-                'milk_delivered_liters': 0.0,
-                'revenue_kes': 0.0,
-                'amount_paid_kes': 0.0
-            }
-        report_dict[date_str]['amount_paid_kes'] = float(pay.paid or 0.0)
-
-    # 4. Format and calculate totals
-    daily_records = sorted(report_dict.values(), key=lambda x: x['date'], reverse=True)
-
-    total_liters = sum(r['milk_delivered_liters'] for r in daily_records)
-    total_revenue = sum(r['revenue_kes'] for r in daily_records)
-    total_paid = sum(r['amount_paid_kes'] for r in daily_records)
-
-    return jsonify({
-        "buyer": {
-            "id": buyer_id,
-            "name": contact_name
-        },
-        "summary": {
-            "milk_delivered_liters": total_liters,
-            "revenue_kes": total_revenue,
-            "amount_paid_kes": total_paid,
-            "outstanding_balance_kes": outstanding_balance
-        },
-        "daily_records": daily_records
-    }), 200
+    """One buyer, or several (``buyer_id=1,2,3`` or a repeated ``buyer_id``) combined (BR-012)."""
+    tenant_id = require_tenant_id()
+    buyer_ids = buyer_performance_service.parse_buyer_ids(request.args.getlist('buyer_id'))
+    start_date = _parse_date_param('start_date', None)
+    end_date = _parse_date_param('end_date', None)
+    return jsonify(buyer_performance_service.performance(tenant_id, buyer_ids, start_date, end_date)), 200

@@ -9,7 +9,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from decimal import Decimal, InvalidOperation
-from datetime import date, datetime, timezone
+from datetime import datetime
 from app import db
 from app.models.finance import Buyer, CostClass, Customer, Delivery, ReceiptAuditLog, SalesLedger, Transaction, TransactionStatus, TransactionType, TransactionCategory
 from app.models.user import Role
@@ -17,7 +17,9 @@ from app.services.payment_service import PaymentService
 from app.services import ledger_category_policy
 from app.services.ledger_correction_service import LedgerCorrectionService
 from app.services.ledger_correction_policy import LedgerCorrectionPolicy
-from app.services.buyer_service import BuyerService
+from app.services import customer_balances
+from app.services.buyer_service import BuyerService, DuplicateBuyerError
+from app.services.customer_service import CustomerService
 from app.services.animal_cost_allocation_service import AnimalCostAllocationService
 from app.services.receipt_service import ReceiptService
 from app.services.transaction_attachment_serializer import TransactionAttachmentSerializer
@@ -29,15 +31,15 @@ from app.services.ledger_account_scope import LedgerAccountScopeResolver
 from app.services.period_resolver import bucket_keys
 from app.services.period_totals_serializer import one_dp
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import farm_timestamp_for, to_farm_date
-from app.utils.error_envelope import register_error_envelope
-from app.utils import get_tenant_id_from_context
-from app.utils.decorators import role_required
+from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
+from app.services.access_policy import LEDGER_CORRECT, LEDGER_RECEIPT_PHOTO_ADD
+from app.utils.decorators import role_required, requires
 from app.utils.jwt_payload import parse_public_int_id
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 
 finance_bp = Blueprint('finance', __name__)
-register_error_envelope(finance_bp)
 
 
 def _current_farm_id():
@@ -161,9 +163,7 @@ def _serialize_transaction(transaction_tuple) -> dict:
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_customers():
     """Returns a paginated list of all customers for the tenant."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     customers = db.session.query(Customer).filter_by(tenant_id=tenant_id).order_by(Customer.name).all()
     items = [_serialize_customer(c) for c in customers]
@@ -175,7 +175,9 @@ def get_customers():
             "pages": 1,
             "per_page": len(items) if len(items) > 0 else 20,
             "total": len(items)
-        }
+        },
+        # Totals over the listed customers, decided here (BR-002).
+        "summary": customer_balances.summary(customers),
     }), 200
 
 
@@ -184,13 +186,11 @@ def get_customers():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_customer(customer_id):
     """Returns a single customer by their ID."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     customer = db.session.query(Customer).filter_by(id=customer_id, tenant_id=tenant_id).first()
     if not customer:
-        return jsonify({'error': 'Customer not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Customer not found.', status=404)
 
     return jsonify(_serialize_customer(customer)), 200
 
@@ -199,12 +199,9 @@ def get_customer(customer_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_buyers():
-    """Returns active buyers for the current tenant."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
-
-    buyers = db.session.query(Buyer).filter_by(tenant_id=tenant_id, is_active=True).order_by(Buyer.name).all()
+    """The tenant's buyers: ``status=active`` (default), ``archived`` or ``all`` (BR-039). Restore an
+    archived one with PATCH /buyers/<id> {"is_active": true}."""
+    buyers = BuyerService.list_for_tenant(require_tenant_id(), request.args.get('status'))
     return jsonify([BuyerService.serialize_buyer(buyer) for buyer in buyers]), 200
 
 
@@ -213,9 +210,7 @@ def get_buyers():
 @role_required(Role.FARMER)
 def record_customer_payment(customer_id):
     """Records cash received separately from milk sales and delivery corrections."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     income_category = None
@@ -223,21 +218,21 @@ def record_customer_payment(customer_id):
         try:
             income_category = TransactionCategory(data['category'])
         except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid income category.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid income category.', status=400)
         if income_category not in {
             TransactionCategory.MILK_SALE,
             TransactionCategory.LIVESTOCK_SALE,
             TransactionCategory.OTHER_INCOME,
             TransactionCategory.OTHER,
         }:
-            return jsonify({'error': 'Customer payment income category must be a revenue category.'}), 400
-    payment_timestamp = datetime.now(timezone.utc)
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Customer payment income category must be a revenue category.', status=400)
+    payment_timestamp = utc_now()
     if data.get('date'):
         try:
             payment_date = datetime.fromisoformat(data['date']).date()
             payment_timestamp = datetime.combine(payment_date, payment_timestamp.timetz())
         except (TypeError, ValueError):
-            return jsonify({'error': 'date must be in YYYY-MM-DD format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'date must be in YYYY-MM-DD format.', status=400)
     try:
         customer, transaction = PaymentService.record_customer_payment(
             tenant_id=tenant_id,
@@ -252,10 +247,10 @@ def record_customer_payment(customer_id):
         )
     except ValueError as exc:
         db.session.rollback()
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'reference_code has already been recorded'}), 409
+        return error_response(ErrorCode.CONFLICT, 'reference_code has already been recorded', status=409)
 
     return jsonify({
         'customer': _serialize_customer(customer),
@@ -267,9 +262,7 @@ def record_customer_payment(customer_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def record_buyer_payment(buyer_id):
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     try:
         result = BuyerService.allocate_payment(
@@ -282,10 +275,10 @@ def record_buyer_payment(buyer_id):
         )
     except ValueError as exc:
         db.session.rollback()
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'reference_code has already been recorded'}), 409
+        return error_response(ErrorCode.CONFLICT, 'reference_code has already been recorded', status=409)
     return jsonify({
         'buyer': BuyerService.serialize_buyer(result['buyer']),
         'transaction': _serialize_transaction(result['transaction']),
@@ -304,38 +297,117 @@ def record_buyer_payment(buyer_id):
 @role_required(Role.FARMER)
 def update_customer(customer_id):
     """Updates a customer's details."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
-    customer = db.session.query(Customer).filter_by(id=customer_id, tenant_id=tenant_id).first()
-    if not customer:
-        return jsonify({'error': 'Customer not found.'}), 404
+    customer = CustomerService.get_for_tenant(tenant_id, customer_id)
 
     data = request.get_json()
     if not data:
-        return jsonify({'error': 'Invalid JSON payload.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
 
-    # Match frontend keys directly to model attributes
-    if 'daily_contract_liters' in data:
-        customer.daily_contract_liters = data['daily_contract_liters']
-    if 'agreed_rate_per_liter' in data:
-        customer.agreed_rate_per_liter = data['agreed_rate_per_liter']
-    if 'name' in data:
-        customer.name = data['name']
-    if 'phone_number' in data:
-        customer.phone_number = data['phone_number']
-
+    CustomerService.apply_update(customer, data)
     try:
         db.session.commit()
         return jsonify(_serialize_customer(customer)), 200
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'code': 'CONFLICT', 'error': 'Database integrity error.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'Database integrity error.', status=409)
     except Exception:
         db.session.rollback()
         current_app.logger.exception('An unexpected error occurred.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'An unexpected error occurred.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An unexpected error occurred.', status=500)
+
+
+@finance_bp.route('/customers/<int:customer_id>', methods=['DELETE'])
+@jwt_required()
+@role_required(Role.FARMER)
+def delete_customer(customer_id):
+    """Deletes a customer with no history (BR-007); otherwise 409 CUSTOMER_HAS_HISTORY / CUSTOMER_HAS_BALANCE."""
+    tenant_id = require_tenant_id()
+    return jsonify(CustomerService.delete(tenant_id, customer_id)), 200
+
+
+@finance_bp.route('/buyers', methods=['POST'])
+@jwt_required()
+@role_required(Role.FARMER)
+def create_buyer():
+    """Creates a buyer. Accepts the frontend aliases rate_per_liter and type."""
+    tenant_id = require_tenant_id()
+    data = request.get_json(silent=True) or {}
+    try:
+        buyer = BuyerService.create_buyer(
+            tenant_id=tenant_id,
+            name=data.get('name'),
+            agreed_rate_per_liter=data.get('agreed_rate_per_liter', data.get('rate_per_liter')),
+            contact=data.get('contact') or data.get('phone_number'),
+            whatsapp=data.get('whatsapp'),
+            buyer_type=data.get('buyer_type') or data.get('type') or 'Individual',
+            farm_id=data.get('farm_id'),
+            opening_balance=data.get('opening_balance'),
+        )
+    except DuplicateBuyerError as error:
+        db.session.rollback()
+        return error_response(ErrorCode.CONFLICT, str(error), status=409)
+    except IntegrityError:
+        db.session.rollback()
+        return error_response(ErrorCode.CONFLICT, 'A buyer with this name already exists.', status=409)
+    except ValueError as error:
+        db.session.rollback()
+        return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
+    return jsonify(BuyerService.serialize_buyer(buyer)), 201
+
+
+@finance_bp.route('/buyers/<int:buyer_id>', methods=['GET'])
+@jwt_required()
+@role_required(Role.FARMER, Role.FARM_HAND)
+def get_buyer(buyer_id):
+    """One buyer of this tenant (archived ones too), in the same shape as GET /buyers."""
+    tenant_id = require_tenant_id()
+    return jsonify(BuyerService.serialize_buyer(BuyerService.get_for_tenant(tenant_id, buyer_id))), 200
+
+
+# Request fields accepted by PATCH /buyers/<id>, with the frontend's aliases (as on create).
+_BUYER_UPDATE_ALIASES = {
+    'name': ('name',),
+    'contact': ('contact', 'phone_number'),
+    'whatsapp': ('whatsapp',),
+    'buyer_type': ('buyer_type', 'type'),
+    'agreed_rate_per_liter': ('agreed_rate_per_liter', 'rate_per_liter'),
+    'is_active': ('is_active',),
+    'balance': ('balance',),
+    'current_balance': ('current_balance',),
+    'payment_status': ('payment_status',),
+}
+
+
+@finance_bp.route('/buyers/<int:buyer_id>', methods=['PATCH'])
+@jwt_required()
+@role_required(Role.FARMER)
+def update_buyer(buyer_id):
+    """Updates a buyer's details. Balances and payment status come from the ledger, never the client."""
+    tenant_id = require_tenant_id()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
+    changes = {}
+    for field, aliases in _BUYER_UPDATE_ALIASES.items():
+        present = [alias for alias in aliases if alias in data]
+        if present:
+            changes[field] = data[present[0]]
+    if 'is_active' in changes and not isinstance(changes['is_active'], bool):
+        return error_response(ErrorCode.VALIDATION_ERROR, 'is_active must be true or false.', status=400)
+    try:
+        buyer = BuyerService.update_buyer(buyer_id=buyer_id, tenant_id=tenant_id, **changes)
+    except DuplicateBuyerError as error:
+        db.session.rollback()
+        return error_response(ErrorCode.CONFLICT, str(error), status=409)
+    except IntegrityError:
+        db.session.rollback()
+        return error_response(ErrorCode.CONFLICT, 'A buyer with this name already exists.', status=409)
+    except ValueError as error:
+        db.session.rollback()
+        return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
+    return jsonify(BuyerService.serialize_buyer(buyer)), 200
 
 
 @finance_bp.route('/deliveries', methods=['GET'])
@@ -343,13 +415,11 @@ def update_customer(customer_id):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_deliveries():
     """Returns a list of deliveries, optionally filtered by customer_id."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     customer_id = request.args.get('customer_id', type=int)
     if not customer_id:
-        return jsonify({'error': 'customer_id query parameter is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'customer_id query parameter is required.', status=400)
 
     deliveries = db.session.query(Delivery).filter_by(tenant_id=tenant_id, customer_id=customer_id).order_by(Delivery.date.desc()).all()
     items = [_serialize_delivery(d) for d in deliveries]
@@ -417,7 +487,7 @@ def get_ledger():
     customer_receivables, customer_credit = customer_balances.one()
 
     buyer_receivables = db.session.query(
-        func.coalesce(func.sum(case((SalesLedger.total_cost > 0, SalesLedger.total_cost), else_=0)), 0)
+        func.coalesce(func.sum(SalesLedger.outstanding_sql()), 0)
     ).join(Buyer, Buyer.id == SalesLedger.buyer_id).filter(
         SalesLedger.tenant_id == tenant_id,
         Buyer.tenant_id == tenant_id,
@@ -471,47 +541,43 @@ def get_ledger():
 @role_required(Role.FARMER, Role.FARM_HAND)
 def create_ledger_entry():
     """Records money entering or leaving the farm."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     try:
         transaction_type = TransactionType(data.get('transaction_type'))
     except (TypeError, ValueError):
-        return jsonify({'error': 'transaction_type must be Revenue or Expense.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'transaction_type must be Revenue or Expense.', status=400)
 
     if transaction_type not in (TransactionType.REVENUE, TransactionType.EXPENSE):
-        return jsonify({'error': 'Ledger entries must be Revenue or Expense.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Ledger entries must be Revenue or Expense.', status=400)
 
     try:
         category = TransactionCategory(data.get('category'))
     except (TypeError, ValueError):
-        return jsonify({'error': 'Invalid transaction category.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid transaction category.', status=400)
 
     if category not in ledger_category_policy.categories_for(transaction_type):
-        return jsonify({'error': f'{category.value} is not valid for {transaction_type.value} records.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, f'{category.value} is not valid for {transaction_type.value} records.', status=400)
 
     cost_class = None
     if data.get('cost_class') not in (None, ''):
         try:
             cost_class = CostClass(data['cost_class'])
         except (TypeError, ValueError):
-            return jsonify({
-                'error': 'cost_class must be COGS, CUSTOMER_ACQUISITION, OPERATING, CAPITAL, '
-                         'production_cost, operating_cost, customer_acquisition, or capital_expenditure.'
-            }), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'cost_class must be COGS, CUSTOMER_ACQUISITION, OPERATING, CAPITAL, '
+                         'production_cost, operating_cost, customer_acquisition, or capital_expenditure.', status=400)
     if transaction_type == TransactionType.REVENUE and cost_class is not None:
-        return jsonify({'error': 'cost_class is only valid for expense records.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'cost_class is only valid for expense records.', status=400)
     if transaction_type == TransactionType.EXPENSE and cost_class is None:
         cost_class = ledger_category_policy.default_cost_class(category)
 
     try:
         amount = Decimal(str(data.get('amount')))
     except (InvalidOperation, TypeError, ValueError):
-        return jsonify({'error': 'amount must be a valid number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'amount must be a valid number.', status=400)
     if not amount.is_finite() or amount <= 0:
-        return jsonify({'error': 'amount must be greater than 0.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'amount must be greater than 0.', status=400)
 
     customer = None
     buyer = None
@@ -519,27 +585,25 @@ def create_ledger_entry():
         customer_id = _parse_optional_integer(data.get('customer_id'), 'customer_id')
         buyer_id = _parse_optional_integer(data.get('buyer_id'), 'buyer_id')
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     if customer_id is not None:
         customer = db.session.query(Customer).filter_by(
             id=customer_id, tenant_id=tenant_id
         ).first()
         if not customer:
-            return jsonify({'error': 'Customer not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Customer not found.', status=404)
     if buyer_id is not None:
         buyer = db.session.query(Buyer).filter_by(
             id=buyer_id, tenant_id=tenant_id
         ).first()
         if not buyer:
-            return jsonify({'error': 'Buyer not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Buyer not found.', status=404)
     if customer and buyer:
-        return jsonify({'error': 'Choose either a customer or a buyer, not both.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Choose either a customer or a buyer, not both.', status=400)
     if transaction_type == TransactionType.EXPENSE and (customer or buyer):
-        return jsonify({'error': 'Expense records must use paid_to instead of a customer or buyer.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Expense records must use paid_to instead of a customer or buyer.', status=400)
     if transaction_type == TransactionType.REVENUE and (customer or buyer):
-        return jsonify({
-            'error': 'Customer and buyer payments must be recorded through their payment endpoints, not as revenue.',
-        }), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Customer and buyer payments must be recorded through their payment endpoints, not as revenue.', status=400)
 
     supplied_counterparty = (
         data.get('paid_to')
@@ -553,17 +617,17 @@ def create_ledger_entry():
         try:
             quantity = Decimal(str(data.get('quantity')))
         except (InvalidOperation, TypeError, ValueError):
-            return jsonify({'error': 'quantity must be a valid number.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'quantity must be a valid number.', status=400)
         if not quantity.is_finite() or quantity <= 0:
-            return jsonify({'error': 'quantity must be greater than 0.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'quantity must be greater than 0.', status=400)
     if transaction_type == TransactionType.EXPENSE and not counterparty_name:
-        return jsonify({'error': 'paid_to is required for an expense record.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'paid_to is required for an expense record.', status=400)
     if transaction_type == TransactionType.REVENUE and item_name:
-        return jsonify({'error': 'item_name is only valid for expense records.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'item_name is only valid for expense records.', status=400)
     if transaction_type == TransactionType.REVENUE and quantity is not None:
-        return jsonify({'error': 'quantity is only valid for expense records.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'quantity is only valid for expense records.', status=400)
     if transaction_type == TransactionType.REVENUE and not (customer or buyer or counterparty_name):
-        return jsonify({'error': 'A customer, buyer, or income_source is required for an income record.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'A customer, buyer, or income_source is required for an income record.', status=400)
 
     animal_ids = data.get('animal_ids')
     if animal_ids is None:
@@ -572,24 +636,24 @@ def create_ledger_entry():
             animal_ids = [animal_ids]
     animal_cost_type = data.get('animal_cost_type')
     if (animal_ids is None) != (animal_cost_type is None):
-        return jsonify({'error': 'animal_ids and animal_cost_type must be provided together.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'animal_ids and animal_cost_type must be provided together.', status=400)
     if animal_ids is not None and transaction_type != TransactionType.EXPENSE:
-        return jsonify({'error': 'Only expense records can be allocated to animals.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Only expense records can be allocated to animals.', status=400)
     if animal_ids is not None:
         try:
             animal_ids = [int(animal_id) for animal_id in animal_ids]
         except (TypeError, ValueError):
-            return jsonify({'error': 'animal_ids must contain valid integers.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'animal_ids must contain valid integers.', status=400)
         if not animal_ids:
-            return jsonify({'error': 'At least one animal must be selected.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'At least one animal must be selected.', status=400)
 
-    timestamp = datetime.now(timezone.utc)
+    timestamp = utc_now()
     if data.get('date'):
         try:
             entered_date = datetime.fromisoformat(data['date']).date()
             timestamp = farm_timestamp_for(entered_date, timestamp)
         except (TypeError, ValueError):
-            return jsonify({'error': 'date must be in YYYY-MM-DD format.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'date must be in YYYY-MM-DD format.', status=400)
 
     transaction = Transaction(
         tenant_id=tenant_id,
@@ -609,7 +673,7 @@ def create_ledger_entry():
         timestamp=timestamp,
         recorded_by=get_jwt_identity(),
         status=TransactionStatus.POSTED.value,
-        posted_at=datetime.now(timezone.utc),
+        posted_at=utc_now(),
         posted_by=get_jwt_identity(),
     )
 
@@ -634,10 +698,10 @@ def create_ledger_entry():
         db.session.commit()
     except ValueError as exc:
         db.session.rollback()
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'reference_code has already been recorded.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'reference_code has already been recorded.', status=409)
 
     return jsonify(_serialize_transaction(transaction)), 201
 
@@ -645,19 +709,17 @@ def create_ledger_entry():
 @finance_bp.route('/transactions/<int:transaction_id>/void-and-replace', methods=['POST'])
 @finance_bp.route('/transactions/<int:transaction_id>/corrections', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(LEDGER_CORRECT)
 def void_and_replace_expense_transaction(transaction_id):
     """Correct an income or expense entry (category, cost class, amount) without deleting the posted record."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     replacement_data = data.get('replacement')
     if replacement_data is None:
         replacement_data = {}
     if not isinstance(replacement_data, dict):
-        return jsonify({'error': 'replacement must be an object.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'replacement must be an object.', status=400)
     try:
         original, replacement = LedgerCorrectionService.void_and_replace(
             tenant_id=tenant_id,
@@ -672,11 +734,12 @@ def void_and_replace_expense_transaction(transaction_id):
         db.session.commit()
     except ValueError as exc:
         db.session.rollback()
-        status_code = 404 if str(exc) == 'Transaction not found.' else 422
-        return jsonify({'error': str(exc)}), status_code
+        if str(exc) == 'Transaction not found.':
+            return error_response(ErrorCode.NOT_FOUND, str(exc), status=404)
+        return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'The transaction was corrected concurrently. Refresh and try again.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'The transaction was corrected concurrently. Refresh and try again.', status=409)
 
     return jsonify({
         'voided_transaction': _serialize_transaction(original),
@@ -694,10 +757,10 @@ def ledger_categories():
 
 @finance_bp.route('/transactions/<int:transaction_id>/attachments', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND)
+@requires(LEDGER_RECEIPT_PHOTO_ADD)
 def upload_transaction_attachment(transaction_id):
     attachment = TransactionAttachmentService.upload(
-        get_tenant_id_from_context(), transaction_id, request.files.get('file'), uploaded_by=int(get_jwt_identity()),
+        require_tenant_id(), transaction_id, request.files.get('file'), uploaded_by=int(get_jwt_identity()),
     )
     return jsonify(TransactionAttachmentSerializer.serialize(attachment)), 201
 
@@ -706,7 +769,7 @@ def upload_transaction_attachment(transaction_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def download_transaction_attachment(transaction_id, attachment_id):
-    attachment, content = TransactionAttachmentService.open(get_tenant_id_from_context(), transaction_id, attachment_id)
+    attachment, content = TransactionAttachmentService.open(require_tenant_id(), transaction_id, attachment_id)
     response = send_file(
         io.BytesIO(content), mimetype=attachment.content_type,
         download_name=attachment.original_filename or os.path.basename(attachment.stored_path),
@@ -720,10 +783,10 @@ def download_transaction_attachment(transaction_id, attachment_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def issue_transaction_receipt(transaction_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     transaction = Transaction.query.filter_by(id=transaction_id, tenant_id=tenant_id).first()
     if not transaction:
-        return jsonify({'error': 'Transaction not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Transaction not found.', status=404)
     try:
         receipt = ReceiptService.issue(
             transaction,
@@ -736,11 +799,11 @@ def issue_transaction_receipt(transaction_id):
         db.session.rollback()
         transaction = Transaction.query.filter_by(id=transaction_id, tenant_id=tenant_id).first()
         if not transaction or not transaction.receipt:
-            return jsonify({'error': 'Receipt issuance conflict.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Receipt issuance conflict.', status=409)
         receipt = transaction.receipt
     except ValueError as exc:
         db.session.rollback()
-        return jsonify({'error': str(exc)}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
     return jsonify(ReceiptService.serialize(receipt)), 200
 
 
@@ -748,10 +811,10 @@ def issue_transaction_receipt(transaction_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_receipt(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
-        return jsonify({'error': 'Receipt not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
     ReceiptService.record_access(receipt, 'VIEWED', int(get_jwt_identity()), request.remote_addr)
     db.session.commit()
     return jsonify(ReceiptService.serialize(receipt)), 200
@@ -761,10 +824,10 @@ def get_receipt(receipt_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def download_receipt_pdf(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
-        return jsonify({'error': 'Receipt not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
     if receipt.document_content is None:
         # Same renderer (and logo) as receipts issued with their PDF.
         receipt.document_content = ReceiptService._render_document(receipt)
@@ -783,10 +846,10 @@ def download_receipt_pdf(receipt_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def void_receipt(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
-        return jsonify({'error': 'Receipt not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
     try:
         ReceiptService.void(
             receipt,
@@ -797,7 +860,7 @@ def void_receipt(receipt_id):
         db.session.commit()
     except ValueError as exc:
         db.session.rollback()
-        return jsonify({'error': str(exc)}), 422
+        return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
     return jsonify(ReceiptService.serialize(receipt)), 200
 
 
@@ -805,10 +868,10 @@ def void_receipt(receipt_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def get_receipt_audit(receipt_id):
-    tenant_id = get_tenant_id_from_context()
+    tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
-        return jsonify({'error': 'Receipt not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
     logs = ReceiptAuditLog.query.filter_by(tenant_id=tenant_id, receipt_id=receipt.id).order_by(ReceiptAuditLog.id).all()
     return jsonify({'items': [{
         'id': log.id,
@@ -825,24 +888,22 @@ def get_receipt_audit(receipt_id):
 @role_required(Role.FARMER)
 def create_customer():
     """Creates a new customer record."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json()
     if not data:
-        return jsonify({'error': 'Invalid JSON payload.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
 
     name = data.get('name')
     phone_number = data.get('phone_number')
 
     if not name or not phone_number:
-        return jsonify({'error': 'name and phone_number are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'name and phone_number are required.', status=400)
 
     # Check for existing customer with the same phone number for this tenant
     existing_customer = db.session.query(Customer).filter_by(tenant_id=tenant_id, phone_number=phone_number).first()
     if existing_customer:
-        return jsonify({'error': f'A customer with phone number {phone_number} already exists.'}), 409
+        return error_response(ErrorCode.CONFLICT, f'A customer with phone number {phone_number} already exists.', status=409)
 
     try:
         new_customer = Customer(
@@ -859,26 +920,24 @@ def create_customer():
         return jsonify(_serialize_customer(new_customer)), 201
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'A customer with this phone number already exists.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'A customer with this phone number already exists.', status=409)
     except Exception:
         db.session.rollback()
         current_app.logger.exception('An unexpected error occurred.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'An unexpected error occurred.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An unexpected error occurred.', status=500)
 
 @finance_bp.route('/deliveries', methods=['POST'])
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def create_delivery():
     """Creates a new delivery record, updates customer balance, and logs a transaction."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     current_user_id = get_jwt_identity()
 
     data = request.get_json()
     if not data:
-        return jsonify({'error': 'Invalid JSON payload.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
 
     customer_id = data.get('customer_id')
     date_str = data.get('date')
@@ -888,11 +947,11 @@ def create_delivery():
 
     # Input validation
     if not customer_id:
-        return jsonify({'error': 'customer_id is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'customer_id is required.', status=400)
     if not date_str:
-        return jsonify({'error': 'date is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'date is required.', status=400)
     if liters_delivered_raw is None:
-        return jsonify({'error': 'customer_id, date, and liters_delivered are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'customer_id, date, and liters_delivered are required.', status=400)
 
     try:
         customer_id = int(customer_id)
@@ -900,30 +959,28 @@ def create_delivery():
         personal_consumption_liters = Decimal(str(personal_consumption_liters_raw))
 
         if liters_delivered <= 0:
-            return jsonify({'error': 'liters_delivered must be greater than 0.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'liters_delivered must be greater than 0.', status=400)
         if personal_consumption_liters < 0:
-            return jsonify({'error': 'personal_consumption_liters cannot be negative.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'personal_consumption_liters cannot be negative.', status=400)
         if personal_consumption_liters > liters_delivered:
-            return jsonify({'error': 'personal_consumption_liters cannot exceed liters_delivered.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'personal_consumption_liters cannot exceed liters_delivered.', status=400)
     except (TypeError, ValueError, ArithmeticError):
-        return jsonify({'error': 'customer_id, liters_delivered, and personal_consumption_liters must be valid numbers.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'customer_id, liters_delivered, and personal_consumption_liters must be valid numbers.', status=400)
 
     try:
         delivery_date = datetime.fromisoformat(date_str).date()
     except ValueError:
-        return jsonify({'error': 'date must be in YYYY-MM-DD format.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'date must be in YYYY-MM-DD format.', status=400)
 
     customer = db.session.query(Customer).filter_by(id=customer_id, tenant_id=tenant_id).with_for_update().first()
     if not customer:
-        return jsonify({'error': 'Customer not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Customer not found.', status=404)
 
     # Calculate billable liters and total price
     billable_liters = liters_delivered - personal_consumption_liters
     price_per_liter = customer.agreed_rate_per_liter or Decimal('0.0')
     if billable_liters > 0 and price_per_liter <= 0:
-        return jsonify({
-            'error': 'Customer must have a positive agreed_rate_per_liter before recording a billable delivery.'
-        }), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Customer must have a positive agreed_rate_per_liter before recording a billable delivery.', status=400)
     total_price = billable_liters * price_per_liter
 
     # Create Delivery record
@@ -943,7 +1000,7 @@ def create_delivery():
         category=TransactionCategory.MILK_SALE,
         amount=total_price,
         description=f"Milk delivery on {delivery_date.isoformat()} ({liters_delivered}L delivered, {billable_liters}L billed)",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=utc_now(),
         recorded_by=current_user_id
     )
     db.session.add(transaction)
@@ -956,11 +1013,11 @@ def create_delivery():
         return jsonify(_serialize_delivery(delivery)), 201
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'code': 'CONFLICT', 'error': 'Database integrity error.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'Database integrity error.', status=409)
     except Exception:
         db.session.rollback()
         current_app.logger.exception('An unexpected error occurred.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'An unexpected error occurred.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An unexpected error occurred.', status=500)
 
 
 @finance_bp.route('/deliveries/<int:delivery_id>', methods=['PATCH'])
@@ -968,18 +1025,16 @@ def create_delivery():
 @role_required(Role.FARMER)
 def update_delivery(delivery_id):
     """Updates an existing delivery record and adjusts financial records accordingly."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     current_user_id = get_jwt_identity()
     data = request.get_json()
     if not data:
-        return jsonify({'error': 'Invalid JSON payload.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid JSON payload.', status=400)
 
     delivery = db.session.query(Delivery).filter_by(id=delivery_id, tenant_id=tenant_id).first()
     if not delivery:
-        return jsonify({'error': 'Delivery not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Delivery not found.', status=404)
 
     try:
         with db.session.begin_nested():
@@ -1035,7 +1090,7 @@ def update_delivery(delivery_id):
                     transaction_type=TransactionType.DEBIT if price_adjustment > 0 else TransactionType.CREDIT,
                     category=TransactionCategory.MILK_SALE, amount=abs(price_adjustment),
                     description=f"Adjustment for delivery #{delivery.id} on {delivery.date.isoformat()}",
-                    timestamp=datetime.now(timezone.utc), recorded_by=current_user_id
+                    timestamp=utc_now(), recorded_by=current_user_id
                 )
                 db.session.add(adjustment_transaction)
 
@@ -1044,19 +1099,19 @@ def update_delivery(delivery_id):
 
     except FileNotFoundError as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 404
+        return error_response(ErrorCode.NOT_FOUND, str(e), status=404)
     except ValueError as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
     except (TypeError, ArithmeticError):
         db.session.rollback()
-        return jsonify({'error': 'Invalid numeric values for delivery details.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid numeric values for delivery details.', status=400)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'code': 'CONFLICT', 'error': 'Database integrity error.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'Database integrity error.', status=409)
     except Exception as e:
         db.session.rollback()
-        return jsonify({'error': 'An unexpected error occurred during update.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An unexpected error occurred during update.', status=500)
 
 
 @finance_bp.route('/deliveries/<int:delivery_id>', methods=['DELETE'])
@@ -1064,16 +1119,14 @@ def update_delivery(delivery_id):
 @role_required(Role.FARMER)
 def delete_delivery(delivery_id):
     """Deletes a delivery record and reverses the financial impact."""
-    tenant_id = get_tenant_id_from_context()
-    if not tenant_id:
-        return jsonify({'error': 'Tenant context is missing.'}), 400
+    tenant_id = require_tenant_id()
 
     current_user_id = get_jwt_identity()
 
     # Quick check before starting a transaction
     delivery = db.session.query(Delivery).filter_by(id=delivery_id, tenant_id=tenant_id).first()
     if not delivery:
-        return jsonify({'error': 'Delivery not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Delivery not found.', status=404)
 
     try:
         with db.session.begin_nested():
@@ -1096,7 +1149,7 @@ def delete_delivery(delivery_id):
                     transaction_type=TransactionType.CREDIT,
                     category=TransactionCategory.MILK_SALE, amount=reversal_amount,
                     description=f"Reversal for deleted delivery #{delivery.id} on {delivery.date.isoformat()}",
-                    timestamp=datetime.now(timezone.utc), recorded_by=current_user_id
+                    timestamp=utc_now(), recorded_by=current_user_id
                 )
                 db.session.add(reversal_transaction)
 
@@ -1107,10 +1160,10 @@ def delete_delivery(delivery_id):
 
     except FileNotFoundError as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 404
+        return error_response(ErrorCode.NOT_FOUND, str(e), status=404)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'code': 'CONFLICT', 'error': 'Database integrity error during reversal.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'Database integrity error during reversal.', status=409)
     except Exception as e:
         db.session.rollback()
-        return jsonify({'error': 'An unexpected error occurred during deletion.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An unexpected error occurred during deletion.', status=500)

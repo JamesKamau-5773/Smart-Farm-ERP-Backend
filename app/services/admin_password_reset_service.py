@@ -4,35 +4,15 @@ from __future__ import annotations
 from app import db
 from app.models.user import Role, User
 from app.repositories.user_repo import UserRepository
+from app.services.access_policy import STAFF_PASSWORD_RESET, rank, role_allows
 from app.services.audit_service import record_audit
 from app.services.password_reset_link_service import PasswordResetLinkService
 from app.services.session_service import SessionService
 from app.services.verification_challenge_service import VerificationChallengeService
 from app.utils.auth_errors import AuthError
-from app.utils.jwt_payload import normalize_tenant_type
+from app.utils.user_display import name_for_user
 
-# Higher rank may reset strictly lower rank within the same tenant.
-_ROLE_RANK = {
-    Role.SUPER_ADMIN: 100,
-    Role.ADMIN: 90,
-    Role.FARM_ADMIN: 70,
-    Role.FARM_MANAGER: 50,
-    Role.FARM_SUPERVISOR: 40,
-    Role.VET: 30,
-    Role.FARM_HAND: 20,
-    Role.CUSTOMER: 10,
-}
-_SINGLE_FARM_OWNER_RANK = 80   # FARMER owning a single-farm tenant
-_COOPERATIVE_MEMBER_RANK = 60  # FARMER who is a member of a cooperative
-_MIN_RESETTER_RANK = 70
-
-
-def _rank(user: User) -> int:
-    role = (user.role or '').strip().upper()
-    if role == Role.FARMER:
-        tenant_type = normalize_tenant_type(getattr(user.tenant, 'tenant_type', None))
-        return _SINGLE_FARM_OWNER_RANK if tenant_type == 'single' else _COOPERATIVE_MEMBER_RANK
-    return _ROLE_RANK.get(role, 0)
+# Ranks are part of the role model (app/services/access_policy.py): higher acts on strictly lower.
 
 
 class AdminPasswordResetService:
@@ -40,15 +20,15 @@ class AdminPasswordResetService:
     def authorize(actor: User, target: User, *, cross_tenant: bool = False) -> None:
         """cross_tenant: the caller is the verified platform admin (PlatformAccessService);
         everyone else may only act inside their own tenant."""
-        actor_rank = _rank(actor)
-        if actor_rank < _MIN_RESETTER_RANK:
+        if not role_allows(actor, STAFF_PASSWORD_RESET):
             raise AuthError('FORBIDDEN', 'Member administration access is required.', 403)
+        actor_rank = rank(actor)
         if not cross_tenant and target.tenant_id != actor.tenant_id:
             # Indistinguishable from a missing user.
             raise AuthError('NOT_FOUND', 'User not found.', 404)
         if target.id == actor.id:
             raise AuthError('FORBIDDEN_TARGET', 'Use forgot password to reset your own password.', 403)
-        if target.role == Role.SUPER_ADMIN or _rank(target) >= actor_rank:
+        if target.role == Role.SUPER_ADMIN or rank(target) >= actor_rank:
             raise AuthError('FORBIDDEN_TARGET', 'You cannot reset the password for this user.', 403)
 
     @staticmethod
@@ -78,7 +58,7 @@ class AdminPasswordResetService:
 
         return {
             'message': 'Reset link created. Share it with the user directly.',
-            'user': {'id': target.id, 'name': target.name or target.username},
+            'user': {'id': target.id, 'name': name_for_user(target)},
             'reset_url': link.url,
             'expires_at': link.challenge.expires_at.isoformat(),
             'expires_in_seconds': int(VerificationChallengeService.ttl().total_seconds()),

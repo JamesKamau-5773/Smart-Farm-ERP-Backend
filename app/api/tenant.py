@@ -10,7 +10,9 @@ from app.utils.current_user import require_current_user
 from app.utils.rate_limiting import authenticated_user_key
 from app.services.platform_access_service import PlatformAccessService
 from app.utils.decorators import platform_admin_required
-from app.utils.jwt_payload import normalize_tenant_type
+from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, public_cooperative_id, public_tenant_id
+from app.utils.api_errors import ErrorCode, error_response
+from app.services.access_policy import MEMBERS_INVITE, member_roles_assignable_by, role_allows
 
 
 tenant_bp = Blueprint('tenant', __name__)
@@ -21,21 +23,15 @@ def _member_manager():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return None, (jsonify({'error': 'User not found.'}), 404)
+        return None, error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
 
-    role = (user.role or '').strip().upper()
-    tenant = getattr(user, 'tenant', None)
-    is_single_farm_owner = role == Role.FARMER and normalize_tenant_type(getattr(tenant, 'tenant_type', None)) == 'single'
-    if role not in {Role.ADMIN, Role.FARM_ADMIN} and not is_single_farm_owner:
-        return None, (jsonify({'error': 'Member administration access is required.'}), 403)
+    if not role_allows(user, MEMBERS_INVITE):
+        return None, error_response(ErrorCode.FORBIDDEN, 'Member administration access is required.', status=403)
     return user, None
 
 
 def _assignable_roles_for(user):
-    roles = set(Role.assignable_tenant_member_roles())
-    if user.role == Role.FARM_ADMIN:
-        roles.discard(Role.FARM_ADMIN)
-    return roles
+    return set(member_roles_assignable_by(user))
 
 
 @tenant_bp.route('/profile', methods=['GET'])
@@ -45,7 +41,7 @@ def profile():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({"error": "User not found"}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
     tenant = getattr(user, 'tenant', None)
     claims = get_jwt() or {}
@@ -58,19 +54,20 @@ def profile():
         except ValueError:
             tenant_type = 'single'
 
+        is_cooperative = tenant_type == 'cooperative'
         return jsonify({
             "tenant_id": claims.get('tenant_id'),
-            "cooperative_id": claims.get('cooperative_id') or claims.get('tenant_id'),
+            "cooperative_id": claims.get('tenant_id') if is_cooperative else None,
             "tenant_name": claims.get('tenant_name'),
-            "cooperative_name": claims.get('cooperative_name') or claims.get('tenant_name'),
+            "cooperative_name": claims.get('tenant_name') if is_cooperative else None,
             "tenant_type": tenant_type,
         }), 200
 
     return jsonify({
-        "tenant_id": f"tenant_{tenant.id}",
-        "cooperative_id": f"tenant_{tenant.id}",
+        "tenant_id": public_tenant_id(tenant.id),
+        "cooperative_id": public_cooperative_id(tenant.id, tenant.tenant_type),
         "tenant_name": tenant.name,
-        "cooperative_name": tenant.name,
+        "cooperative_name": cooperative_name(tenant.name, tenant.tenant_type),
         "tenant_type": normalize_tenant_type(getattr(tenant, 'tenant_type', None)),
         "region": getattr(tenant, 'region', None),
         "registration_number": getattr(tenant, 'registration_number', None),
@@ -104,7 +101,10 @@ def invite_member(cooperative_id):
 def import_members_csv(cooperative_id):
     tenant = PlatformAccessService.target_farm_tenant(cooperative_id)
     file_storage = request.files.get('file') or request.files.get('csv_file')
-    return CooperativeService.import_members_from_csv(tenant.id, file_storage, Role.assignable_tenant_member_roles())
+    return CooperativeService.import_members_from_csv(
+        tenant.id, file_storage, Role.assignable_tenant_member_roles(),
+        default_role=request.form.get('default_role'), actor_id=require_current_user().id,
+    )
 
 
 @tenant_bp.route('/members/invite', methods=['POST'])
@@ -125,7 +125,10 @@ def import_current_tenant_members_csv():
     if error:
         return error
     file_storage = request.files.get('file') or request.files.get('csv_file')
-    return CooperativeService.import_members_from_csv(user.tenant_id, file_storage, _assignable_roles_for(user))
+    return CooperativeService.import_members_from_csv(
+        user.tenant_id, file_storage, _assignable_roles_for(user),
+        default_role=request.form.get('default_role'), actor_id=user.id,
+    )
 
 
 @tenant_bp.route('/users/<int:user_id>/password-reset', methods=['POST'])

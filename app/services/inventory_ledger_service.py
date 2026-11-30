@@ -5,13 +5,13 @@ its ledger entry are saved together by the calling unit of work.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
 from app import db
 from app.models.finance import CostClass, Transaction, TransactionCategory, TransactionType
 from app.models.supply import InventoryItem, InventoryTransaction
+from app.utils.clock import utc_now
 
 SOURCE_DOCUMENT_TYPE = 'inventory_transaction'
 
@@ -63,7 +63,7 @@ class InventoryLedgerService:
         amount = amount.quantize(Decimal('0.01'))
         if amount <= 0:
             return None
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         entry = Transaction(
             tenant_id=tenant_id,
             transaction_type=TransactionType.EXPENSE,

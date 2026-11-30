@@ -21,7 +21,7 @@ from app.services.ledger_account_scope import AccountScope, LedgerAccountScopeRe
 from app.services.period_amounts import LedgerAmounts, ProductionAmounts
 from app.services.period_resolver import Bucket, DateRange, Level, Period, ResolvedPeriod
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 
 Amounts = TypeVar('Amounts', LedgerAmounts, ProductionAmounts)
 

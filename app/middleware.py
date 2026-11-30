@@ -1,24 +1,18 @@
-from flask import g, jsonify, request
+import logging
+
+from flask import g, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
 from sqlalchemy import text
 from app import db
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import current_tenant_id
+
+log = logging.getLogger(__name__)
 
 
 def enforce_page_access():
     from app.services.page_access import enforce_page_access as enforce
     return enforce()
-
-
-def _parse_tenant_pk(tenant_id_value):
-    if tenant_id_value is None:
-        return None
-    tenant_id_value = str(tenant_id_value).strip()
-    if tenant_id_value.startswith("tenant_"):
-        tenant_id_value = tenant_id_value[len("tenant_") :]
-    try:
-        return int(tenant_id_value)
-    except ValueError:
-        return None
 
 
 def _looks_like_bearer_jwt(value):
@@ -63,7 +57,6 @@ def set_tenant_context():
     g.actor_id = None
     g.auth_method = None
     g.tenant_id = None
-    g.cooperative_id = None
     g.farm_id = None
 
     _drop_invalid_authorization_header()
@@ -90,12 +83,11 @@ def set_tenant_context():
     g.actor_id = identity
     g.auth_method = claims.get("amr")
     g.tenant_id = tenant_id
-    g.cooperative_id = tenant_id
     g.farm_id = farm_id
 
     if tenant_id:
         try:
-            tenant_pk = _parse_tenant_pk(tenant_id)
+            tenant_pk = current_tenant_id()
             if tenant_pk is not None:
                 # Set the tenant_id for the current transaction (used by RLS)
                 # Only supported/needed on PostgreSQL.
@@ -104,8 +96,8 @@ def set_tenant_context():
                         text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
                         {"tenant_id": str(tenant_pk)},
                     )
-        except Exception as e:
-            print(f"Error setting tenant context: {e}")
+        except Exception:
+            log.exception('could not set the tenant context', extra={'event': 'tenant_context_failed'})
 
 
 def enforce_demo_read_only():
@@ -132,7 +124,7 @@ def enforce_demo_read_only():
     )
     if denial is None:
         return None
-    return jsonify(denial.body()), denial.status
+    return error_response(denial.code, denial.message, status=denial.status, extra=denial.extra)
 
 
 def enforce_platform_session():
@@ -165,7 +157,7 @@ def enforce_platform_session():
     )
     if denial is None:
         return None
-    return jsonify(denial.body()), denial.status
+    return error_response(denial.code, denial.message, status=denial.status, extra=denial.extra)
 
 
 def _google_oauth_intent():
@@ -178,13 +170,44 @@ def _google_oauth_intent():
     return request.args.get('intent') or pending.get('intent')
 
 
+def enforce_subscription_read_only():
+    """The single enforcement point for READ_ONLY farms (see app.services.subscription_access_policy).
+
+    Runs after the other gates and before idempotency handling, so a refused write leaves no
+    trace and its Idempotency-Key can be used again once the farm has renewed.
+    """
+    actor_id = getattr(g, 'actor_id', None)
+    if actor_id is None:
+        return None
+
+    from app.services.subscription_access_policy import write_refused
+
+    if not write_refused(request.method, request.endpoint):
+        return None
+
+    from app.models.tenant import Tenant
+    from app.services import subscription_service
+
+    tenant_id = current_tenant_id()
+    tenant = db.session.get(Tenant, tenant_id) if tenant_id is not None else None
+    state = subscription_service.state_for(tenant)
+    if state is None or not state.is_read_only:
+        return None
+    return error_response(
+        ErrorCode.SUBSCRIPTION_READ_ONLY,
+        'The subscription has ended: this farm can view and export its records but not change them.',
+        status=402,
+        details={'status': state.status, 'read_only_since': subscription_service.read_only_since(state)},
+    )
+
+
 def begin_idempotent_request():
     g.idempotency_record_id = None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'} or not request.is_json:
         return None
 
     key = request.headers.get('Idempotency-Key')
-    tenant_id = _parse_tenant_pk(getattr(g, 'tenant_id', None))
+    tenant_id = current_tenant_id()
     actor_id = getattr(g, 'actor_id', None)
     if not key or tenant_id is None or actor_id is None:
         return None
@@ -205,11 +228,11 @@ def begin_idempotent_request():
             body=request.get_data(cache=True),
         )
     except ValueError as error:
-        return jsonify({'code': 'INVALID_IDEMPOTENCY_KEY', 'message': str(error)}), 422
+        return error_response(ErrorCode.INVALID_IDEMPOTENCY_KEY, str(error), status=422, extra={'message': str(error)})
     except IdempotencyConflictError as error:
-        return jsonify({'code': 'IDEMPOTENCY_KEY_REUSED', 'message': str(error)}), 422
+        return error_response(ErrorCode.IDEMPOTENCY_KEY_REUSED, str(error), status=422, extra={'message': str(error)})
     except IdempotencyInProgressError as error:
-        return jsonify({'code': 'IDEMPOTENCY_IN_PROGRESS', 'message': str(error)}), 409
+        return error_response(ErrorCode.IDEMPOTENCY_IN_PROGRESS, str(error), status=409, extra={'message': str(error)})
 
     if replay is not None:
         return replay
@@ -242,10 +265,7 @@ def enforce_required_password_reset():
     except (TypeError, ValueError):
         user = None
     if user and user.requires_password_reset:
-        return jsonify({
-            'code': 'PASSWORD_RESET_REQUIRED',
-            'error': 'Password configuration is required before accessing this resource.',
-        }), 403
+        return error_response(ErrorCode.PASSWORD_RESET_REQUIRED, 'Password configuration is required before accessing this resource.', status=403)
     return None
 
 
@@ -279,10 +299,7 @@ def enforce_phone_verification():
     except (TypeError, ValueError):
         user = None
     if user and AccountStateService.requires_phone_verification(user, getattr(g, 'auth_method', None)):
-        return jsonify({
-            'code': 'PHONE_VERIFICATION_REQUIRED',
-            'error': 'Verify your phone number before accessing this resource.',
-        }), 403
+        return error_response(ErrorCode.PHONE_VERIFICATION_REQUIRED, 'Verify your phone number before accessing this resource.', status=403)
     return None
 
 

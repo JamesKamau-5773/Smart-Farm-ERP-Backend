@@ -1,8 +1,7 @@
 from __future__ import annotations
-from datetime import datetime, timezone
 
 from app import db
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today, utc_now
 from sqlalchemy import Computed, ForeignKeyConstraint, event, inspect
 
 class ItemCategory:
@@ -33,7 +32,7 @@ class InventoryItem(db.Model):
     inclusion_percentage_main_meal = db.Column(db.Numeric(5, 2), nullable=False, default=0)
     # Archived items keep their history but are hidden from lists and new mixes.
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     transactions = db.relationship(
         'InventoryTransaction',
@@ -104,7 +103,7 @@ class InventoryTransaction(db.Model):
     reason_code = db.Column(db.String(50), nullable=False, default='STANDARD')
     notes = db.Column(db.Text, nullable=True)
     logged_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
-    transaction_date = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+    transaction_date = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
     __table_args__ = (
         db.CheckConstraint("transaction_type IN ('IN', 'OUT')", name='ck_inventory_transactions_type_valid'),
@@ -146,7 +145,7 @@ class InventoryBatch(db.Model):
     cost_per_kg = db.Column(db.Numeric(10, 2), nullable=False)
     quality_rating = db.Column(db.String(20), nullable=True)
     actual_protein_percentage = db.Column(db.Numeric(5, 2), nullable=False)
-    received_date = db.Column(db.Date, nullable=False, default=lambda: datetime.now(timezone.utc).date())
+    received_date = db.Column(db.Date, nullable=False, default=farm_today)
 
     transactions = db.relationship(
         'InventoryTransaction',
@@ -168,7 +167,7 @@ class ExpenseLedger(db.Model):
     category = db.Column(db.String(50), nullable=False)
     description = db.Column(db.Text, nullable=False)
     amount = db.Column(db.Numeric(12, 2), nullable=False)
-    expense_date = db.Column(db.Date, nullable=False, default=lambda: datetime.now(timezone.utc).date())
+    expense_date = db.Column(db.Date, nullable=False, default=farm_today)
 
 
 class FeedRecipe(db.Model):
@@ -224,11 +223,11 @@ class FeedingGroupProfile(db.Model):
     target_protein_percent = db.Column(db.Numeric(5, 2), nullable=False)
     feeding_times_per_day = db.Column(db.Integer, nullable=False, default=2)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
         nullable=False,
     )
 
@@ -270,11 +269,11 @@ class Ingredient(db.Model):
     name = db.Column(db.String(255), nullable=False)
     current_cost_per_kg = db.Column(db.Numeric(14, 4), nullable=False)
     stock_quantity = db.Column(db.Numeric(14, 3), nullable=False, default=0)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
         nullable=False,
     )
 
@@ -295,7 +294,7 @@ class FeedFormula(db.Model):
     tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False, index=True)
     name = db.Column(db.String(255), nullable=False)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     ingredients = db.relationship(
         'FormulaIngredient',
@@ -320,7 +319,7 @@ class FormulaIngredient(db.Model):
     formula_id = db.Column(db.Integer, nullable=False, index=True)
     ingredient_id = db.Column(db.Integer, nullable=False, index=True)
     default_weight = db.Column(db.Numeric(14, 3), nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     ingredient = db.relationship(
         'Ingredient',
@@ -368,7 +367,7 @@ class FeedBatch(db.Model):
     mixed_on = db.Column(db.Date, nullable=False, default=farm_today)
     depleted_on = db.Column(db.Date, nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
     posted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     ingredients = db.relationship(
@@ -422,7 +421,7 @@ class BatchIngredient(db.Model):
     # Protein snapshotted at mix time so historical batches remain accurate
     # even if the ingredient's nutritional data is updated later.
     locked_protein_grams_per_kg = db.Column(db.Numeric(7, 2), nullable=False, default=0)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     ingredient = db.relationship(
         'Ingredient',
@@ -461,9 +460,9 @@ class FeedBatchConsumptionEvent(db.Model):
     batch_id = db.Column(db.Integer, nullable=False, index=True)
     feeding_group = db.Column(db.String(40), nullable=True)
     consumed_weight = db.Column(db.Numeric(14, 3), nullable=False)
-    consumed_on = db.Column(db.Date, nullable=False, default=lambda: datetime.now(timezone.utc).date())
+    consumed_on = db.Column(db.Date, nullable=False, default=farm_today)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -546,6 +545,14 @@ class MilkSession:
     MIDDAY = "Midday"
 
     ALL = (MORNING, MIDDAY, EVENING)
+    # The sessions a farm milks until it says otherwise (farms.milking_sessions is NULL).
+    FARM_DEFAULT = (MORNING, EVENING)
+
+    @classmethod
+    def ordered(cls, values) -> list:
+        """The canonical sessions among ``values``, once each, in the day's order."""
+        chosen = {cls.normalize(value) for value in values or ()}
+        return [session for session in cls.ALL if session in chosen]
 
     @classmethod
     def normalize(cls, value) -> str | None:
@@ -572,7 +579,7 @@ class MilkLog(db.Model):
     cow_id = db.Column(db.Integer, db.ForeignKey('cows.id'), nullable=False)
     amount_liters = db.Column(db.Numeric(10, 2), nullable=False)
     session = db.Column(db.String(20), nullable=False)
-    timestamp = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    timestamp = db.Column(db.DateTime(timezone=True), default=utc_now, index=True)
     recorded_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     butterfat_pct = db.Column(db.Numeric(5, 2), nullable=True)
 
@@ -599,7 +606,7 @@ class MilkLog(db.Model):
             "source IN ('app', 'whatsapp', 'import')",
             name='ck_milk_logs_source_valid',
         ),
-        # milk_logs has no farm_id; production is tenant-scoped. See app.utils.farm_time.local_date_sql.
+        # milk_logs has no farm_id; production is tenant-scoped. See app.utils.clock.local_date_sql.
         db.Index(
             'ix_milk_logs_tenant_local_date',
             'tenant_id', db.text("(CAST(timezone('Africa/Nairobi', \"timestamp\") AS DATE))"),
@@ -622,7 +629,7 @@ class MilkDisposition(db.Model):
     calf_id = db.Column(db.Integer, db.ForeignKey('cows.id'), nullable=True, index=True)
     notes = db.Column(db.Text, nullable=True)
     recorded_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     calf = db.relationship('Cow', foreign_keys=[calf_id], lazy='joined')
 
@@ -660,7 +667,7 @@ class MilkDropAlert(db.Model):
     selected_reasons = db.Column(db.JSON, nullable=True)
     investigated_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     investigated_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (
         db.CheckConstraint("status IN ('OPEN', 'INVESTIGATING', 'RESOLVED')", name='ck_milk_drop_alerts_status_valid'),

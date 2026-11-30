@@ -36,6 +36,35 @@ def _postgres_database_uri(env_name: str, fallback: str, *, required_in_producti
         raise RuntimeError(f"{env_name} must use a PostgreSQL URI.")
     return parsed.set(drivername='postgresql+psycopg').render_as_string(hide_password=False)
 
+def _optional_iso_date(env_name: str):
+    """An ISO date (YYYY-MM-DD) from the environment, or None when unset. A malformed value
+    refuses to start rather than being read as unset."""
+    from datetime import date
+
+    value = (os.environ.get(env_name) or '').strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise RuntimeError(f'{env_name} must be an ISO date (YYYY-MM-DD), got {value!r}.') from None
+
+
+def assert_safe_runtime_environment(environ=None) -> None:
+    """Refuse to run on Render unless APP_ENV is 'production'.
+
+    Without it the app would quietly use development defaults: hard-coded fallback secrets,
+    insecure cookies, no CSRF. Render sets RENDER in every service (web, cron, shell).
+    """
+    environ = os.environ if environ is None else environ
+    app_env = (environ.get('APP_ENV') or 'development').strip().lower()
+    if environ.get('RENDER') and app_env != 'production':
+        raise RuntimeError(
+            f"Refusing to start: this is a Render service (RENDER is set) but APP_ENV is {app_env!r}. "
+            "Set APP_ENV=production in the service's environment."
+        )
+
+
 class Config:
     APP_ENV = os.environ.get('APP_ENV', 'development').lower()
     SECRET_KEY = _required_secret('SECRET_KEY', 'dev-secret-key-991-super-long')
@@ -63,6 +92,9 @@ class Config:
 
     # Calendar dates for farm records (mixing, feeding) use the farm's local day.
     FARM_TIMEZONE = os.environ.get('FARM_TIMEZONE', 'Africa/Nairobi')
+    # The farm day (Africa/Nairobi) subscriptions start. Unset: not started (no gate, no status).
+    # Set it only once automatic payments are live (docs/production-checklist.md).
+    SUBSCRIPTION_LAUNCH_DATE = _optional_iso_date('SUBSCRIPTION_LAUNCH_DATE')
 
     # Authentication hardening
     FRONTEND_BASE_URL = os.environ.get('FRONTEND_BASE_URL', 'http://localhost:5173')
@@ -90,8 +122,17 @@ class Config:
 
     # Transactional email (Resend)
     RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
+    # Logging (app/utils/logging_setup.py) and optional error monitoring (app/utils/monitoring.py).
+    LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
+    # Sentry is on only when this is set; events are scrubbed of personal data.
+    SENTRY_DSN = os.environ.get('SENTRY_DSN') or None
     EMAIL_FROM = os.environ.get('EMAIL_FROM')
-    AUTH_EMAIL_ASYNC = os.environ.get('AUTH_EMAIL_ASYNC', str(APP_ENV == 'production')) == 'True'
+    # 'sync' (default): send during the request. 'celery': queue for a worker; set it only where a
+    # Celery worker is deployed. (Replaces AUTH_EMAIL_ASYNC, which defaulted to queueing in
+    # production although no worker runs there.)
+    EMAIL_DELIVERY = (os.environ.get('EMAIL_DELIVERY') or 'sync').strip().lower()
+    # Scheduled jobs (app/jobs): how long idempotency records are kept before the daily purge.
+    IDEMPOTENCY_RETENTION_DAYS = int(os.environ.get('IDEMPOTENCY_RETENTION_DAYS') or 30)
 
     # CORS: Whitelist of allowed origins for better security
     _DEFAULT_CORS_ORIGINS = ','.join((
@@ -190,14 +231,27 @@ class TestConfig(Config):
         required_in_production=False,
     )
     RATELIMIT_STORAGE_URI = 'memory://'
+    # bcrypt's minimum cost: hashing at the production cost (12) took ~0.3 s per password.
+    BCRYPT_LOG_ROUNDS = 4
+    # The test database is thrown away: commits need not wait for the disk flush.
+    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off'}}
     # Tests set REMOTE_ADDR directly; tests/test_client_ip.py enables the headers itself.
     CLIENT_IP_HEADERS = ()
     WTF_CSRF_ENABLED = False
     JWT_COOKIE_CSRF_PROTECT = False
     AUTH_CODE_PEPPER = 'test-auth-code-pepper-that-is-at-least-thirty-two-characters'
+    # Subscriptions are off in tests whatever the environment holds; subscription tests set it.
+    SUBSCRIPTION_LAUNCH_DATE = None
+    # External services are off in tests whatever the developer's .env holds; a test that needs
+    # one sets or mocks it explicitly.
+    GOOGLE_CLIENT_ID = None
+    GOOGLE_CLIENT_SECRET = None
+    GOOGLE_REDIRECT_URI = None
+    RESEND_API_KEY = None
+    SENTRY_DSN = None
     # Test-only key for TOTP secrets, generated per test process (never committed).
     MFA_ENCRYPTION_KEYS = Fernet.generate_key().decode('ascii')
-    AUTH_EMAIL_ASYNC = False
+    EMAIL_DELIVERY = 'sync'
     FRONTEND_BASE_URL = 'https://app.example.test'
     # Isolated from the real instance/uploads tree so test runs never write/delete real files.
     UPLOAD_ROOT = os.environ.get('TEST_UPLOAD_ROOT', tempfile.mkdtemp(prefix='jivu_test_uploads_'))

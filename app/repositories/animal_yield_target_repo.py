@@ -5,26 +5,13 @@ Follows SRP: handles only persistence logic and queries.
 
 from __future__ import annotations
 from typing import Optional
-from flask import g, has_app_context
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import db
+from app.utils.context import tenant_scope
 from app.models.livestock import AnimalYieldTarget, Cow, CowStatus
-from app.utils.jwt_payload import parse_public_int_id
 
 
-def _resolve_tenant_id(tenant_id: int | None = None) -> int | None:
-    """Resolve tenant ID from parameter, context, or JWT."""
-    if tenant_id is not None:
-        return tenant_id
-    if has_app_context():
-        tenant_public_id = getattr(g, 'tenant_id', None)
-        if tenant_public_id:
-            try:
-                return parse_public_int_id(tenant_public_id, 'tenant_')
-            except (TypeError, ValueError):
-                return None
-    return None
 
 
 class AnimalYieldTargetRepository:
@@ -33,27 +20,23 @@ class AnimalYieldTargetRepository:
     @staticmethod
     def get_by_id(target_id: int, tenant_id: int | None = None) -> AnimalYieldTarget | None:
         """Get yield target by ID."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(id=target_id)
-        if resolved_tenant_id is not None:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
         return query.first()
 
     @staticmethod
     def get_by_cow_id(cow_id: int, tenant_id: int | None = None) -> AnimalYieldTarget | None:
         """Get yield target for a specific cow."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(animal_id=cow_id)
-        if resolved_tenant_id is not None:
-            query = query.filter_by(tenant_id=resolved_tenant_id)
+        query = query.filter_by(tenant_id=resolved_tenant_id)
         return query.first()
 
     @staticmethod
     def get_active_targets_for_herd(tenant_id: int | None = None) -> list[AnimalYieldTarget]:
         """Get all active yield targets for a tenant, restricted to currently-lactating cows."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
-        if resolved_tenant_id is None:
-            return []
+        resolved_tenant_id = tenant_scope(tenant_id)
 
         # `Cow.current_status` is a plain @property (derived via CowStatusService, not a
         # DB column), so it cannot be compared in a SQL filter — `Cow.current_status == X`
@@ -76,7 +59,7 @@ class AnimalYieldTargetRepository:
     @staticmethod
     def get_all_targets_for_herd(tenant_id: int | None = None) -> list[AnimalYieldTarget]:
         """Get all yield targets (active and inactive) for a tenant."""
-        resolved_tenant_id = _resolve_tenant_id(tenant_id)
+        resolved_tenant_id = tenant_scope(tenant_id)
         query = AnimalYieldTarget.query.filter_by(tenant_id=resolved_tenant_id)
         return query.all()
 
@@ -145,16 +128,15 @@ class AnimalYieldTargetRepository:
     def deactivate(target_id: int, tenant_id: int | None = None) -> bool:
         """Deactivate a yield target."""
         try:
-            resolved_tenant_id = _resolve_tenant_id(tenant_id)
+            resolved_tenant_id = tenant_scope(tenant_id)
             target = AnimalYieldTarget.query.filter_by(id=target_id)
-            if resolved_tenant_id is not None:
-                target = target.filter_by(tenant_id=resolved_tenant_id)
+            target = target.filter_by(tenant_id=resolved_tenant_id)
 
             target = target.first()
             if not target:
                 return False
 
-            target.status = 'Inactive'
+            target.deactivate()
             db.session.commit()
             return True
 
@@ -166,10 +148,9 @@ class AnimalYieldTargetRepository:
     def delete(target_id: int, tenant_id: int | None = None) -> bool:
         """Delete a yield target."""
         try:
-            resolved_tenant_id = _resolve_tenant_id(tenant_id)
+            resolved_tenant_id = tenant_scope(tenant_id)
             target = AnimalYieldTarget.query.filter_by(id=target_id)
-            if resolved_tenant_id is not None:
-                target = target.filter_by(tenant_id=resolved_tenant_id)
+            target = target.filter_by(tenant_id=resolved_tenant_id)
 
             target = target.first()
             if not target:

@@ -3,9 +3,11 @@ from flask_jwt_extended import jwt_required
 
 from app import db
 from app.models.livestock import DailyTaskLog, HerdsmanRoutineTemplate
-from app.models.user import Role, User
+from app.models.user import User
+from app.services.access_policy import TASKS_COMPLETE, role_allows
 from app.utils.decorators import require_tenant_context
-from app.utils import get_tenant_id_from_context
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id, tenant_mismatch_response
 
 herdsman_bp = Blueprint('herdsman', __name__)
 
@@ -20,27 +22,25 @@ def mark_task_complete(routine_id):
     user_id = data.get('user_id')
 
     if tenant_id is None or user_id is None:
-        return jsonify({"error": "tenant_id and user_id are required"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "tenant_id and user_id are required", status=400)
 
     try:
         tenant_id = int(tenant_id)
         user_id = int(user_id)
     except (TypeError, ValueError):
-        return jsonify({"error": "tenant_id and user_id must be integers"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "tenant_id and user_id must be integers", status=400)
 
-    current_tenant_id = get_tenant_id_from_context()
-    if current_tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    current_tenant_id = require_tenant_id()
 
     if tenant_id != current_tenant_id:
-        return jsonify({"error": "Tenant context mismatch."}), 403
+        return tenant_mismatch_response()
 
     user = db.session.get(User, user_id)
     if not user or user.tenant_id != tenant_id or not user.is_active:
-        return jsonify({"error": "User not found or inactive for this tenant."}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found or inactive for this tenant.", status=404)
 
-    if user.role not in {Role.FARMER, Role.FARM_HAND}:
-        return jsonify({"error": "User is not authorized to complete herdsman tasks."}), 403
+    if not role_allows(user, TASKS_COMPLETE):
+        return error_response(ErrorCode.FORBIDDEN, "User is not authorized to complete herdsman tasks.", status=403)
 
     issue_tag = data.get('issue_tag')
     status = 'Deviated' if issue_tag and str(issue_tag).lower() != 'none' else 'Completed'
@@ -52,7 +52,7 @@ def mark_task_complete(routine_id):
             tenant_id=tenant_id,
         ).one_or_none()
         if not valid_routine:
-            return jsonify({"error": "Routine not found or does not belong to this tenant."}), 404
+            return error_response(ErrorCode.NOT_FOUND, "Routine not found or does not belong to this tenant.", status=404)
 
         new_log = DailyTaskLog(
             tenant_id=tenant_id,
@@ -70,16 +70,14 @@ def mark_task_complete(routine_id):
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"Task completion failed for routine {routine_id}: {str(e)}")
-        return jsonify({"error": "Failed to log task completion."}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, "Failed to log task completion.", status=500)
 
 
 @herdsman_bp.route('/api/routine/plans', methods=['GET'])
 @jwt_required()
 @require_tenant_context
 def list_routine_plans():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
     routines = HerdsmanRoutineTemplate.query.filter_by(tenant_id=tenant_id).order_by(HerdsmanRoutineTemplate.display_order.asc()).all()
     return jsonify([
         {
@@ -98,19 +96,29 @@ def list_routine_plans():
     ]), 200
 
 
+class _RoutinePlanError(ValueError):
+    """A problem with the submitted plan, described in our own words (safe to show)."""
+
+
+def _routine_time(value, field: str, task_title: str):
+    from datetime import time
+
+    try:
+        return time.fromisoformat(str(value))
+    except ValueError:
+        raise _RoutinePlanError(f"{field} for task '{task_title}' must be in 'HH:MM:SS' format.") from None
+
+
 @herdsman_bp.route('/api/routine/plans', methods=['POST'])
 @jwt_required()
 @require_tenant_context
 def save_routine_plan():
-    tenant_id = get_tenant_id_from_context()
-    if tenant_id is None:
-        return jsonify({"error": "Missing or invalid tenant context."}), 400
+    tenant_id = require_tenant_id()
 
     tasks_data = request.get_json()
     if not isinstance(tasks_data, list):
-        return jsonify({'error': 'Request body must be a JSON array of routine tasks.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Request body must be a JSON array of routine tasks.', status=400)
 
-    from datetime import time
     new_routines = []
 
     try:
@@ -119,26 +127,26 @@ def save_routine_plan():
 
         for index, task_data in enumerate(tasks_data):
             if not isinstance(task_data, dict):
-                raise ValueError(f"Invalid item at index {index}: must be an object.")
+                raise _RoutinePlanError(f"Invalid item at index {index}: must be an object.")
 
             # As you noted, the payload uses 'title', so we'll check for both.
             task_title = (task_data.get('task_title') or task_data.get('title') or '').strip()
             task_description = (task_data.get('task_description') or task_data.get('description') or task_title).strip()
 
             if not task_title:
-                raise ValueError(f"Missing 'title' for task at index {index}.")
+                raise _RoutinePlanError(f"Missing 'title' for task at index {index}.")
 
             # The frontend should send 'start_time' and 'end_time' in 'HH:MM:SS' format.
             start_time_str = task_data.get('start_time')
             end_time_str = task_data.get('end_time')
 
             if not start_time_str or not end_time_str:
-                 raise ValueError(f"Missing 'start_time' or 'end_time' for task '{task_title}'. Expected 'HH:MM:SS' format.")
+                 raise _RoutinePlanError(f"Missing 'start_time' or 'end_time' for task '{task_title}'. Expected 'HH:MM:SS' format.")
 
             routine = HerdsmanRoutineTemplate(
                 tenant_id=tenant_id,
-                start_time=time.fromisoformat(start_time_str),
-                end_time=time.fromisoformat(end_time_str),
+                start_time=_routine_time(start_time_str, 'start_time', task_title),
+                end_time=_routine_time(end_time_str, 'end_time', task_title),
                 task_title=task_title,
                 task_description=task_description,
                 notes=task_data.get('notes'),
@@ -151,10 +159,13 @@ def save_routine_plan():
         db.session.commit()
         return jsonify({'message': f'Successfully saved {len(tasks_data)} routine tasks.'}), 201
 
-    except (ValueError, TypeError) as e:
+    except _RoutinePlanError as error:
         db.session.rollback()
-        return jsonify({'error': f'Invalid data format: {str(e)}'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, f'Invalid data format: {error}', status=400)
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid data format.', status=400)
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"Failed to save routine plan: {str(e)}")
-        return jsonify({'error': 'An internal error occurred while saving the routine plan.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'An internal error occurred while saving the routine plan.', status=500)

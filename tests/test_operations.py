@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from tests.base import BaseTestCase
 from app.models.user import Role
+from app.utils.jwt_payload import public_tenant_id
 from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticTraitScore
 from app.models.livestock import Cow, BreedingLog, SemenInventory, MedicalRecord, LactationCycle
 from app.models.supply import MilkDropAlert, MilkLog
@@ -15,7 +16,7 @@ class OperationsTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
 
@@ -487,7 +488,7 @@ class OperationsTestCase(BaseTestCase):
 
         token = create_access_token(
             identity=str(admin.id),
-            additional_claims={'role': Role.ADMIN, 'tenant_id': self.tenant.id, 'farm_id': self.farm.id},
+            additional_claims={'role': Role.ADMIN, 'tenant_id': public_tenant_id(self.tenant.id), 'farm_id': self.farm.id},
         )
 
         response = self.client.patch(
@@ -524,7 +525,7 @@ class OperationsTestCase(BaseTestCase):
 
         token = create_access_token(
             identity=str(manager.id),
-            additional_claims={'role': Role.FARM_MANAGER, 'tenant_id': self.tenant.id, 'farm_id': self.farm.id},
+            additional_claims={'role': Role.FARM_MANAGER, 'tenant_id': public_tenant_id(self.tenant.id), 'farm_id': self.farm.id},
         )
 
         response = self.client.patch(
@@ -556,7 +557,7 @@ class OperationsTestCase(BaseTestCase):
 
         token = create_access_token(
             identity=str(admin.id),
-            additional_claims={'role': Role.ADMIN, 'tenant_id': self.tenant.id, 'farm_id': self.farm.id},
+            additional_claims={'role': Role.ADMIN, 'tenant_id': public_tenant_id(self.tenant.id), 'farm_id': self.farm.id},
         )
 
         response = self.client.patch(
@@ -618,7 +619,7 @@ class OperationsTestCase(BaseTestCase):
 
         token = create_access_token(
             identity=str(other_admin.id),
-            additional_claims={'role': Role.ADMIN, 'tenant_id': other_tenant.id, 'farm_id': other_farm.id},
+            additional_claims={'role': Role.ADMIN, 'tenant_id': public_tenant_id(other_tenant.id), 'farm_id': other_farm.id},
         )
 
         response = self.client.patch(
@@ -815,7 +816,7 @@ class DuplicateMilkEntryTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='dupfarmer', password='password', role=Role.FARMER)
-        self.cow = Cow(tag_number='DUP001', name='Neema', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='DUP001', name='Neema', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
         self.client.post('/api/auth/login', json={'username': 'dupfarmer', 'password': 'password'})
@@ -837,7 +838,7 @@ class DuplicateMilkEntryTestCase(BaseTestCase):
         self.assertEqual(MilkLog.query.count(), 1)
 
     def test_allows_other_sessions_days_and_cows(self):
-        other_cow = Cow(tag_number='DUP002', name='Baraka', date_of_birth=date(2022, 1, 1))
+        other_cow = Cow(tenant_id=self.tenant.id, tag_number='DUP002', name='Baraka', date_of_birth=date(2022, 1, 1))
         db.session.add(other_cow)
         db.session.commit()
 
@@ -874,7 +875,7 @@ class CowStatusFromLactationTestCase(BaseTestCase):
 
     def setUp(self):
         super().setUp()
-        self.cow = Cow(tag_number='LAC001', date_of_birth=date(2021, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='LAC001', date_of_birth=date(2021, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
 

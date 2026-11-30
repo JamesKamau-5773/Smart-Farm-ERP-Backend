@@ -1,11 +1,12 @@
-from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from app import db
+from app.utils.datetimes import parse_iso_date
 from app.models.livestock import CowStatus
 from app.models.supply import MilkDispositionType
 from app.repositories.cow_repo import CowRepository
 from app.repositories.milk_disposition_repo import MilkDispositionRepository
+from app.utils.clock import farm_today
 
 
 class MilkDispositionValidationError(ValueError):
@@ -115,11 +116,11 @@ class MilkDispositionService:
     @staticmethod
     def _parse_date(raw):
         if raw in (None, ''):
-            return date.today()
+            return farm_today()
         try:
-            parsed = date.fromisoformat(str(raw))
+            parsed = parse_iso_date(raw)
         except (TypeError, ValueError):
             raise MilkDispositionValidationError('date must be in YYYY-MM-DD format.')
-        if parsed > date.today():
+        if parsed > farm_today():
             raise MilkDispositionValidationError('date cannot be in the future.')
         return parsed

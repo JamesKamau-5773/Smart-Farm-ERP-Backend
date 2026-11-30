@@ -14,6 +14,7 @@ from app.models.user import Role, User
 from app.services.platform_tenant import PlatformTenant
 from app.utils.decorators import platform_admin_required, role_required
 from tests.base import BaseTestCase
+from tests.factories import login_headers
 
 probe_bp = Blueprint('role_probe', __name__)
 
@@ -125,7 +126,7 @@ class PlatformRoutesTestCase(BaseTestCase):
         self.assertEqual(invite.status_code, 201)
         bulk = self.client.post(
             f'/api/tenant/cooperatives/{coop_id}/members/bulk',
-            data={'file': (io.BytesIO(b'full_name,phone_number\nJohn Farmer,0712333445\n'), 'members.csv')},
+            data={'file': (io.BytesIO(b'full_name,phone_number,role\nJohn Farmer,0712333445,FARMER\n'), 'members.csv')},
             content_type='multipart/form-data',
             headers=headers,
         )
@@ -147,7 +148,9 @@ class PlatformRoutesTestCase(BaseTestCase):
     def test_cooperative_admin_manages_own_members_only_through_the_tenant_routes(self):
         headers, _, _ = self.platform_admin_session()
         coop = self._create_cooperative(headers).get_json()
-        coop_headers = {'Authorization': f"Bearer {coop['access_token']}"}
+        self.assertNotIn('access_token', coop)
+        coop_headers = login_headers(self.anonymous_client(), username=COOPERATIVE['admin_username'],
+                                     password=COOPERATIVE['admin_password'])
         self.client.delete_cookie('access_token_cookie')
 
         refused = self.client.post(

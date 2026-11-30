@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
 from typing import Iterable, List, Optional
 
 from app import db
 from app.models.auth import VerificationChallenge
+from app.utils.clock import utc_now
 
 
 class VerificationChallengeRepository:
@@ -43,7 +43,7 @@ class VerificationChallengeRepository:
             VerificationChallenge.cancelled_at.is_(None),
             VerificationChallenge.consumed_at.is_(None),
             VerificationChallenge.verified_at.is_(None),
-        ).update({'cancelled_at': datetime.now(timezone.utc)}, synchronize_session=False)
+        ).update({'cancelled_at': utc_now()}, synchronize_session=False)
 
     @staticmethod
     def message_already_processed(message_id: Optional[str]) -> bool:

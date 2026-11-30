@@ -1,6 +1,5 @@
-from datetime import datetime, timezone
-
 from app import db
+from app.utils.clock import utc_now
 
 
 class EmployeeOnboardingStatus:
@@ -66,7 +65,7 @@ class Employee(db.Model):
     offboarding_note = db.Column(db.Text, nullable=True)
     offboarded_at = db.Column(db.DateTime(timezone=True), nullable=True)
     offboarded_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     payroll_entries = db.relationship('Payroll', backref='employee', lazy=True)
 
@@ -107,7 +106,7 @@ class EmployeeLoanMovement(db.Model):
     payroll_run_id = db.Column(db.Integer, db.ForeignKey('payroll_runs.id'), nullable=True, index=True)
     ledger_transaction_id = db.Column(db.Integer, db.ForeignKey('transactions.id'), nullable=True)
     recorded_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     payroll_run = db.relationship('PayrollRun', lazy=True)
 
@@ -141,7 +140,7 @@ class PayrollRun(db.Model):
     generated_by = db.Column(db.Integer, nullable=True)
     finalized_by = db.Column(db.Integer, nullable=True)
     paid_by = db.Column(db.Integer, nullable=True)
-    generated_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    generated_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
     finalized_at = db.Column(db.DateTime(timezone=True), nullable=True)
     paid_at = db.Column(db.DateTime(timezone=True), nullable=True)
     total_gross_pay = db.Column(db.Numeric(14, 2), nullable=False, default=0)
@@ -227,7 +226,7 @@ class Payroll(db.Model):
     payment_date = db.Column(db.Date, nullable=False)
     status = db.Column(db.String(20), default=PayrollStatus.PENDING, nullable=False)
     notes = db.Column(db.Text, nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (
         db.CheckConstraint("status IN ('Pending', 'Paid')", name='ck_payroll_status_valid'),

@@ -13,12 +13,12 @@ class MilkDispositionTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
-        self.producer = Cow(
+        self.producer = Cow(tenant_id=self.tenant.id,
             tag_number='MILKER-001',
             date_of_birth=date(2022, 1, 1),
             status=CowStatus.LACTATING,
         )
-        self.calf = Cow(
+        self.calf = Cow(tenant_id=self.tenant.id,
             tag_number='CALF-001',
             name='Young One',
             date_of_birth=date.today(),

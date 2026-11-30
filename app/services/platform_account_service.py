@@ -46,6 +46,10 @@ class AccountChangePlan:
         return self.refusal is not None
 
 
+# Audit action written by `flask platform reset-password`.
+SUPER_ADMIN_PASSWORD_RESET = 'SUPER_ADMIN_PASSWORD_RESET'
+
+
 def _cli_actor() -> dict:
     try:
         os_user = getpass.getuser()
@@ -156,6 +160,54 @@ class PlatformAccountService:
             db.session.commit()
 
         plan.apply = apply
+        return plan
+
+    @staticmethod
+    def plan_reset_password(reason: str, password: Optional[str] = None) -> AccountChangePlan:
+        """A new password for the super admin, typed on the server. 2FA stays enrolled.
+
+        Without ``password`` the plan only previews (for --dry-run and before prompting).
+        """
+        from app.models.mfa import MfaSession
+        from app.services.mfa_service import MfaService
+        from app.utils.password_policy import PasswordPolicy
+
+        plan = AccountChangePlan('Reset the super admin\'s password')
+        plan.refusal = _check_reason(reason)
+        admin = PlatformAccountService.super_admin()
+        if admin is None:
+            plan.refusal = plan.refusal or 'There is no super admin.'
+        if plan.refused:
+            return plan
+        if password is not None:
+            violations = PasswordPolicy.violations(password, personal_values=PasswordPolicy.personal_values_for(admin))
+            if violations:
+                plan.refusal = 'The password does not meet the password policy: ' + '; '.join(violations)
+                return plan
+
+        sessions = MfaSession.query.filter_by(user_id=admin.id).count()
+        plan.changes = [
+            f'{_describe(admin)}:',
+            '  set the password typed at the prompt (it is never shown or stored in plain text)',
+            '  no forced password change at next sign-in',
+            '  end every signed-in session (token_version + 1)',
+            f'  delete {sessions} verified-session record(s); two-factor authentication stays enrolled',
+            f'  audit entry {SUPER_ADMIN_PASSWORD_RESET} with the reason',
+        ]
+
+        def apply():
+            admin.set_password(password)
+            admin.requires_password_reset = False
+            SessionService.revoke_all_sessions(admin)
+            ended = MfaService.end_verified_sessions(admin)
+            record_audit(
+                user_id=None, action=SUPER_ADMIN_PASSWORD_RESET, entity_type='User', entity_id=admin.id,
+                old_value=None, new_value={'reason': reason.strip(), 'verified_sessions_ended': ended, **_cli_actor()},
+                ip_address=None,
+            )
+            db.session.commit()
+
+        plan.apply = apply if password is not None else None
         return plan
 
     @staticmethod

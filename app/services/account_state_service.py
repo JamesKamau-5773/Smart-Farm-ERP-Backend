@@ -6,6 +6,7 @@ from typing import Optional
 from app.models.user import User
 from app.repositories.social_account_repo import SocialAccountRepository
 from app.services.session_service import AuthMethod
+from app.utils.user_display import name_required
 
 
 class AuthState:
@@ -36,6 +37,9 @@ class AccountStateService:
             'email_verified': bool(user.email_verified),
             'has_password': bool(user.has_password),
             'linked_providers': SocialAccountRepository.providers_for_user(user.id) if user.id else [],
+            # No real name on record (empty, or a phone number): the app asks for one, set with
+            # PATCH /api/auth/me {"name": ...}. Until then the account's name is sent as null.
+            'name_required': name_required(user),
         }
 
     @staticmethod

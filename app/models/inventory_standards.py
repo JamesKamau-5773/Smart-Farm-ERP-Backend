@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 
 from app import db
+from app.utils.clock import utc_now
 
 
 class IngredientStandard(db.Model):
@@ -24,8 +24,8 @@ class IngredientStandard(db.Model):
 
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     updated_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
-    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         db.UniqueConstraint('tenant_id', 'canonical_name', 'standards_version', name='uq_ing_std_tenant_name_version'),
@@ -40,7 +40,7 @@ class IngredientStandardSynonym(db.Model):
     standard_id = db.Column(db.Integer, db.ForeignKey('ingredient_standards.id', ondelete='CASCADE'), nullable=False, index=True)
     synonym = db.Column(db.String(120), nullable=False)
 
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     standard = db.relationship('IngredientStandard', backref=db.backref('synonyms', lazy=True, cascade='all, delete-orphan'))
 
@@ -69,8 +69,8 @@ class IngredientCategoryBaseline(db.Model):
 
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     updated_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
-    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         db.UniqueConstraint('tenant_id', 'category', 'standards_version', name='uq_ing_baseline_tenant_category_version'),
@@ -89,4 +89,4 @@ class IngredientStandardSyncJob(db.Model):
     finished_at = db.Column(db.DateTime(timezone=True), nullable=True)
     details = db.Column(db.Text, nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)

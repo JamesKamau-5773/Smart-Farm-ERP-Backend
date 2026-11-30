@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal
 
 from app import db
@@ -19,6 +18,7 @@ from app.services.ledger_correction_policy import Correction, LedgerCorrectionPo
 from app.services.transaction_attachment_service import TransactionAttachmentService
 from app.services.payment_service import PaymentService
 from app.services.receipt_service import ReceiptService
+from app.utils.clock import utc_now
 
 
 class LedgerCorrectionService:
@@ -47,7 +47,7 @@ class LedgerCorrectionService:
         correction = LedgerCorrectionPolicy.decide(
             original, void_reason=void_reason, category=category, cost_class=cost_class, amount=amount,
         )
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         original.status = TransactionStatus.VOIDED.value
         original.voided_at = now
         original.voided_by = corrected_by

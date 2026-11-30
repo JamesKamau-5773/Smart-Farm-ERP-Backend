@@ -8,6 +8,7 @@ from app import db
 from app.models.farm import Farm
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.services import subscription_service
 
 
 @dataclass(frozen=True)
@@ -54,4 +55,5 @@ class WorkspaceProvisioningService:
             user.set_unusable_password()
         db.session.add(user)
         db.session.flush()
+        subscription_service.grant_trial(tenant, request.phone_number)
         return user, tenant, farm

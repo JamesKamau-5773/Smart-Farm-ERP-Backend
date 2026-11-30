@@ -6,7 +6,7 @@ from sqlalchemy.orm import validates
 from app import db, bcrypt
 from app.utils.phone import to_e164
 from app.utils.super_admin_guard import SuperAdminChangeRefused, super_admin_changes_are_allowed
-from datetime import datetime, timezone
+from app.utils.clock import utc_now
 
 
 class Role:
@@ -61,7 +61,7 @@ class User(db.Model):
     # Accounts belonging to the public demo workspace: no usable password, never
     # resolvable by the login or recovery flows, read-only when signed in.
     is_demo = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (
         # Case-insensitive email lookups for login and recovery.
@@ -106,7 +106,7 @@ class RevokedToken(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     jti = db.Column(db.String(36), nullable=False, unique=True, index=True)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
-    revoked_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    revoked_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 def _tenant_is_platform(connection, tenant_id) -> bool:
