@@ -127,10 +127,3 @@ language; notices before a price change takes effect (a farm keeps its price unt
 renewal after the change; the effective-dated table and the amounts stored per entry already
 support this). Needs a stored language per user. That also lets the WhatsApp bot answer in one
 language instead of sending English and Kiswahili together.
-
-## BR-044: assignable staff roles in the session
-
-Send assignable_staff_roles in the session (the roles this user may give a staff login), so the
-frontend stops deriving it from role_page_defaults. Until then the staff login forms offer the keys
-of `role_page_defaults` without FARMER (frontend, marked `TODO(BR-044)`). The backend already
-computes it (`staff_roles_assignable_by` in app/services/access_policy.py).

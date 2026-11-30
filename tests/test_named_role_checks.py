@@ -6,6 +6,7 @@ import re
 
 from app import db
 from app.models.user import Role, User
+from app.services.access_policy import staff_roles_assignable_by
 from app.services.page_access import PAGE_ACCESS, PAGE_IMPLIES, ROLE_DEFAULT_PAGE_ACCESS
 from tests.base import BaseTestCase
 from tests.factories import make_tenant
@@ -81,6 +82,42 @@ class AssignableRolesTestCase(_Sessions):
         allowed = self.client.post('/api/tenant/members/invite', headers=headers,
                                    json={'full_name': 'New Hand', 'phone_number': '0712345672', 'role': Role.FARM_HAND})
         self.assertEqual(allowed.status_code, 201, allowed.get_json())
+
+
+class AssignableStaffRolesTestCase(_Sessions):
+    """BR-044: the roles this user may give a staff login, from the helper the staff onboarding and
+    staff invite routes use; [] without staff.onboard."""
+
+    STAFF = sorted({Role.FARM_MANAGER, Role.FARM_SUPERVISOR, Role.FARM_HAND, Role.VET})
+
+    def _check(self, session):
+        user = db.session.get(User, session['id'])
+        expected = staff_roles_assignable_by(user) if 'staff.onboard' in session['capabilities'] else []
+        self.assertEqual(session['assignable_staff_roles'], expected)
+        # What the frontend derived until now: role_page_defaults without FARMER.
+        self.assertEqual(session['assignable_staff_roles'],
+                         sorted(role for role in session['role_page_defaults'] if role != Role.FARMER))
+
+    def test_the_session_says_which_roles_a_staff_login_may_get(self):
+        _, farmer = self._sign_in(Role.FARMER)
+        self.assertEqual(farmer['assignable_staff_roles'], sorted([Role.FARM_ADMIN, *self.STAFF]))
+        self._check(farmer)
+        _, farm_admin = self._sign_in(Role.FARM_ADMIN)
+        self.assertEqual(farm_admin['assignable_staff_roles'], self.STAFF)
+        self._check(farm_admin)
+        _, hand = self._sign_in(Role.FARM_HAND)
+        self.assertEqual(hand['assignable_staff_roles'], [])
+        self._check(hand)
+        coop = make_tenant(name='Coop', tenant_type='cooperative')
+        db.session.commit()
+        _, member = self._sign_in(Role.FARMER, tenant=coop, username='coop_member')
+        self.assertEqual((member['assignable_roles'], member['assignable_staff_roles']), ([], self.STAFF))
+        self._check(member)
+
+    def test_me_sends_the_same_list(self):
+        _, farm_admin = self._sign_in(Role.FARM_ADMIN)
+        me = self.client.get('/api/auth/me', headers={'Authorization': f"Bearer {farm_admin['access_token']}"})
+        self.assertEqual(me.get_json()['assignable_staff_roles'], farm_admin['assignable_staff_roles'])
 
 
 class RolePageDefaultsTestCase(_Sessions):

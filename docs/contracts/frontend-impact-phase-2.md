@@ -149,3 +149,22 @@ does not apply). Before, `needs_phone` was `true`.
 `!user.phone_number`, whatever the flags say, so `PhoneVerificationBanner` (in `DashboardLayout`)
 still shows "add your phone" on the demo, whose `phone_number` is `null`. Skip the prompt when
 `is_demo` is true, or rely on `needs_phone` alone.
+
+## B3. `assignable_staff_roles` in the session (BR-044)
+
+`GET /api/auth/me` and every answer that starts a session now send `assignable_staff_roles`: the
+roles this user may give a staff member's login (staff onboarding, staff invites), sorted. `[]` when
+the user may not onboard staff (no `staff.onboard`). The backend checks the same list at those
+routes and refuses any other role with `400 MEMBER_ROLE_NOT_ASSIGNABLE`.
+
+| Who | `assignable_staff_roles` |
+|---|---|
+| Single-farm FARMER, ADMIN | `FARM_ADMIN`, `FARM_HAND`, `FARM_MANAGER`, `FARM_SUPERVISOR`, `VETERINARY_DOCTOR` |
+| FARM_ADMIN | `FARM_HAND`, `FARM_MANAGER`, `FARM_SUPERVISOR`, `VETERINARY_DOCTOR` |
+| Cooperative member FARMER (onboards staff, cannot invite members) | `FARM_HAND`, `FARM_MANAGER`, `FARM_SUPERVISOR`, `VETERINARY_DOCTOR` |
+| Anyone without `staff.onboard` | `[]` |
+
+**Can do now:** offer the staff login role choices from `assignable_staff_roles` and drop the
+`role_page_defaults`-minus-FARMER rule (marked `TODO(BR-044)`). The values are the same as that
+rule gives today, so nothing on screen changes. Keep using `role_page_defaults` for each role's
+default pages.
