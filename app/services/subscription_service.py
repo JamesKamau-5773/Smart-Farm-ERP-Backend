@@ -25,7 +25,7 @@ from app.services.subscription_status import (
     FOUNDING_BONUS_DAYS, FOUNDING_CAP, FOUNDING_WINDOW_DAYS, TRIAL_DAYS, Coverage, Status, Timeline,
     build_timeline, price_lock_last_day, status_on,
 )
-from app.utils.clock import farm_day_bounds, farm_day_last_second, farm_today, to_farm_date
+from app.utils.clock import farm_day_bounds, farm_day_last_second, farm_today, to_farm_date, utc_now
 from app.utils.secret_hashing import hash_secret
 
 _TRIAL_PHONE_PURPOSE = 'subscription-trial-phone'
@@ -300,10 +300,12 @@ def tenant_owner_id(tenant_id: int) -> Optional[int]:
     return db.session.query(func.min(User.id)).filter(User.tenant_id == tenant_id).scalar()
 
 
-def grant_trial_on_phone_verified(user) -> Optional[SubscriptionLedgerEntry]:
-    """Called when ``user``'s phone has just been verified (the caller commits). Writes the
-    farm's trial grant when ``user`` is its owner and the farm, created on or after the launch,
-    has none yet. A farm created before the launch never gets one (its trial is derived)."""
+def grant_trial_on_phone_verified(user, *, verified_at: Optional[datetime] = None) -> Optional[SubscriptionLedgerEntry]:
+    """Called when ``user``'s phone has just been verified (the caller commits), or by
+    ``flask subscription backfill-trials`` with the time it was verified. Writes the farm's trial
+    grant, counting from ``verified_at`` (default now), when ``user`` is its owner and the farm,
+    created on or after the launch, has none yet. A farm created before the launch never gets one
+    (its trial is derived)."""
     tenant = db.session.get(Tenant, user.tenant_id)
     if tenant is None or is_exempt(tenant) or created_before_launch(tenant, launch_date()):
         return None
@@ -312,11 +314,13 @@ def grant_trial_on_phone_verified(user) -> Optional[SubscriptionLedgerEntry]:
     if db.session.query(SubscriptionLedgerEntry.id).filter_by(
             tenant_id=tenant.id, kind=LedgerKind.TRIAL_GRANT).first() is not None:
         return None
-    return grant_trial(tenant, user.phone_number)
+    return grant_trial(tenant, user.phone_number, effective_at=verified_at)
 
 
-def grant_trial(tenant: Tenant, owner_phone: str) -> Optional[SubscriptionLedgerEntry]:
-    """Records the farm's trial from now (the caller commits): 30 days, or none when the owner's
+def grant_trial(tenant: Tenant, owner_phone: str, *,
+                effective_at: Optional[datetime] = None) -> Optional[SubscriptionLedgerEntry]:
+    """Records the farm's trial from ``effective_at``, default now (the caller commits): 30 days
+    (the founding bonus is added when the status is computed), or none when the owner's
     verified phone already had a trial on another farm. Exempt tenants get no entry. A phone is
     never stored, only its keyed hash."""
     if is_exempt(tenant):
@@ -331,6 +335,7 @@ def grant_trial(tenant: Tenant, owner_phone: str) -> Optional[SubscriptionLedger
     entry = SubscriptionLedgerEntry(
         tenant_id=tenant.id, kind=LedgerKind.TRIAL_GRANT, days=0 if already else TRIAL_DAYS,
         trial_phone_hash=phone_hash, reason='phone_already_had_trial' if already else None,
+        effective_at=effective_at or utc_now(),
     )
     db.session.add(entry)
     db.session.flush()

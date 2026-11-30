@@ -394,7 +394,18 @@ have (no grant is written, moved or backfilled).
 2. [once] Never set `SUBSCRIPTION_LAUNCH_DATE` to a day earlier than today. Farms created between
    that day and today would count as created after the launch, and any whose owner already
    verified their phone would stay `NOT_STARTED` (verification already happened, so no grant would
-   follow) until the platform admin records a comp.
+   follow). If it was set to a past day anyway, or to be sure after setting it, run the backfill
+   right away:
+   ```
+   flask --app run:app subscription backfill-trials           # dry run: counts only, writes nothing
+   flask --app run:app subscription backfill-trials --apply   # writes the grants, one audit entry each
+   ```
+   It writes the missing grant of each farm created on or after the launch whose owner's phone is
+   verified, through the same function verification uses, counting from the farm day the phone was
+   verified (from today when no verification record exists; the output counts those). It skips
+   farms that already have a grant, farms created before the launch, the demo and the platform,
+   and is safe to run again (a second run writes nothing). It prints counts only: no phones, farms
+   or names. Unset `SUBSCRIPTION_LAUNCH_DATE` refuses it.
 3. [once, read-only] Count the workspaces whose owner has no phone or an unverified one (the owner
    is the first account created in the tenant; the platform and the demo are excluded). After the
    launch, those created on or after it are `NOT_STARTED` until the owner verifies:

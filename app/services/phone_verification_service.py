@@ -8,8 +8,12 @@ from __future__ import annotations
 
 from typing import Optional
 
+from sqlalchemy import func
+
 from app import db
-from app.models.auth import AccountDataIssue, AccountDataIssueType, ChallengePurpose, ChallengeStatus
+from app.models.auth import (
+    AccountDataIssue, AccountDataIssueType, ChallengePurpose, ChallengeStatus, VerificationChallenge,
+)
 from app.models.user import User
 from app.repositories.user_repo import UserRepository
 from app.repositories.verification_challenge_repo import VerificationChallengeRepository
@@ -100,6 +104,19 @@ class PhoneVerificationService:
         verification starts the farm's trial (rule 1, app/services/subscription_service.py)."""
         user.phone_verified = True
         subscription_service.grant_trial_on_phone_verified(user)
+
+    @staticmethod
+    def verified_at(user: User):
+        """When ``user``'s current phone was first proven by WhatsApp (a phone verification or a
+        password reset code from that number), or None when no such record exists."""
+        if not user.phone_verified or not user.phone_number:
+            return None
+        return db.session.query(func.min(VerificationChallenge.consumed_at)).filter(
+            VerificationChallenge.user_id == user.id,
+            VerificationChallenge.target == user.phone_number,
+            VerificationChallenge.purpose.in_([PURPOSE, ChallengePurpose.PASSWORD_RESET_CODE]),
+            VerificationChallenge.consumed_at.isnot(None),
+        ).scalar()
 
     @staticmethod
     def _resolve_target(user: User, raw_phone: Optional[str]) -> str:
