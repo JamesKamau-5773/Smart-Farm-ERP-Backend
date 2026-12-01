@@ -24,6 +24,15 @@ def public_farm_id(farm_pk: int) -> str:
     return f"farm_{farm_pk}"
 
 
+def public_cooperative_id(tenant_pk: int, tenant_type: Optional[str]) -> Optional[str]:
+    """The tenant's public id when it is a cooperative; None for a single farm."""
+    return public_tenant_id(tenant_pk) if normalize_tenant_type(tenant_type) == 'cooperative' else None
+
+
+def cooperative_name(tenant_name: Optional[str], tenant_type: Optional[str]) -> Optional[str]:
+    return tenant_name if normalize_tenant_type(tenant_type) == 'cooperative' else None
+
+
 def parse_public_id(value: str, prefix: str) -> str:
     value = str(value or "").strip()
     if value.startswith(prefix):
@@ -47,16 +56,14 @@ def build_auth_payload(*,
     tenant_pk: int,
     tenant_name: str,
     tenant_type: str,
-    active_farm_pk: int,
-    active_farm_name: str,
+    active_farm_pk: Optional[int],
+    active_farm_name: Optional[str],
     available_farms: List[Tuple[int, str]],
     page_access: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     tenant_type = normalize_tenant_type(tenant_type)
 
     farms_payload = [{"id": public_farm_id(fid), "name": fname} for fid, fname in available_farms]
-    cooperative_id = public_tenant_id(tenant_pk)
-
     return {
         "sub": str(user_id),
         "name": name,
@@ -64,13 +71,15 @@ def build_auth_payload(*,
         "phone_number": phone_number,
         "role": role,
         "requires_password_reset": requires_password_reset,
-        "tenant_id": cooperative_id,
-        "cooperative_id": cooperative_id,
+        "tenant_id": public_tenant_id(tenant_pk),
+        # Set only for a cooperative tenant; a single farm has none (tell them apart by tenant_type).
+        "cooperative_id": public_cooperative_id(tenant_pk, tenant_type),
         "tenant_name": tenant_name,
-        "cooperative_name": tenant_name,
+        "cooperative_name": cooperative_name(tenant_name, tenant_type),
         "tenant_type": tenant_type,
         "farm_location": farm_location,
-        "farm_id": public_farm_id(active_farm_pk),
+        # None only for platform sessions, whose tenant has no farm.
+        "farm_id": public_farm_id(active_farm_pk) if active_farm_pk is not None else None,
         "farm_name": active_farm_name,
         "available_farms": farms_payload,
         "page_access": page_access,

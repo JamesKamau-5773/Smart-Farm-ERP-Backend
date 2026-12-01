@@ -7,6 +7,7 @@ from app.models.finance import Buyer, CostClass, Customer, Delivery, SalesLedger
 from app.models.supply import MilkLog
 from app.models.user import Role
 from tests.base import BaseTestCase
+from tests.factories import make_buyer, make_cow, make_customer, make_delivery, make_milk_log
 
 
 class ReportsAPITestCase(BaseTestCase):
@@ -22,21 +23,24 @@ class ReportsAPITestCase(BaseTestCase):
         yesterday = today - timedelta(days=1)
         two_days_ago = today - timedelta(days=2)
 
+        buyer = make_buyer(tenant=self.tenant)
+        cow = make_cow(tenant=self.tenant)
+
         # Day -2: 100L produced, 50L sold
-        db.session.add(MilkLog(tenant_id=self.tenant.id, amount_liters=100, is_saleable=True, timestamp=datetime.combine(two_days_ago, time.min)))
-        db.session.add(SalesLedger(tenant_id=self.tenant.id, date=two_days_ago, liters_sold=50, price_per_liter=1, total_amount=50))
+        make_milk_log(tenant=self.tenant, cow_id=cow.id, amount_liters=100, is_saleable=True, timestamp=datetime.combine(two_days_ago, time.min))
+        db.session.add(SalesLedger(tenant_id=self.tenant.id, buyer_id=buyer.id, date=two_days_ago, liters_sold=50, price_per_liter=1, total_amount=50))
 
         # Yesterday: 120L produced, 70L sold (2 sources)
-        db.session.add(MilkLog(tenant_id=self.tenant.id, amount_liters=120, is_saleable=True, timestamp=datetime.combine(yesterday, time.min)))
-        db.session.add(SalesLedger(tenant_id=self.tenant.id, date=yesterday, liters_sold=40, price_per_liter=1, total_amount=40))
-        db.session.add(Delivery(tenant_id=self.tenant.id, date=yesterday, billable_liters=30, price_per_liter=1, total_price=30))
+        make_milk_log(tenant=self.tenant, cow_id=cow.id, amount_liters=120, is_saleable=True, timestamp=datetime.combine(yesterday, time.min))
+        db.session.add(SalesLedger(tenant_id=self.tenant.id, buyer_id=buyer.id, date=yesterday, liters_sold=40, price_per_liter=1, total_amount=40))
+        make_delivery(tenant=self.tenant, customer=make_customer(tenant=self.tenant), day=yesterday, liters=30, price_per_liter=1)
 
         # Today: 150L produced, 0 sold
-        db.session.add(MilkLog(tenant_id=self.tenant.id, amount_liters=150, is_saleable=True, timestamp=datetime.combine(today, time.min)))
+        make_milk_log(tenant=self.tenant, cow_id=cow.id, amount_liters=150, is_saleable=True, timestamp=datetime.combine(today, time.min))
 
         # Data outside default range (35 days ago)
         old_date = today - timedelta(days=35)
-        db.session.add(MilkLog(tenant_id=self.tenant.id, amount_liters=1000, is_saleable=True, timestamp=datetime.combine(old_date, time.min)))
+        make_milk_log(tenant=self.tenant, cow_id=cow.id, amount_liters=1000, is_saleable=True, timestamp=datetime.combine(old_date, time.min))
 
         db.session.commit()
 
@@ -114,7 +118,7 @@ class ReportsAPITestCase(BaseTestCase):
 
     def test_milk_inventory_report_unauthorized_access(self):
         """Test that unauthenticated users cannot access the report."""
-        response = self.client.get('/api/reports/milk-inventory')
+        response = self.anonymous_client().get('/api/reports/milk-inventory')
         self.assertEqual(response.status_code, 401)  # Unauthorized
 
     def test_milk_inventory_report_insufficient_role(self):
@@ -286,7 +290,7 @@ class ReportsAPITestCase(BaseTestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_dairy_unit_economics_report_unauthorized(self):
-        response = self.client.get('/api/reports/dairy-unit-economics')
+        response = self.anonymous_client().get('/api/reports/dairy-unit-economics')
         self.assertEqual(response.status_code, 401)
 
     def test_dairy_unit_economics_report_insufficient_role(self):

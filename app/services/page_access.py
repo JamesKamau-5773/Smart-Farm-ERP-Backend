@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from flask import g, jsonify, request
+import logging
+
+from flask import g, request
+from app.utils.api_errors import ErrorCode, error_response
+
+logger = logging.getLogger(__name__)
 
 PAGE_ACCESS = {
     'dashboard': 'Command Center', 'production': 'Production and milk usage',
@@ -17,7 +22,8 @@ PAGE_ACCESS = {
 ROLE_DEFAULT_PAGE_ACCESS = {
     'FARMER': list(PAGE_ACCESS),
     'ADMIN': list(PAGE_ACCESS),
-    'SUPER_ADMIN': list(PAGE_ACCESS),
+    # The platform admin has no farm pages (app/services/platform_session_policy.py).
+    'SUPER_ADMIN': [],
     'FARM_HAND': ['production', 'tasks', 'herd', 'feeding'],
     'VETERINARY_DOCTOR': ['herd', 'breeding', 'medical'],
     'FARM_SUPERVISOR': ['production', 'tasks', 'herd', 'breeding', 'medical', 'feed', 'reports', 'safety'],
@@ -30,6 +36,20 @@ ROLE_DEFAULT_PAGE_ACCESS = {
 PAGE_IMPLIES = {
     'feed': {'feeding'},
 }
+
+def page_rules() -> dict:
+    """The page keys in display order and which page includes which (BR-041), for the session:
+    the frontend shows and checks pages from these instead of its own copies."""
+    return {
+        'page_keys': list(PAGE_ACCESS),
+        'page_implies': {key: sorted(implied) for key, implied in PAGE_IMPLIES.items()},
+    }
+
+
+def role_page_defaults(roles) -> dict:
+    """Each role's default pages, as a new login with that role would store them (BR-041)."""
+    return {role: normalize_page_access(None, role) for role in sorted(roles)}
+
 
 # Daily-feeding operations that do not expose costs, prices or recipe formulation.
 _DAILY_FEEDING_PATH_PREFIXES = ('/api/v1/nutrition/feeding/',)
@@ -54,8 +74,37 @@ def normalize_page_access(value, role=None):
     return normalized
 
 
+def stored_page_access(user) -> list:
+    """A user's page access as stored (role defaults when unset). A stored value that cannot be
+    read fails closed: no pages, and one warning per request naming only the user id."""
+    if user is None:
+        return []
+    try:
+        return normalize_page_access(getattr(user, 'page_access', None), getattr(user, 'role', None))
+    except ValueError:
+        _warn_unreadable(getattr(user, 'id', None))
+        return []
+
+
+def _warn_unreadable(user_id) -> None:
+    from flask import has_app_context
+
+    warned = getattr(g, 'unreadable_page_access', None) if has_app_context() else None
+    if warned is not None and user_id in warned:
+        return
+    if has_app_context():
+        g.unreadable_page_access = (warned or set()) | {user_id}
+    logger.warning('Stored page_access of user %s is unreadable; treated as no pages.', user_id)
+
+
+# Unit helpers (kg per bucket, ...) serve daily feeding; both paths are the same feature.
+_UNIT_HELPER_PATHS = ('/api/units/conversions', '/api/v1/nutrition/units/conversions')
+
+
 def page_key_for_path(path: str):
     path = path or ''
+    if path.startswith(_UNIT_HELPER_PATHS):
+        return 'feeding'
     if path.startswith(_DAILY_FEEDING_PATH_PREFIXES):
         return 'feeding'
     if path.startswith('/api/v1/nutrition/batches/') and path.endswith(_DAILY_FEEDING_BATCH_SUFFIXES):
@@ -137,7 +186,9 @@ def enforce_page_access():
     from app import db
     from app.models.user import User
     user = db.session.get(User, int(actor_id))
-    page_access = normalize_page_access(getattr(user, 'page_access', None), getattr(user, 'role', None)) if user else []
+    if user is not None and user.role == 'SUPER_ADMIN':
+        return None  # Farm pages do not apply; app/services/platform_session_policy.py decides.
+    page_access = stored_page_access(user)
     if user and not grants(page_access, page_key):
-        return jsonify({'error': 'This page is not included in your farm access.'}), 403
+        return error_response(ErrorCode.FORBIDDEN, 'This page is not included in your farm access.', status=403)
     return None

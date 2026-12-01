@@ -8,7 +8,7 @@ orchestrating service owns the transaction.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 
 from flask import current_app
@@ -23,6 +23,7 @@ from app.utils.secret_hashing import (
     hash_secret,
     secret_matches,
 )
+from app.utils.clock import utc_now
 
 CODE_PREFIXES = {
     ChallengePurpose.PHONE_VERIFICATION: 'VERIFY',
@@ -98,7 +99,7 @@ class VerificationChallengeService:
             target=target,
             secret_hash=hash_secret(secret, purpose=purpose),
             max_attempts=VerificationChallengeService.max_attempts(),
-            expires_at=datetime.now(timezone.utc) + VerificationChallengeService.ttl(),
+            expires_at=utc_now() + VerificationChallengeService.ttl(),
             created_by_id=created_by_id,
             created_ip=ip_address,
         ))
@@ -120,7 +121,7 @@ class VerificationChallengeService:
         for challenge in candidates:
             challenge.last_inbound_message_id = message_id
             if secret_matches(code, challenge.secret_hash, purpose=purpose):
-                challenge.verified_at = datetime.now(timezone.utc)
+                challenge.verified_at = utc_now()
                 return CodeMatch(CodeMatchStatus.MATCHED, challenge)
 
         for challenge in candidates:
@@ -142,10 +143,10 @@ class VerificationChallengeService:
 
     @staticmethod
     def consume(challenge: VerificationChallenge) -> None:
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         challenge.verified_at = challenge.verified_at or now
         challenge.consumed_at = now
 
     @staticmethod
     def cancel(challenge: VerificationChallenge) -> None:
-        challenge.cancelled_at = datetime.now(timezone.utc)
+        challenge.cancelled_at = utc_now()

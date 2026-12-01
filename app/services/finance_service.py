@@ -5,7 +5,7 @@ from app import db
 from app.models.finance import Transaction, TransactionCategory
 from app.services import ledger_classification
 from app.services.ledger_classification import LedgerBucket
-from app.utils.farm_time import farm_today, local_date_sql
+from app.utils.clock import farm_today, local_date_sql
 
 
 class FinanceService:

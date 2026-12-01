@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Iterable, List
 
 from app.repositories.supply_repo import InventoryRepository
+from app.utils.numbers import ZERO, to_decimal
 
 PROTEIN_LIKELY_PERCENT = 'PROTEIN_LIKELY_PERCENT'
 
@@ -21,12 +22,6 @@ _MAX_PROTEIN_G_PER_KG = Decimal('999.99')
 _MAX_ENERGY_MJ_PER_KG = Decimal('30')
 _MAX_FIBER_G_PER_KG = Decimal('999.99')
 
-
-def _decimal(value) -> Decimal:
-    try:
-        return Decimal(str(value if value is not None else 0))
-    except Exception:
-        return Decimal('0')
 
 
 def _number(value: Decimal) -> str:
@@ -38,7 +33,7 @@ def _number(value: Decimal) -> str:
 class IngredientDataQualityService:
     @staticmethod
     def warnings_for(item) -> List[dict]:
-        protein = _decimal(getattr(item, 'protein_grams_per_kg', 0))
+        protein = to_decimal(getattr(item, 'protein_grams_per_kg', 0), default=ZERO)
         warnings = []
         if Decimal('0') < protein < _MIN_PLAUSIBLE_PROTEIN_G_PER_KG:
             suggested = protein * 10
@@ -88,6 +83,6 @@ class IngredientDataQualityService:
         for field, (label, maximum, unit) in limits.items():
             if data.get(field) in (None, ''):
                 continue
-            value = _decimal(data[field])
+            value = to_decimal(data[field], default=ZERO)
             if value < 0 or value > maximum:
                 raise ValueError(f'{label} must be between 0 and {maximum:g} {unit}.')

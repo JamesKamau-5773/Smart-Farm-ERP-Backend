@@ -12,7 +12,7 @@ from app.schemas.ledger_filters import LedgerFilters
 from app.services.ledger_account_scope import AccountScope
 from app.services.period_resolver import DateRange
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import local_date_sql
+from app.utils.clock import local_date_sql
 
 
 def ledger_local_date():

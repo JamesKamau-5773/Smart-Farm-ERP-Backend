@@ -1,0 +1,2004 @@
+{
+ "inventory.item.archive": {
+  "ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/inventory/items/999/archive": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/archive": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/archive": false
+   }
+  }
+ },
+ "inventory.item.data_fix": {
+  "ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/inventory/items/999/data-fixes": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/data-fixes": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/data-fixes": false
+   }
+  }
+ },
+ "inventory.item.restore": {
+  "ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/inventory/items/999/restore": false
+   },
+   "page_granted": {
+    "POST /api/inventory/items/999/restore": true
+   },
+   "page_removed": {
+    "POST /api/inventory/items/999/restore": false
+   }
+  }
+ },
+ "inventory.movement.record": {
+  "ADMIN": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/inventory/movements": true
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": false
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/inventory/movements": false
+   },
+   "page_granted": {
+    "POST /api/inventory/movements": true
+   },
+   "page_removed": {
+    "POST /api/inventory/movements": false
+   }
+  }
+ },
+ "ledger.correct": {
+  "ADMIN": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/corrections": true,
+    "POST /api/transactions/999/corrections": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/corrections": false,
+    "POST /api/transactions/999/corrections": false
+   }
+  }
+ },
+ "ledger.receipt_photo.add": {
+  "ADMIN": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/finance/transactions/999/attachments": false
+   },
+   "page_granted": {
+    "POST /api/finance/transactions/999/attachments": true
+   },
+   "page_removed": {
+    "POST /api/finance/transactions/999/attachments": false
+   }
+  }
+ },
+ "members.invite": {
+  "ADMIN": {
+   "default": {
+    "POST /api/tenant/members/import": true,
+    "POST /api/tenant/members/import-csv": true,
+    "POST /api/tenant/members/invite": true
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": true,
+    "POST /api/tenant/members/import-csv": true,
+    "POST /api/tenant/members/invite": true
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/tenant/members/import": true,
+    "POST /api/tenant/members/import-csv": true,
+    "POST /api/tenant/members/invite": true
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": true,
+    "POST /api/tenant/members/import-csv": true,
+    "POST /api/tenant/members/invite": true
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/tenant/members/import": true,
+    "POST /api/tenant/members/import-csv": true,
+    "POST /api/tenant/members/invite": true
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": true,
+    "POST /api/tenant/members/import-csv": true,
+    "POST /api/tenant/members/invite": true
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_granted": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   },
+   "page_removed": {
+    "POST /api/tenant/members/import": false,
+    "POST /api/tenant/members/import-csv": false,
+    "POST /api/tenant/members/invite": false
+   }
+  }
+ },
+ "milk.hold.record": {
+  "ADMIN": {
+   "default": {
+    "POST /api/safety/holds": true
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/safety/holds": false
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/safety/holds": true
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/safety/holds": true
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/safety/holds": true
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/safety/holds": false
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/safety/holds": true
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/safety/holds": true
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/safety/holds": false
+   },
+   "page_granted": {
+    "POST /api/safety/holds": false
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/safety/holds": false
+   },
+   "page_granted": {
+    "POST /api/safety/holds": true
+   },
+   "page_removed": {
+    "POST /api/safety/holds": false
+   }
+  }
+ },
+ "milk.release": {
+  "ADMIN": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_granted": {
+    "PUT /api/clinical/cows/999/hardlock": true,
+    "PUT /api/clinical/livestock/999/hardlock": true
+   },
+   "page_removed": {
+    "PUT /api/clinical/cows/999/hardlock": false,
+    "PUT /api/clinical/livestock/999/hardlock": false
+   }
+  }
+ },
+ "milk.test.record": {
+  "ADMIN": {
+   "default": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/safety/milk-tests": false
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/safety/milk-tests": false
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/safety/milk-tests": false
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": false
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/safety/milk-tests": false
+   },
+   "page_granted": {
+    "POST /api/safety/milk-tests": true
+   },
+   "page_removed": {
+    "POST /api/safety/milk-tests": false
+   }
+  }
+ },
+ "production.yield.verify": {
+  "ADMIN": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": true
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_granted": {
+    "PATCH /api/production/yield/999/verify": false
+   },
+   "page_removed": {
+    "PATCH /api/production/yield/999/verify": false
+   }
+  }
+ },
+ "staff.onboard": {
+  "ADMIN": {
+   "default": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   },
+   "page_granted": {
+    "POST /api/onboarding/invite": true,
+    "POST /api/onboarding/provision": true
+   },
+   "page_removed": {
+    "POST /api/onboarding/invite": false,
+    "POST /api/onboarding/provision": false
+   }
+  }
+ },
+ "staff.password_reset": {
+  "ADMIN": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": true
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_granted": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   },
+   "page_removed": {
+    "POST /api/tenant/users/TARGET/password-reset": false
+   }
+  }
+ },
+ "tasks.complete": {
+  "ADMIN": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": true
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": true
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": true
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": true
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": true
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": true
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_granted": {
+    "POST /api/v1/tasks/999/complete": false
+   },
+   "page_removed": {
+    "POST /api/v1/tasks/999/complete": false
+   }
+  }
+ },
+ "units.list": {
+  "ADMIN": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "GET /api/units/conversions": false,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "GET /api/units/conversions": false,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_removed": {
+    "GET /api/units/conversions": false,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "GET /api/units/conversions": false,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "GET /api/units/conversions": false,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_removed": {
+    "GET /api/units/conversions": false,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   },
+   "page_removed": {
+    "GET /api/units/conversions": true,
+    "GET /api/v1/nutrition/units/conversions": false
+   }
+  }
+ },
+ "units.save": {
+  "ADMIN": {
+   "default": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": true,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_granted": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   },
+   "page_removed": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   },
+   "page_granted": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": true
+   },
+   "page_removed": {
+    "POST /api/units/conversions": false,
+    "POST /api/v1/nutrition/units/conversions": false
+   }
+  }
+ }
+}

@@ -21,6 +21,7 @@ from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.audit_service import record_audit
 from app.services.breeding_service import BreedingService
 from app.services.reproduction_service import ReproductionService
+from app.utils.clock import utc_now
 
 
 class BreedingAccountingService:
@@ -57,7 +58,7 @@ class BreedingAccountingService:
         counterparty_name: str,
         ip_address: str | None,
     ) -> Transaction:
-        timestamp = datetime.now(timezone.utc)
+        timestamp = utc_now()
         transaction = Transaction(
             tenant_id=tenant_id,
             farm_id=farm_id,

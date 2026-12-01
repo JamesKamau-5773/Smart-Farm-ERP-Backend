@@ -1,7 +1,6 @@
 """The payroll run lifecycle: draft -> finalized (expense posted) -> paid (advances recovered)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -16,6 +15,7 @@ from app.services.payroll_ledger_service import PayrollLedgerService
 from app.services.payroll_run_builder import PayrollRunBuilder
 from app.utils.api_errors import ApiError
 from app.utils.unit_of_work import unit_of_work
+from app.utils.clock import utc_now
 
 
 def _int_or_none(value) -> Optional[int]:
@@ -99,7 +99,7 @@ class PayrollRunService:
                 raise ApiError('CONFLICT', 'Cannot finalize a payroll run with no employees.', 409)
             else:
                 run.status = PayrollRunStatus.FINALIZED
-                run.finalized_at = datetime.now(timezone.utc)
+                run.finalized_at = utc_now()
                 run.finalized_by = _int_or_none(actor_id)
                 message = 'Payroll finalized and labor expense posted.'
             ledger_transaction = PayrollRunService._post_ledger(run, actor_id=actor_id, farm_id=farm_id)
@@ -127,7 +127,7 @@ class PayrollRunService:
                             payroll_run=run, actor_id=_int_or_none(actor_id),
                         )
                 run.status = PayrollRunStatus.PAID
-                run.paid_at = datetime.now(timezone.utc)
+                run.paid_at = utc_now()
                 run.paid_by = _int_or_none(actor_id)
                 if payment_reference:
                     run.notes = f'{run.notes or ""}\nPayment reference: {payment_reference}'.strip()
@@ -171,5 +171,5 @@ class PayrollRunService:
         if run.farm_id is None:
             return None
         if run.finalized_at is None:
-            run.finalized_at = datetime.now(timezone.utc)
+            run.finalized_at = utc_now()
         return PayrollLedgerService.post_expense(run, actor_id=actor_id)

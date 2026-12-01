@@ -12,7 +12,7 @@ class LivestockCompatibilityTestCase(BaseTestCase):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
         self.vet = self.create_user(username='vet', password='password', role=Role.VET)
-        self.cow = Cow(tag_number='COW-COMPAT-001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW-COMPAT-001', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
 

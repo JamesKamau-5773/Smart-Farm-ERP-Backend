@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from sqlalchemy import func, or_
 from uuid import uuid4
 
@@ -20,11 +20,15 @@ from app.models.user import User
 from app.repositories.hr_repo import EmployeeRepository
 from app.services.auth_service import AuthService
 from app.services.audit_service import record_audit
+from app.services.access_policy import require_assignable_role
 from app.services.staff_account_service import StaffAccountService
 from app.services.page_access import normalize_page_access
 from app.utils.jwt_payload import public_tenant_id
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.clock import utc_now
+from app.utils.user_display import name_for_user
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class AccountInvitationService:
@@ -48,7 +52,7 @@ class AccountInvitationService:
         employee_nonce: str | None = None,
     ) -> str:
         """Create a 128-bit opaque token and persist only its SHA-256 hash."""
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         AccountInvitation.query.filter_by(
             account_id=account.id,
             purpose=purpose,
@@ -72,7 +76,7 @@ class AccountInvitationService:
     def _serialize_account(user: User) -> dict:
         return {
             'id': user.id,
-            'name': user.name,
+            'name': name_for_user(user),
             'username': user.username,
             'phone_number': user.phone_number,
             'role': user.role,
@@ -105,19 +109,17 @@ class AccountInvitationService:
         }), status_code
 
     @staticmethod
-    def invite_employee(tenant_id: int, employee_id: int, data: dict, *, actor_id=None, ip_address=None):
+    def invite_employee(tenant_id: int, employee_id: int, data: dict, *, assignable_roles, actor_id=None,
+                        ip_address=None):
         employee = EmployeeRepository.get_by_id_for_tenant(employee_id, tenant_id)
         if not employee:
-            return jsonify({'error': 'Employee not found for this tenant.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
 
-        try:
-            role = StaffAccountService.validate_role(data.get('role'))
-        except ValueError as error:
-            return jsonify({'error': str(error)}), 400
+        role = require_assignable_role(data.get('role'), assignable_roles)
 
         if employee.user:
             if employee.user.is_active:
-                return jsonify({'error': 'Employee already has an active linked account.'}), 409
+                return error_response(ErrorCode.CONFLICT, 'Employee already has an active linked account.', status=409)
             employee.user.role = role
             account = employee.user
             status_code = 200
@@ -133,19 +135,19 @@ class AccountInvitationService:
                 )
                 status_code = 201
             except ValueError as error:
-                return jsonify({'error': str(error)}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
             except LookupError as error:
-                return jsonify({'error': str(error)}), 409
+                return error_response(ErrorCode.CONFLICT, str(error), status=409)
 
         try:
             account.page_access = normalize_page_access(data.get('page_access'), role)
         except ValueError as error:
             db.session.rollback()
-            return jsonify({'error': str(error)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
 
         employee.onboarding_status = EmployeeOnboardingStatus.INVITE_PENDING
         employee.onboarding_invite_nonce = uuid4().hex
-        employee.onboarding_invite_expires_at = datetime.now(timezone.utc) + timedelta(
+        employee.onboarding_invite_expires_at = utc_now() + timedelta(
             hours=AccountInvitationService.INVITE_TOKEN_EXPIRY_HOURS
         )
         invite_token = AccountInvitationService._create_staff_invite_token(
@@ -168,10 +170,10 @@ class AccountInvitationService:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'Could not create account due to duplicate account details.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Could not create account due to duplicate account details.', status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Could not create employee account invitation.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Could not create employee account invitation.', status=500)
 
         return AccountInvitationService._invite_response(account, employee.id, invite_token, status_code)
 
@@ -182,13 +184,13 @@ class AccountInvitationService:
         decoded = None
         if invitation:
             if invitation.consumed_at:
-                return jsonify({'error': 'Invalid, expired, or superseded invite token.'}), 400
-            now = datetime.now(timezone.utc)
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid, expired, or superseded invite token.', status=400)
+            now = utc_now()
             expires_at = invitation.expires_at
             if expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
             if expires_at <= now:
-                return jsonify({'error': 'Invalid or expired invite token.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid or expired invite token.', status=400)
             account_id = invitation.account_id
             purpose = invitation.purpose
             invite_tenant_id = public_tenant_id(invitation.tenant_id)
@@ -199,46 +201,46 @@ class AccountInvitationService:
             try:
                 decoded = decode_token(token)
             except Exception:
-                return jsonify({'error': 'Invalid or expired invite token.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid or expired invite token.', status=400)
 
             purpose = decoded.get('purpose')
             if purpose not in {
                 AccountInvitationService.STAFF_INVITE_PURPOSE,
                 AccountInvitationService.LEGACY_MEMBER_INVITE_PURPOSE,
             }:
-                return jsonify({'error': 'Invalid invite token.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid invite token.', status=400)
             try:
                 account_id = int(decoded.get('sub'))
             except (TypeError, ValueError):
-                return jsonify({'error': 'Invalid invite token subject.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid invite token subject.', status=400)
             invite_tenant_id = decoded.get('tenant_id')
             employee_id = decoded.get('employee_id')
             employee_nonce = decoded.get('nonce')
 
         account = db.session.get(User, account_id)
         if not account:
-            return jsonify({'error': 'Account not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Account not found.', status=404)
         if account.is_active:
-            return jsonify({'error': 'Account invitation has already been claimed.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Account invitation has already been claimed.', status=409)
         if invite_tenant_id != public_tenant_id(account.tenant_id):
-            return jsonify({'error': 'Invite tenant does not match account tenant.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invite tenant does not match account tenant.', status=400)
 
         if username is not None and not isinstance(username, str):
-            return jsonify({'error': 'username must be text.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'username must be text.', status=400)
         chosen_username = (username if username is not None else account.username or '').strip().lower()
         if not re.fullmatch(r'[a-z0-9._-]{3,32}', chosen_username):
-            return jsonify({'error': 'username must be 3 to 32 characters using letters, numbers, periods, underscores, or hyphens.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'username must be 3 to 32 characters using letters, numbers, periods, underscores, or hyphens.', status=400)
         username_conflicts = [func.lower(User.username) == chosen_username]
         if chosen_username.isdigit():
             username_conflicts.append(User.phone_number == AuthService._normalize_phone_number(chosen_username))
         username_taken = User.query.filter(User.id != account.id).filter(or_(*username_conflicts)).first()
         if username_taken:
-            return jsonify({'error': 'That username is already in use. Choose another one.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'That username is already in use. Choose another one.', status=409)
 
         employee = None
         if purpose == AccountInvitationService.STAFF_INVITE_PURPOSE:
             employee = EmployeeRepository.get_by_id_for_tenant(employee_id, account.tenant_id)
-            now = datetime.now(timezone.utc)
+            now = utc_now()
             expires_at = employee.onboarding_invite_expires_at if employee else None
             if expires_at and expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -250,7 +252,7 @@ class AccountInvitationService:
                 or not expires_at
                 or expires_at <= now
             ):
-                return jsonify({'error': 'Invalid, expired, or superseded invite token.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid, expired, or superseded invite token.', status=400)
 
         violations = PasswordPolicy.violations(
             password, personal_values=[chosen_username, account.phone_number, account.email],
@@ -267,16 +269,16 @@ class AccountInvitationService:
             employee.onboarding_invite_nonce = None
             employee.onboarding_invite_expires_at = None
         if invitation:
-            invitation.consumed_at = datetime.now(timezone.utc)
+            invitation.consumed_at = utc_now()
         try:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'That username is already in use. Choose another one.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'That username is already in use. Choose another one.', status=409)
 
         tenant = db.session.get(Tenant, account.tenant_id)
         if not tenant:
-            return jsonify({'error': 'Account tenant context is missing.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Account tenant context is missing.', status=400)
         farms = list(tenant.farms or [])
         if not farms:
             farm = Farm(tenant_id=tenant.id, name=f'{tenant.name} Main Farm')

@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, timezone
 
 from app import db
+from app.utils.clock import utc_now
 
 
 class ChatFlow:
@@ -38,8 +38,8 @@ class ChatSession(db.Model):
     last_message_id = db.Column(db.String(100), nullable=True)
     updated_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
         nullable=False,
     )
 

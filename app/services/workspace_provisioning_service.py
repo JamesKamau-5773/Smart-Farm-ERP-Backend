@@ -28,7 +28,8 @@ class WorkspaceRequest:
 class WorkspaceProvisioningService:
     @staticmethod
     def create(request: WorkspaceRequest) -> Tuple[User, Tenant, Farm]:
-        """Adds the records to the session and flushes; the caller commits."""
+        """Adds the records to the session and flushes; the caller commits. No trial grant yet:
+        it is written when the owner's phone is verified (subscription_service)."""
         tenant = Tenant(name=request.tenant_name, tenant_type=request.tenant_type)
         db.session.add(tenant)
         db.session.flush()

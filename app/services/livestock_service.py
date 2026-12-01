@@ -11,6 +11,7 @@ from app.models.enums import CowStatus
 
 # Note: The above imports are assumed to exist. For this example, we will mock them.
 from unittest.mock import MagicMock
+from app.utils.clock import farm_today
 Livestock = MagicMock()
 LivestockRepository = MagicMock()
 class UnprocessableEntityError(ValueError): pass
@@ -39,7 +40,7 @@ class LivestockService:
             # If no DOB is provided, we can't determine age, so default to Cow.
             return CowStatus.COW
 
-        today = date.today()
+        today = farm_today()
         if date_of_birth > today:
             raise UnprocessableEntityError("Date of birth cannot be in the future.")
 

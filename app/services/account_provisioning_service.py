@@ -7,35 +7,35 @@ from app import db
 from app.models.hr import EmployeeOnboardingStatus
 from app.repositories.hr_repo import EmployeeRepository
 from app.services.audit_service import record_audit
+from app.services.access_policy import require_assignable_role
 from app.services.staff_account_service import StaffAccountService
 from app.services.page_access import normalize_page_access
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.api_errors import ErrorCode, error_response
 
 
 class AccountProvisioningService:
     @staticmethod
-    def provision_employee(tenant_id: int, employee_id: int, data: dict, *, actor_id: int, ip_address=None):
+    def provision_employee(tenant_id: int, employee_id: int, data: dict, *, actor_id: int, assignable_roles,
+                           ip_address=None):
         employee = EmployeeRepository.get_by_id_for_tenant(employee_id, tenant_id)
         if not employee:
-            return jsonify({'error': 'Employee not found for this tenant.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Employee not found for this tenant.', status=404)
 
         password = data.get('password') or ''
         violations = PasswordPolicy.violations(password)
         if violations:
             return WeakPasswordError(violations).to_response()
-        try:
-            role = StaffAccountService.validate_role(data.get('role'))
-        except ValueError as error:
-            return jsonify({'error': str(error)}), 400
+        role = require_assignable_role(data.get('role'), assignable_roles)
 
         if employee.user and employee.user.is_active:
-            return jsonify({'error': 'Employee already has an active linked account.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Employee already has an active linked account.', status=409)
 
         try:
             page_access = normalize_page_access(data.get('page_access'), role)
         except ValueError as error:
-            return jsonify({'error': str(error)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
 
         try:
             account = employee.user
@@ -71,13 +71,13 @@ class AccountProvisioningService:
             db.session.commit()
         except LookupError as error:
             db.session.rollback()
-            return jsonify({'error': str(error)}), 409
+            return error_response(ErrorCode.CONFLICT, str(error), status=409)
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'Could not provision account due to duplicate account details.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Could not provision account due to duplicate account details.', status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Could not provision employee account.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Could not provision employee account.', status=500)
 
         return jsonify({
             'message': 'Employee account provisioned successfully.',

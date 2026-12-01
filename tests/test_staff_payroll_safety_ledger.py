@@ -263,8 +263,9 @@ class MilkSafetyTestCase(BaseTestCase):
         staff = self.create_user(username='wanjiku', password='StaffPass123', role=Role.FARM_HAND)
         staff.name = '  '
         db.session.commit()
+        # No real name: null, never a role label or the username (the app words it from the role).
         self.assertEqual((display_name(owner.id), display_name(staff.id), display_name(self.vet.id)),
-                         ('Farm owner', 'wanjiku', 'Dr. Achieng'))
+                         (None, None, 'Dr. Achieng'))
 
     def test_bad_hold_requests_are_rejected_with_codes(self):
         missing = self.client.post('/api/safety/holds', json={'cow_id': self.cow.id}, headers=self.headers)

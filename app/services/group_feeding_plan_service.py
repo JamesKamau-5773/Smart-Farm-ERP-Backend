@@ -4,7 +4,7 @@ from app import db
 from app.models.livestock import Cow, CowStatus
 from app.models.supply import FeedRecipe, FeedingGroupProfile
 from app.services.cow_status_service import CowStatusService
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 
 
 class GroupFeedingPlanService:

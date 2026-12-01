@@ -6,7 +6,7 @@ allowed for a record nothing else refers to yet.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Optional
 
@@ -16,7 +16,7 @@ from app.services.audit_service import record_audit
 from app.services.employee_history_service import EmployeeHistoryService
 from app.services.staff_access_service import StaffAccessService
 from app.utils.api_errors import ApiError
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today, utc_now
 from app.utils.unit_of_work import unit_of_work
 
 
@@ -50,7 +50,7 @@ class EmployeeOffboardingService:
             employee.end_date = end_date
             employee.offboarding_reason = reason
             employee.offboarding_note = note
-            employee.offboarded_at = datetime.now(timezone.utc)
+            employee.offboarded_at = utc_now()
             employee.offboarded_by = actor_id
             employee.status = 'INACTIVE'
             employee.is_active = False

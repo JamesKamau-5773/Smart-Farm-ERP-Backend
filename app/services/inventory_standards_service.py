@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.repositories.inventory_standards_repo import InventoryStandardsRepository
+from app.utils.numbers import ZERO, to_decimal
 
 
 class InventoryStandardsService:
@@ -108,13 +109,6 @@ class InventoryStandardsService:
         return cls.SYNONYMS.get(normalized, normalized)
 
     @staticmethod
-    def _to_decimal(value, fallback: Decimal = Decimal("0")) -> Decimal:
-        try:
-            return Decimal(str(value))
-        except Exception:
-            return fallback
-
-    @staticmethod
     def _to_date(value):
         if value is None or value == "":
             return None
@@ -133,10 +127,10 @@ class InventoryStandardsService:
         return {
             "canonical_name": row.canonical_name,
             "synonyms": synonyms,
-            "protein_grams_per_kg": cls._to_decimal(row.protein_grams_per_kg),
-            "energy_mj_per_kg": cls._to_decimal(row.energy_mj_per_kg),
-            "fiber_grams_per_kg": cls._to_decimal(row.fiber_grams_per_kg),
-            "cost_per_kg": cls._to_decimal(row.cost_per_kg),
+            "protein_grams_per_kg": to_decimal(row.protein_grams_per_kg, default=ZERO),
+            "energy_mj_per_kg": to_decimal(row.energy_mj_per_kg, default=ZERO),
+            "fiber_grams_per_kg": to_decimal(row.fiber_grams_per_kg, default=ZERO),
+            "cost_per_kg": to_decimal(row.cost_per_kg, default=ZERO),
             "source_reference": row.source_reference,
             "effective_date": str(row.effective_date) if row.effective_date else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
@@ -148,10 +142,10 @@ class InventoryStandardsService:
     def _from_baseline_row(cls, row) -> dict:
         return {
             "category": row.category,
-            "protein_grams_per_kg": cls._to_decimal(row.protein_grams_per_kg),
-            "energy_mj_per_kg": cls._to_decimal(row.energy_mj_per_kg),
-            "fiber_grams_per_kg": cls._to_decimal(row.fiber_grams_per_kg),
-            "cost_per_kg": cls._to_decimal(row.cost_per_kg),
+            "protein_grams_per_kg": to_decimal(row.protein_grams_per_kg, default=ZERO),
+            "energy_mj_per_kg": to_decimal(row.energy_mj_per_kg, default=ZERO),
+            "fiber_grams_per_kg": to_decimal(row.fiber_grams_per_kg, default=ZERO),
+            "cost_per_kg": to_decimal(row.cost_per_kg, default=ZERO),
             "source_reference": row.source_reference,
             "effective_date": str(row.effective_date) if row.effective_date else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
@@ -206,7 +200,7 @@ class InventoryStandardsService:
     @classmethod
     def lookup_defaults(cls, *, name: str | None, category: str | None, tenant_id: int | None = None) -> dict[str, Decimal]:
         _, defaults = cls.resolve_standard(name=name, category=category, tenant_id=tenant_id)
-        return {key: cls._to_decimal(defaults.get(key, Decimal("0"))) for key in cls.NUTRITION_KEYS}
+        return {key: to_decimal(defaults.get(key, Decimal("0")), default=ZERO) for key in cls.NUTRITION_KEYS}
 
     @classmethod
     def apply_defaults(
@@ -224,8 +218,8 @@ class InventoryStandardsService:
 
         def _choose(value, key):
             if value is None:
-                return cls._to_decimal(defaults.get(key, Decimal("0")))
-            return cls._to_decimal(value, cls._to_decimal(defaults.get(key, Decimal("0"))))
+                return to_decimal(defaults.get(key, Decimal("0")), default=ZERO)
+            return to_decimal(value, default=to_decimal(defaults.get(key, Decimal("0")), default=ZERO))
 
         values = {
             "energy_mj_per_kg": _choose(energy_mj_per_kg, "energy_mj_per_kg"),
@@ -260,10 +254,10 @@ class InventoryStandardsService:
             return {"default_source": "none", "standards_version": None}
 
         matches_default = (
-            cls._to_decimal(energy_mj_per_kg) == cls._to_decimal(defaults.get("energy_mj_per_kg"))
-            and cls._to_decimal(protein_grams_per_kg) == cls._to_decimal(defaults.get("protein_grams_per_kg"))
-            and cls._to_decimal(fiber_grams_per_kg) == cls._to_decimal(defaults.get("fiber_grams_per_kg"))
-            and cls._to_decimal(cost_per_kg) == cls._to_decimal(defaults.get("cost_per_kg"))
+            to_decimal(energy_mj_per_kg, default=ZERO) == to_decimal(defaults.get("energy_mj_per_kg"), default=ZERO)
+            and to_decimal(protein_grams_per_kg, default=ZERO) == to_decimal(defaults.get("protein_grams_per_kg"), default=ZERO)
+            and to_decimal(fiber_grams_per_kg, default=ZERO) == to_decimal(defaults.get("fiber_grams_per_kg"), default=ZERO)
+            and to_decimal(cost_per_kg, default=ZERO) == to_decimal(defaults.get("cost_per_kg"), default=ZERO)
         )
 
         return {
@@ -364,10 +358,10 @@ class InventoryStandardsService:
     ):
         normalized_name = cls._canonical_ingredient(canonical_name)
         standard_data = {
-            "protein_grams_per_kg": cls._to_decimal(data["protein_grams_per_kg"]),
-            "energy_mj_per_kg": cls._to_decimal(data["energy_mj_per_kg"]),
-            "fiber_grams_per_kg": cls._to_decimal(data["fiber_grams_per_kg"]),
-            "cost_per_kg": cls._to_decimal(data.get("cost_per_kg", 0)),
+            "protein_grams_per_kg": to_decimal(data["protein_grams_per_kg"], default=ZERO),
+            "energy_mj_per_kg": to_decimal(data["energy_mj_per_kg"], default=ZERO),
+            "fiber_grams_per_kg": to_decimal(data["fiber_grams_per_kg"], default=ZERO),
+            "cost_per_kg": to_decimal(data.get("cost_per_kg", 0), default=ZERO),
             "source_reference": data.get("source_reference"),
             "effective_date": cls._to_date(data.get("effective_date")),
             "standards_version": data.get("standards_version") or cls.STANDARDS_VERSION,
@@ -399,10 +393,10 @@ class InventoryStandardsService:
                 continue
 
             current_values = {
-                'energy_mj_per_kg': cls._to_decimal(getattr(item, 'energy_mj_per_kg', 0)),
-                'protein_grams_per_kg': cls._to_decimal(getattr(item, 'protein_grams_per_kg', 0)),
-                'fiber_grams_per_kg': cls._to_decimal(getattr(item, 'fiber_grams_per_kg', 0)),
-                'cost_per_kg': cls._to_decimal(getattr(item, 'cost_per_kg', 0)),
+                'energy_mj_per_kg': to_decimal(getattr(item, 'energy_mj_per_kg', 0), default=ZERO),
+                'protein_grams_per_kg': to_decimal(getattr(item, 'protein_grams_per_kg', 0), default=ZERO),
+                'fiber_grams_per_kg': to_decimal(getattr(item, 'fiber_grams_per_kg', 0), default=ZERO),
+                'cost_per_kg': to_decimal(getattr(item, 'cost_per_kg', 0), default=ZERO),
             }
             if any(value != Decimal('0') for value in current_values.values()):
                 skipped += 1

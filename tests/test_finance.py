@@ -21,7 +21,7 @@ class FinanceTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
 
@@ -62,30 +62,17 @@ class FinanceTestCase(BaseTestCase):
         self.assertEqual(float(summary['total_costs_kes']), 7500.0)
         self.assertEqual(float(summary['net_margin_kes']), -7500.0)
 
-    def test_get_unit_cost(self):
-        """Test calculating the unit cost of milk production."""
-        # Log some expenses
-        tx1 = Transaction(transaction_type=TransactionType.EXPENSE, category=TransactionCategory.FEED_PURCHASE, amount=1000, recorded_by=self.farmer.id, timestamp=datetime.now(timezone.utc))
-        tx2 = Transaction(transaction_type=TransactionType.EXPENSE, category=TransactionCategory.VET_FEES, amount=500, recorded_by=self.farmer.id, timestamp=datetime.now(timezone.utc))
-        db.session.add_all([tx1, tx2])
-
-        # Log some milk production
-        milk_log1 = MilkLog(tenant_id=self.tenant.id, cow_id=self.cow.id, amount_liters=100, session=MilkSession.MORNING, is_saleable=True, recorded_by=self.farmer.id, timestamp=datetime.now(timezone.utc))
-        milk_log2 = MilkLog(tenant_id=self.tenant.id, cow_id=self.cow.id, amount_liters=50, session=MilkSession.EVENING, is_saleable=True, recorded_by=self.farmer.id, timestamp=datetime.now(timezone.utc))
-        db.session.add_all([milk_log1, milk_log2])
-        db.session.commit()
-
+    def test_unit_cost_endpoint_was_retired(self):
+        """GET /api/finance/unit-cost was removed in bca1970 (2026-08-17); cost per litre now comes
+        from GET /api/reports/dairy-unit-economics (production_cost_per_liter_kes, covered in
+        tests/test_reports.py). The old path must not come back half-working."""
         self._login('farmer', 'password')
         with self.client:
             response = self.client.get('/api/finance/unit-cost')
-            self.assertEqual(response.status_code, 200)
-            data = json.loads(response.data.decode())
-            self.assertEqual(data['total_expenses_kes'], 1500.0)
-            self.assertEqual(data['total_saleable_liters'], 150.0)
-            self.assertEqual(data['unit_cost_per_liter_kes'], 10.0)
+            self.assertEqual(response.status_code, 404)
 
-    def test_trigger_billing(self):
-        """Test initiating an M-Pesa STK push."""
+    def test_trigger_billing_is_not_routed(self):
+        """There is no STK push route: M-Pesa billing waits for verified callbacks (Phase 0B)."""
         self._login('farmer', 'password')
         with self.client:
             response = self.client.post(
@@ -96,9 +83,7 @@ class FinanceTestCase(BaseTestCase):
                 )),
                 content_type='application/json'
             )
-            # This will likely fail without proper M-Pesa credentials,
-            # but we can check for a 500-level error which indicates the code is running.
-            self.assertIn(response.status_code, [200, 400, 500])
+            self.assertEqual(response.status_code, 404)
 
     def test_sales_ledger_rejects_duplicate_buyer_date(self):
         buyer = Buyer(
@@ -418,6 +403,8 @@ class FinanceTestCase(BaseTestCase):
         self.assertIn('paid_to', expense_response.get_json()['error'])
 
     def test_ledger_includes_date_and_counterparty_name(self):
+        # Money from a buyer is recorded as a buyer payment (POST /ledger refuses revenue with a
+        # buyer: "Customer and buyer payments must be recorded through their payment endpoints").
         self._login('farmer', 'password')
 
         buyer = Buyer(
@@ -426,17 +413,17 @@ class FinanceTestCase(BaseTestCase):
             agreed_rate_per_liter=60,
         )
         db.session.add(buyer)
+        db.session.flush()
+        db.session.add(SalesLedger(
+            tenant_id=self.tenant.id, buyer_id=buyer.id, date=date(2026, 1, 1), liters_sold=150,
+            price_per_liter=60, total_amount=9000, total_cost=9000,
+        ))
         db.session.commit()
 
         with self.client:
             response = self.client.post(
-                '/api/finance/ledger',
-                data=json.dumps({
-                    'transaction_type': 'Revenue',
-                    'category': 'Milk Sale',
-                    'amount': 9000,
-                    'buyer_id': buyer.id,
-                }),
+                f'/api/finance/buyers/{buyer.id}/payments',
+                data=json.dumps({'amount': 9000, 'reference_code': 'MPESA-LEDGER-1'}),
                 content_type='application/json',
             )
             self.assertEqual(response.status_code, 201)
@@ -496,8 +483,10 @@ class FinanceTestCase(BaseTestCase):
         self.assertEqual(payload['transaction']['buyer_name'], 'Ol Kalu')
 
         db.session.refresh(outstanding_entry)
-        self.assertEqual(float(outstanding_entry.total_cost), 600.0)
-        self.assertEqual(outstanding_entry.payment_status, PaymentStatus.UNPAID)
+        # The sale keeps its amount; the payment is recorded against it.
+        self.assertEqual(float(outstanding_entry.total_cost), 1000.0)
+        self.assertEqual(float(outstanding_entry.amount_paid), 400.0)
+        self.assertEqual(outstanding_entry.payment_status, PaymentStatus.PARTIALLY_PAID)
 
     def test_record_buyer_payment_rejects_amount_above_outstanding(self):
         self._login('farmer', 'password')
@@ -573,7 +562,8 @@ class FinanceTestCase(BaseTestCase):
         self.assertEqual(payload['buyer']['current_balance'], 0.0)
 
         db.session.refresh(outstanding_entry)
-        self.assertEqual(float(outstanding_entry.total_cost), 0.0)
+        self.assertEqual(float(outstanding_entry.total_cost), 2600.0)
+        self.assertEqual(float(outstanding_entry.amount_paid), 2600.0)
         self.assertEqual(outstanding_entry.payment_status, PaymentStatus.PAID)
 
     def test_record_buyer_payment_rejects_payment_with_no_outstanding_balance(self):
@@ -662,7 +652,7 @@ class FinanceTestCase(BaseTestCase):
             phone_number='254700000001',
             account_balance=100,
             daily_contract_liters=5,
-            is_active=True,
+            status='Active',
         )
         db.session.add(customer)
         db.session.commit()

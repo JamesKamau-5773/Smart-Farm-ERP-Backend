@@ -8,7 +8,7 @@ from app.models.supply import MilkLog
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import DateRange
 from app.services.request_scope import FarmScope
-from app.utils.farm_time import local_date_sql
+from app.utils.clock import local_date_sql
 
 
 def milk_local_date():

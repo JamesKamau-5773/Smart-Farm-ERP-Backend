@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from app import db
 from app.models.messaging import ChatFlow, ChatStep
+from app.models.tenant import Tenant
 from app.models.supply import MilkLog, MilkSession
 from app.models.user import Role, User
 from app.repositories.chat_session_repo import ChatSessionRepository
 from app.repositories.cow_repo import CowRepository
+from app.services import subscription_service
 from app.services import whatsapp_message_service as messages
 from app.services.audit_service import record_audit
 from app.services.production_service import ProductionService
+from app.services.subscription_status import Status
 
 
 class CommandId:
@@ -29,7 +32,7 @@ class CommandId:
 _MENU_TEXT_SYNONYMS = {'menu', 'cancel', 'restart'}
 
 # Farmhand-facing roles allowed to drive farm actions over WhatsApp.
-ALLOWED_ROLES = {Role.FARM_HAND, Role.FARM_MANAGER, Role.FARM_ADMIN, Role.FARMER, Role.SUPER_ADMIN, Role.ADMIN}
+ALLOWED_ROLES = {Role.FARM_HAND, Role.FARM_MANAGER, Role.FARM_ADMIN, Role.FARMER, Role.ADMIN}
 
 # WhatsApp UX offers Morning/Afternoon/Evening; the milk domain only distinguishes
 # Morning/Midday/Evening, so "Afternoon" is mapped onto the existing Midday session.
@@ -40,6 +43,23 @@ _SHIFT_TO_MILK_SESSION = {
 }
 
 _MAX_HERD_LIST_ROWS = 15
+
+# Commands that change farm records. Every step after the main menu belongs to one of their flows.
+_WRITE_COMMANDS = {CommandId.LOG_MILK, CommandId.LOG_FEED}
+
+# The bot does not know a user's language, so the refusal is in both (short, English first).
+SUBSCRIPTION_READ_ONLY_REPLY = (
+    "This farm's subscription has ended: you can still view records but not change them. "
+    "Renew to keep recording.\n"
+    "Usajili wa shamba hili umeisha: bado unaweza kuona rekodi lakini huwezi kuzibadilisha. "
+    "Lipia upya ili uendelee kurekodi."
+)
+SUBSCRIPTION_NOT_STARTED_REPLY = (
+    "This farm's trial starts when the owner verifies their phone number in the app. "
+    "Until then you can view records but not change them.\n"
+    "Kipindi cha majaribio cha shamba hili kitaanza mmiliki atakapothibitisha nambari yake ya simu "
+    "kwenye programu. Hadi wakati huo unaweza kuona rekodi lakini huwezi kuzibadilisha."
+)
 
 
 def extract_command_id(message: dict) -> str:
@@ -77,8 +97,19 @@ def route_command(session, message: dict) -> dict:
         ChatSessionRepository.reset(session)
         return messages.build_main_menu_message()
 
+    if _is_write(session, command_id):
+        state = subscription_service.state_for(db.session.get(Tenant, session.tenant_id))
+        if state is not None and state.refuses_writes:
+            ChatSessionRepository.reset(session)
+            reply = SUBSCRIPTION_NOT_STARTED_REPLY if state.status == Status.NOT_STARTED else SUBSCRIPTION_READ_ONLY_REPLY
+            return messages.build_text_message(reply)
+
     handler = _STEP_HANDLERS.get(session.current_step, _handle_main_menu)
     return handler(session, user, command_id, message)
+
+
+def _is_write(session, command_id: str) -> bool:
+    return command_id in _WRITE_COMMANDS or (session.current_step or ChatStep.MAIN_MENU) != ChatStep.MAIN_MENU
 
 
 def _text_body(message: dict) -> str:

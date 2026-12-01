@@ -1,7 +1,7 @@
 """Residue and quality tests on a cow's milk. A failed test puts the milk on hold."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 
 from app.models.livestock import Cow, MilkTest, MilkTestResult
@@ -10,6 +10,7 @@ from app.services.milk_hold_service import MilkHoldService, require_cow
 from app.utils.api_errors import ApiError
 from app.utils.datetimes import parse_iso_datetime
 from app.utils.unit_of_work import unit_of_work
+from app.utils.clock import utc_now
 
 MAX_TEST_TYPE_LENGTH = 60
 # Allows for a phone clock that runs a little fast.
@@ -28,10 +29,10 @@ class MilkTestService:
         if not test_type or len(test_type) > MAX_TEST_TYPE_LENGTH:
             raise ApiError('VALIDATION_ERROR', f'test_type is required (at most {MAX_TEST_TYPE_LENGTH} characters), e.g. "Antibiotic residue".')
         try:
-            tested_at = parse_iso_datetime(data.get('tested_at')) or datetime.now(timezone.utc)
+            tested_at = parse_iso_datetime(data.get('tested_at')) or utc_now()
         except ValueError:
             raise ApiError('VALIDATION_ERROR', 'tested_at must be an ISO 8601 date-time.')
-        if tested_at > datetime.now(timezone.utc) + CLOCK_SKEW:
+        if tested_at > utc_now() + CLOCK_SKEW:
             raise ApiError('VALIDATION_ERROR', 'tested_at cannot be in the future.')
 
         notes = (data.get('notes') or '').strip() or None

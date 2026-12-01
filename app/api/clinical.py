@@ -1,46 +1,24 @@
 from __future__ import annotations
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.services.medical_service import MedicalService
 from app.services.milk_hold_service import MilkHoldService
 from app.services.milk_safety_board_service import MilkSafetyBoardService
 from app.services.milk_safety_serializers import MilkTestSerializer
 from app.services.milk_test_service import MilkTestService
 from app.services.vet_visit_service import VetVisitService
-from app.utils.error_envelope import register_error_envelope
-from app.utils.decorators import role_required
+from app.services.access_policy import MILK_HOLD_RECORD, MILK_RELEASE, MILK_TEST_RECORD
+from app.utils.decorators import role_required, requires
 from app.models.user import Role
-from app.utils.jwt_payload import parse_public_int_id
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
+from app.utils.pagination import page_params
 
 clinical_bp = Blueprint('clinical', __name__)
 medical_alias_bp = Blueprint('medical_alias', __name__)
 safety_bp = Blueprint('safety', __name__)
 veterinary_bp = Blueprint('veterinary', __name__)
-register_error_envelope(clinical_bp, safety_bp, veterinary_bp)
 
-
-def _pagination_params():
-    try:
-        page = max(int(request.args.get('page', 1)), 1)
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(request.args.get('per_page', 20))
-    except (TypeError, ValueError):
-        per_page = 20
-    per_page = min(max(per_page, 1), 200)
-    return page, per_page
-
-
-def _get_tenant_id_from_claims():
-    claims = get_jwt()
-    tenant_public_id = claims.get('tenant_id')
-    if not tenant_public_id:
-        return None
-    try:
-        return parse_public_int_id(tenant_public_id, 'tenant_')
-    except (TypeError, ValueError):
-        return None
 
 
 def _resolve_cow_id_for_tenant(tenant_id, data):
@@ -139,9 +117,7 @@ def _normalize_vet_visit_payload(tenant_id, data):
 @role_required(Role.VET)
 def log_vet_visit(cow_id):
     """Only Veterinary Doctors can log clinical diagnoses."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     vet_id = get_jwt_identity()
     data = request.get_json()
     return MedicalService.log_clinical_visit(tenant_id, cow_id, vet_id, data)
@@ -149,16 +125,14 @@ def log_vet_visit(cow_id):
 @clinical_bp.route('/cows/<int:cow_id>/hardlock', methods=['PUT'])
 @clinical_bp.route('/livestock/<int:cow_id>/hardlock', methods=['PUT'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(MILK_RELEASE)
 def toggle_farmer_hardlock(cow_id):
-    """Only Farmers can lock/unlock milk for commercial distribution."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    """Lock or release a cow's milk for sale: farm administrators and vets only (``milk.release``)."""
+    tenant_id = require_tenant_id()
     data = request.get_json()
     
     if 'is_locked' not in data:
-        return jsonify({"error": "is_locked boolean parameter is required."}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "is_locked boolean parameter is required.", status=400)
         
     is_locked = bool(data.get('is_locked'))
     user_id = get_jwt_identity()
@@ -172,14 +146,12 @@ def toggle_farmer_hardlock(cow_id):
 @jwt_required()
 @role_required(Role.VET, Role.FARMER)
 def log_vet_visit_workflow():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     vet_id = get_jwt_identity()
     data = _normalize_vet_visit_payload(tenant_id, request.get_json() or {})
     if data.get('_cow_lookup_failed'):
-        return jsonify({'error': 'Cow not found in tenant registry. Use cow_id or a valid cow tag.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Cow not found in tenant registry. Use cow_id or a valid cow tag.', status=404)
     return VetVisitService.log_visit(tenant_id, vet_id, data)
 
 
@@ -187,9 +159,7 @@ def log_vet_visit_workflow():
 @jwt_required()
 @role_required(Role.VET, Role.FARMER)
 def list_vet_visits_workflow():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     return VetVisitService.list_visits(tenant_id)
 
@@ -198,9 +168,7 @@ def list_vet_visits_workflow():
 @jwt_required()
 @role_required(Role.VET, Role.FARMER)
 def schedule_vet_follow_up(visit_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     return VetVisitService.schedule_follow_up(tenant_id, visit_id, data)
@@ -210,9 +178,7 @@ def schedule_vet_follow_up(visit_id):
 @jwt_required()
 @role_required(Role.VET, Role.FARMER)
 def complete_vet_follow_up(visit_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     return VetVisitService.complete_follow_up(tenant_id, visit_id, data)
@@ -222,9 +188,7 @@ def complete_vet_follow_up(visit_id):
 @jwt_required()
 @role_required(Role.VET, Role.FARMER)
 def list_pending_vet_follow_ups():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     return VetVisitService.list_pending_follow_ups(tenant_id)
 
@@ -243,13 +207,11 @@ def medical_records_alias():
 @jwt_required()
 @role_required(Role.VET, Role.FARMER)
 def medical_record_alias_update(visit_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = _normalize_vet_visit_payload(tenant_id, request.get_json() or {})
     if data.get('_cow_lookup_failed'):
-        return jsonify({'error': 'Cow not found in tenant registry. Use cow_id or a valid cow tag.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Cow not found in tenant registry. Use cow_id or a valid cow tag.', status=404)
 
     return VetVisitService.update_visit(tenant_id, visit_id, data)
 
@@ -258,11 +220,9 @@ def medical_record_alias_update(visit_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
 def safety_dashboard():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
-    page, per_page = _pagination_params()
+    page, per_page = page_params()
     return jsonify(MilkSafetyBoardService.board(
         tenant_id,
         page=page,
@@ -274,12 +234,10 @@ def safety_dashboard():
 
 @safety_bp.route('/api/safety/holds', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
+@requires(MILK_HOLD_RECORD)
 def place_milk_hold():
     """Anyone who can see the board may put milk on hold; releasing it stays with the farmer."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     cow = MilkHoldService.place(
         tenant_id, request.get_json(silent=True) or {}, actor_id=int(get_jwt_identity()), ip_address=request.remote_addr,
     )
@@ -288,11 +246,9 @@ def place_milk_hold():
 
 @safety_bp.route('/api/safety/milk-tests', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
+@requires(MILK_TEST_RECORD)
 def record_milk_test():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     test, cow, placed_on_hold = MilkTestService.record(
         tenant_id, request.get_json(silent=True) or {}, actor_id=int(get_jwt_identity()), ip_address=request.remote_addr,
     )
@@ -307,9 +263,7 @@ def record_milk_test():
 @jwt_required()
 @role_required(Role.FARMER, Role.VET, Role.FARM_HAND)
 def list_milk_tests(cow_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     return jsonify({'items': [MilkTestSerializer.serialize(test) for test in MilkTestService.list_for_cow(tenant_id, cow_id)]}), 200
 
 

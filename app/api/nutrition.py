@@ -1,7 +1,7 @@
 from __future__ import annotations
 import math
 from flask import Blueprint, current_app, jsonify, request
-from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
+from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.models.user import Role
 from app.services.nutrition_service import NutritionService
@@ -14,14 +14,15 @@ from app.services.batch_sizing_service import DEFAULT_DAYS, BatchSizingService
 from app.services.feed_planning_audit_service import FeedPlanningAuditService
 from app.services.feeding_instruction_service import FeedingInstructionService
 from app.services.ingredient_data_quality_service import IngredientDataQualityService
-from app.utils.decorators import role_required
-from app.utils.jwt_payload import parse_public_int_id
+from app.services.access_policy import UNITS_LIST, UNITS_SAVE
+from app.utils.decorators import role_required, requires
 from app.models.supply import FeedRecipe, RecipeIngredient, Ingredient, FarmMeasurementUnit, InventoryItem
 from app.repositories.supply_repo import InventoryRepository
 from app import db
-from app.utils.error_envelope import register_error_envelope
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
+from app.utils.api_errors import ErrorCode, error_response
+from app.utils.context import require_tenant_id
 
 """
 Nutrition API Contracts
@@ -94,18 +95,6 @@ GET /api/v1/nutrition/analytics/active-batch-roi-trend-weekly?saleable_only=true
 
 nutrition_bp = Blueprint('nutrition', __name__, url_prefix='/api/v1/nutrition')
 nutrition_alias_bp = Blueprint('nutrition_alias', __name__)
-register_error_envelope(nutrition_bp, nutrition_alias_bp)
-
-
-def _get_tenant_id_from_claims():
-    claims = get_jwt()
-    tenant_public_id = claims.get('tenant_id')
-    if not tenant_public_id:
-        return None
-    try:
-        return parse_public_int_id(tenant_public_id, 'tenant_')
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_bool_query(value: str | None, *, default: bool = False) -> bool:
@@ -225,9 +214,7 @@ def _resolve_recipe_type(*, tenant_id: int, ingredient_ids: list[int], feeding_g
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def process_and_save_batch():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     user_id_raw = get_jwt_identity()
     try:
@@ -246,9 +233,7 @@ def process_and_save_batch():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def get_batch_consumption_status(batch_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     return NutritionService.get_batch_consumption_status(tenant_id=tenant_id, batch_id=batch_id)
 
@@ -257,9 +242,7 @@ def get_batch_consumption_status(batch_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def record_batch_consumption_event(batch_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     user_id_raw = get_jwt_identity()
     try:
@@ -283,9 +266,7 @@ def record_batch_consumption_event(batch_id):
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def feed_cost_efficiency():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     saleable_only = _parse_bool_query(request.args.get('saleable_only'), default=False)
     return NutritionService.get_feed_cost_efficiency(tenant_id=tenant_id, saleable_only=saleable_only)
@@ -295,9 +276,7 @@ def feed_cost_efficiency():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def active_batch_roi_trend_weekly():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     saleable_only = _parse_bool_query(request.args.get('saleable_only'), default=False)
     return NutritionService.get_weekly_active_batch_roi_trend(tenant_id=tenant_id, saleable_only=saleable_only)
@@ -307,9 +286,7 @@ def active_batch_roi_trend_weekly():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def feed_cost_by_group():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     return NutritionService.get_feed_cost_by_group(tenant_id=tenant_id)
 
@@ -318,9 +295,7 @@ def feed_cost_by_group():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def nutrition_dashboard():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     active_recipes = FeedRecipe.query.filter_by(tenant_id=tenant_id, is_active=True).count()
     ingredient_count = Ingredient.query.filter_by(tenant_id=tenant_id).count()
     return jsonify({'tenant_id': tenant_id, 'active_recipes': active_recipes, 'ingredient_count': ingredient_count}), 200
@@ -337,9 +312,7 @@ def nutrition_dashboard_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_recipes():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     recipes = FeedRecipe.query.filter_by(tenant_id=tenant_id).order_by(FeedRecipe.id.desc()).all()
     performance = NutritionService.get_recipe_performance(tenant_id=tenant_id)
     return jsonify([
@@ -389,13 +362,11 @@ def list_recipes_alias():
 @jwt_required()
 @role_required(Role.FARMER)
 def create_recipe():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     recipe_name = (data.get('name') or data.get('recipe_name') or '').strip()
     if not recipe_name:
-        return jsonify({'error': 'name is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'name is required.', status=400)
     payload_ingredients = data.get('ingredients', [])
     ingredient_ids = [
         ingredient.get('inventory_item_id')
@@ -411,7 +382,7 @@ def create_recipe():
             requested_recipe_type=data.get('recipe_type'),
         )
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     try:
         recipe_type_for_save = recipe_type
         _validate_recipe_type_membership(tenant_id=tenant_id, recipe_type=recipe_type_for_save, ingredient_ids=ingredient_ids)
@@ -432,11 +403,11 @@ def create_recipe():
             inventory_item_id = ingredient.get('inventory_item_id')
             if inventory_item_id is None:
                 db.session.rollback()
-                return jsonify({'error': 'inventory_item_id is required for each ingredient.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'inventory_item_id is required for each ingredient.', status=400)
             inventory_item = InventoryItem.query.filter_by(id=inventory_item_id, tenant_id=tenant_id).first()
             if not inventory_item:
                 db.session.rollback()
-                return jsonify({'error': f'Inventory item {inventory_item_id} not found for this tenant.'}), 404
+                return error_response(ErrorCode.NOT_FOUND, f'Inventory item {inventory_item_id} not found for this tenant.', status=404)
             db.session.add(RecipeIngredient(tenant_id=tenant_id, recipe_id=recipe.id, inventory_item_id=ingredient['inventory_item_id'], inclusion_percentage=ingredient['inclusion_percentage']))
         db.session.commit()
         FeedPlanningAuditService.recipe_saved(recipe.id, {'name': recipe.recipe_name, 'source': 'create'})
@@ -444,11 +415,12 @@ def create_recipe():
     except ValueError as exc:
         db.session.rollback()
         message = str(exc)
-        status = 404 if message.startswith('Ingredient(s) not found for tenant:') else 400
-        return jsonify({'error': message}), status
+        if message.startswith('Ingredient(s) not found for tenant:'):
+            return error_response(ErrorCode.NOT_FOUND, message, status=404)
+        return error_response(ErrorCode.VALIDATION_ERROR, message, status=400)
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'Recipe already exists for this tenant.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'Recipe already exists for this tenant.', status=409)
 
 
 @nutrition_alias_bp.route('/api/feed/recipes', methods=['POST'])
@@ -462,12 +434,10 @@ def create_recipe_alias():
 @jwt_required()
 @role_required(Role.FARMER)
 def update_recipe(recipe_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     recipe = FeedRecipe.query.filter_by(id=recipe_id, tenant_id=tenant_id).first()
     if not recipe:
-        return jsonify({'error': 'Recipe not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Recipe not found.', status=404)
     data = request.get_json() or {}
     if 'name' in data:
         recipe.recipe_name = (data.get('name') or '').strip() or recipe.recipe_name
@@ -477,7 +447,7 @@ def update_recipe(recipe_id):
         try:
             recipe.feeding_group = _parse_feeding_group(data.get('feeding_group'), default=None)
         except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     if 'recipe_type' in data or 'feeding_group' in data:
         try:
             recipe.recipe_type = FeedingGroupRecipePolicyService.resolve_recipe_type(
@@ -485,13 +455,13 @@ def update_recipe(recipe_id):
                 requested_recipe_type=data.get('recipe_type', recipe.recipe_type),
             )
         except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     if 'is_active' in data:
         recipe.is_active = bool(data.get('is_active'))
     try:
         measurement_settings = _parse_recipe_measurement_settings(data, recipe_type=recipe.recipe_type, current=recipe)
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     for field, value in measurement_settings.items():
         setattr(recipe, field, value)
     FeedPlanningAuditService.stage_recipe_update(recipe)
@@ -521,12 +491,10 @@ def update_recipe_alias(recipe_id):
 @jwt_required()
 @role_required(Role.FARMER)
 def delete_recipe(recipe_id):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     recipe = FeedRecipe.query.filter_by(id=recipe_id, tenant_id=tenant_id).first()
     if not recipe:
-        return jsonify({'code': 'NOT_FOUND', 'error': 'Recipe not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'Recipe not found.', status=404)
     FeedPlanningAuditService.stage_recipe_delete(recipe)
     db.session.delete(recipe)
     db.session.commit()
@@ -556,11 +524,9 @@ def formulate_feed_alias():
 
 @nutrition_bp.route('/units/conversions', methods=['GET'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+@requires(UNITS_LIST)
 def list_units_conversions():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     units = FarmMeasurementUnit.query.filter_by(tenant_id=tenant_id).all()
     return jsonify([
         {'id': unit.id, 'item_id': unit.item_id, 'unit_name': unit.unit_name, 'kg_equivalent': float(unit.kg_equivalent)}
@@ -570,21 +536,19 @@ def list_units_conversions():
 
 @nutrition_alias_bp.route('/api/units/conversions', methods=['GET'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+@requires(UNITS_LIST)
 def list_units_conversions_alias():
     return list_units_conversions()
 
 
 @nutrition_bp.route('/units/conversions', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(UNITS_SAVE)
 def create_unit_conversion():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     data = request.get_json() or {}
     if not data.get('item_id') or not data.get('unit_name') or data.get('kg_equivalent') is None:
-        return jsonify({'error': 'item_id, unit_name, and kg_equivalent are required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'item_id, unit_name, and kg_equivalent are required.', status=400)
     try:
         unit = FarmMeasurementUnit(tenant_id=tenant_id, item_id=data['item_id'], unit_name=data['unit_name'], kg_equivalent=data['kg_equivalent'])
         db.session.add(unit)
@@ -592,12 +556,12 @@ def create_unit_conversion():
         return jsonify({'id': unit.id, 'item_id': unit.item_id, 'unit_name': unit.unit_name, 'kg_equivalent': float(unit.kg_equivalent)}), 201
     except IntegrityError:
         db.session.rollback()
-        return jsonify({'error': 'Unit conversion already exists for this tenant.'}), 409
+        return error_response(ErrorCode.CONFLICT, 'Unit conversion already exists for this tenant.', status=409)
 
 
 @nutrition_alias_bp.route('/api/units/conversions', methods=['POST'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(UNITS_SAVE)
 def create_unit_conversion_alias():
     return create_unit_conversion()
 
@@ -606,9 +570,7 @@ def create_unit_conversion_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def feed_costing():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     rows = db.session.query(func.coalesce(func.sum(FeedRecipe.target_protein_percentage), 0)).filter(FeedRecipe.tenant_id == tenant_id).scalar() or 0
     return jsonify({'tenant_id': tenant_id, 'feed_costing_total': float(rows)}), 200
 
@@ -645,15 +607,13 @@ def set_cow_yield_target(cow_id):
         "warnings": [str]
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     target_liters = data.get('target_liters')
 
     if target_liters is None:
-        return jsonify({'error': 'target_liters is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'target_liters is required.', status=400)
 
     try:
         result = AnimalYieldTargetService.set_yield_target(
@@ -663,11 +623,10 @@ def set_cow_yield_target(cow_id):
         )
         return jsonify(result), 201
     except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
     except Exception:
         current_app.logger.exception('Failed to set yield target.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to set yield target.'}), 500
-
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to set yield target.', status=500)
 
 
 @nutrition_bp.route('/animals/<int:cow_id>/yield-target', methods=['GET'])
@@ -688,9 +647,7 @@ def get_cow_yield_target(cow_id):
         "status": "Active"
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         result = AnimalYieldTargetService.get_cow_target(
@@ -698,12 +655,11 @@ def get_cow_yield_target(cow_id):
             cow_id=cow_id
         )
         if result is None:
-            return jsonify({'error': 'Yield target not found for this cow.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Yield target not found for this cow.', status=404)
         return jsonify(result), 200
     except Exception:
         current_app.logger.exception('Failed to retrieve yield target.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to retrieve yield target.'}), 500
-
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to retrieve yield target.', status=500)
 
 
 @nutrition_bp.route('/herd/yield-targets', methods=['GET'])
@@ -728,9 +684,7 @@ def list_herd_yield_targets():
         ]
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         targets = AnimalYieldTargetService.list_herd_targets(tenant_id=tenant_id)
@@ -740,8 +694,7 @@ def list_herd_yield_targets():
         }), 200
     except Exception:
         current_app.logger.exception('Failed to retrieve herd targets.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to retrieve herd targets.'}), 500
-
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to retrieve herd targets.', status=500)
 
 
 @nutrition_bp.route('/herd/feeding-plan', methods=['GET'])
@@ -776,15 +729,13 @@ def calculate_herd_feeding_plan():
         ]
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     # Parse optional query parameters
     try:
         baseline_herd_meal_kg = float(request.args.get('baseline_herd_meal_kg', 4.0))
     except ValueError:
-        return jsonify({'error': 'baseline_herd_meal_kg must be a valid number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'baseline_herd_meal_kg must be a valid number.', status=400)
 
     milking_frequency_str = request.args.get('milking_frequency')
     milking_frequency = None
@@ -792,9 +743,9 @@ def calculate_herd_feeding_plan():
         try:
             milking_frequency = int(milking_frequency_str)
             if milking_frequency not in (2, 3, 4):
-                return jsonify({'error': 'milking_frequency must be 2, 3, or 4.'}), 400
+                return error_response(ErrorCode.VALIDATION_ERROR, 'milking_frequency must be 2, 3, or 4.', status=400)
         except ValueError:
-            return jsonify({'error': 'milking_frequency must be an integer.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'milking_frequency must be an integer.', status=400)
 
     try:
         plan = AnimalYieldTargetService.calculate_herd_feeding_plan(
@@ -805,10 +756,10 @@ def calculate_herd_feeding_plan():
         )
         return jsonify(plan), 200
     except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
     except Exception:
         current_app.logger.exception('Failed to calculate feeding plan.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to calculate feeding plan.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to calculate feeding plan.', status=500)
 
 
 @nutrition_alias_bp.route('/api/v1/herd/feeding-plan', methods=['GET'])
@@ -816,8 +767,6 @@ def calculate_herd_feeding_plan():
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def calculate_herd_feeding_plan_alias():
     return calculate_herd_feeding_plan()
-
-
 
 
 # ============================================================================
@@ -866,39 +815,37 @@ def formulate_recipe_with_protein_target():
         "adjustment_strategy": str
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     try:
         batch_size_kg = float(data.get('batch_size_kg'))
         target_protein_percent = float(data.get('target_protein_percent'))
     except (TypeError, ValueError):
-        return jsonify({'error': 'batch_size_kg and target_protein_percent must be valid numbers.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'batch_size_kg and target_protein_percent must be valid numbers.', status=400)
     ingredients = _normalize_recipe_ingredients(data.get('ingredients', []))
     recipe_type_raw = data.get('recipe_type')
     feeding_group_raw = data.get('feeding_group')
 
     # Validation
     if not math.isfinite(batch_size_kg) or batch_size_kg <= 0:
-        return jsonify({'error': 'batch_size_kg is required and must be > 0.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'batch_size_kg is required and must be > 0.', status=400)
     if not math.isfinite(target_protein_percent) or target_protein_percent < 0 or target_protein_percent > 100:
-        return jsonify({'error': 'target_protein_percent is required (0-100).'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'target_protein_percent is required (0-100).', status=400)
     if not ingredients or len(ingredients) == 0:
-        return jsonify({'error': 'At least one ingredient is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'At least one ingredient is required.', status=400)
     if any(ing.get('ingredient_id') in (None, '') for ing in ingredients):
-        return jsonify({'error': 'Each ingredient requires ingredient_id (or ingredientId) as a number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires ingredient_id (or ingredientId) as a number.', status=400)
     if any(ing.get('percentage') in (None, '') for ing in ingredients):
-        return jsonify({'error': 'Each ingredient requires percentage as a number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires percentage as a number.', status=400)
     percentages = [ing['percentage'] for ing in ingredients]
     if any(not math.isfinite(percentage) or percentage < 0 or percentage > 100 for percentage in percentages):
-        return jsonify({'error': 'Each ingredient percentage must be a finite number between 0 and 100.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient percentage must be a finite number between 0 and 100.', status=400)
     total_percentage = sum(percentages)
     if total_percentage > 0 and not math.isclose(total_percentage, 100.0, abs_tol=0.01):
-        return jsonify({'error': 'Ingredient percentages must total 100 (or all be zero for automatic seeding).'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Ingredient percentages must total 100 (or all be zero for automatic seeding).', status=400)
     if len({ing['ingredient_id'] for ing in ingredients}) != len(ingredients):
-        return jsonify({'error': 'Each ingredient may only appear once in a formulation.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient may only appear once in a formulation.', status=400)
 
     try:
         feeding_group = _parse_feeding_group(feeding_group_raw, default=None)
@@ -916,7 +863,7 @@ def formulate_recipe_with_protein_target():
         )
         measurement_settings = _parse_recipe_measurement_settings(data, recipe_type=recipe_type)
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
 
     try:
         adjustments = RecipeFormulationService.suggest_ingredient_adjustments(
@@ -964,12 +911,13 @@ def formulate_recipe_with_protein_target():
             payload['hint'] = (
                 f"With selected feeds, achievable protein target range is {minimum:g}% to {maximum:g}%."
             )
-        return jsonify(payload), 422
+        message = payload.pop('error')
+        return error_response(ErrorCode.UNPROCESSABLE, message, status=422, extra=payload)
     except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
     except Exception:
         current_app.logger.exception('Failed to formulate recipe.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to formulate recipe.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to formulate recipe.', status=500)
 
 
 @nutrition_bp.route('/recipes/calculate-nutrition', methods=['POST'])
@@ -996,24 +944,22 @@ def calculate_recipe_nutrition():
         "average_protein_percent": number
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     batch_size_kg = data.get('batch_size_kg')
     ingredients = _normalize_recipe_ingredients(data.get('ingredients', []))
 
     if batch_size_kg is None or batch_size_kg <= 0:
-        return jsonify({'error': 'batch_size_kg is required and must be > 0.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'batch_size_kg is required and must be > 0.', status=400)
     if not ingredients or len(ingredients) == 0:
-        return jsonify({'error': 'At least one ingredient is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'At least one ingredient is required.', status=400)
 
     if any(ing.get('ingredient_id') in (None, '') for ing in ingredients):
-        return jsonify({'error': 'Each ingredient requires ingredient_id (or ingredientId).'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires ingredient_id (or ingredientId).', status=400)
 
     if any(ing.get('percentage') in (None, '') for ing in ingredients):
-        return jsonify({'error': 'Each ingredient requires percentage.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires percentage.', status=400)
 
     try:
         nutrition = RecipeFormulationService.calculate_batch_protein_content(
@@ -1023,10 +969,10 @@ def calculate_recipe_nutrition():
         )
         return jsonify(nutrition), 200
     except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
     except Exception:
         current_app.logger.exception('Failed to calculate nutrition.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to calculate nutrition.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to calculate nutrition.', status=500)
 
 
 @nutrition_bp.route('/recipes/auto-save', methods=['POST'])
@@ -1060,10 +1006,10 @@ def auto_save_recipe():
         "nutrition_summary": {...}
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
+    tenant_id = require_tenant_id()
     user_id = get_jwt_identity()
     if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Missing or invalid tenant in token.', status=400)
 
     data = request.get_json() or {}
     recipe_name = data.get('recipe_name')
@@ -1075,17 +1021,17 @@ def auto_save_recipe():
 
     # Validation
     if not recipe_name or recipe_name.strip() == '':
-        return jsonify({'error': 'recipe_name is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'recipe_name is required.', status=400)
     if batch_size_kg is None or batch_size_kg <= 0:
-        return jsonify({'error': 'batch_size_kg is required and must be > 0.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'batch_size_kg is required and must be > 0.', status=400)
     if target_protein_percent is None or target_protein_percent < 0 or target_protein_percent > 100:
-        return jsonify({'error': 'target_protein_percent is required (0-100).'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'target_protein_percent is required (0-100).', status=400)
     if not adjusted_ingredients or len(adjusted_ingredients) == 0:
-        return jsonify({'error': 'At least one ingredient is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'At least one ingredient is required.', status=400)
     if any(ing.get('ingredient_id') in (None, '') for ing in adjusted_ingredients):
-        return jsonify({'error': 'Each ingredient requires ingredient_id (or ingredientId) as a number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires ingredient_id (or ingredientId) as a number.', status=400)
     if any(ing.get('percentage') in (None, '') for ing in adjusted_ingredients):
-        return jsonify({'error': 'Each ingredient requires percentage as a number.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'Each ingredient requires percentage as a number.', status=400)
 
     try:
         feeding_group = _parse_feeding_group(feeding_group_raw, default=None)
@@ -1103,7 +1049,7 @@ def auto_save_recipe():
         )
         measurement_settings = _parse_recipe_measurement_settings(data, recipe_type=recipe_type)
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
 
     try:
         result = RecipeFormulationService.save_recipe_from_formulation(
@@ -1125,10 +1071,10 @@ def auto_save_recipe():
         })
         return jsonify(result), 201
     except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400)
     except Exception:
         current_app.logger.exception('Failed to save recipe.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to save recipe.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to save recipe.', status=500)
 
 
 @nutrition_bp.route('/feed-formulation/suggested-mix', methods=['GET'])
@@ -1160,9 +1106,7 @@ def get_suggested_feed_mix():
         "message": str
     }
     """
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         from app.services.herd_feeding_plan_service import HerdFeedingPlanService
@@ -1203,34 +1147,30 @@ def get_suggested_feed_mix():
         }), 200
 
     except ValueError as e:
-        return jsonify({'error': str(e), 'message': 'No yield targets found. Please set up yield targets in Milk Lab first.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(e), status=400, extra={'message': 'No yield targets found. Please set up yield targets in Milk Lab first.'})
     except Exception:
         current_app.logger.exception('Failed to get suggested mix.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to get suggested mix.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to get suggested mix.', status=500)
 
 
 @nutrition_bp.route('/feeding-groups/profiles', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_feeding_group_profiles():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         return jsonify(GroupFeedingPlanService.get_profiles(tenant_id=tenant_id)), 200
     except Exception:
         current_app.logger.exception('Failed to fetch feeding group profiles.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to fetch feeding group profiles.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to fetch feeding group profiles.', status=500)
 
 
 @nutrition_bp.route('/feeding-groups/profiles/<string:feeding_group>', methods=['PUT'])
 @jwt_required()
 @role_required(Role.FARMER)
 def upsert_feeding_group_profile(feeding_group):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
     try:
@@ -1244,10 +1184,10 @@ def upsert_feeding_group_profile(feeding_group):
         })
         return jsonify(result), 200
     except ValueError as exc:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception('Failed to save feeding group profile.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to save feeding group profile.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to save feeding group profile.', status=500)
 
 
 @nutrition_bp.route('/batches/suggested-size', methods=['GET'])
@@ -1255,9 +1195,7 @@ def upsert_feeding_group_profile(feeding_group):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def suggested_batch_size():
     """Batch size covering N days of herd demand for a mix type, minus what is still in store."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     try:
         suggestion = BatchSizingService.suggest(
             tenant_id,
@@ -1265,7 +1203,7 @@ def suggested_batch_size():
             days=request.args.get('days', DEFAULT_DAYS),
         )
     except ValueError as exc:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     return jsonify(suggestion), 200
 
 
@@ -1274,9 +1212,7 @@ def suggested_batch_size():
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def todays_feeding_instructions():
     """Cost-free feeding instructions per group, for staff with the 'feeding' page."""
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'code': 'VALIDATION_ERROR', 'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
     return jsonify(FeedingInstructionService.today(tenant_id)), 200
 
 
@@ -1284,35 +1220,31 @@ def todays_feeding_instructions():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def calculate_herd_feeding_plan_by_group():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         plan = GroupFeedingPlanService.calculate_plan_by_group(tenant_id=tenant_id)
         return jsonify(plan), 200
     except Exception:
         current_app.logger.exception('Failed to calculate group feeding plan.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to calculate group feeding plan.'}), 500
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to calculate group feeding plan.', status=500)
 
 
 @nutrition_bp.route('/feed-formulation/suggested-mix/by-group', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def get_suggested_mix_by_group():
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     try:
         feeding_group = _parse_feeding_group(request.args.get('feeding_group'), default=None)
         if feeding_group is None:
-            return jsonify({'error': 'feeding_group is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'feeding_group is required.', status=400)
 
         plan = GroupFeedingPlanService.calculate_plan_by_group(tenant_id=tenant_id)
         group_row = next((row for row in plan['groups'] if row['feeding_group'] == feeding_group), None)
         if group_row is None:
-            return jsonify({'error': f'No planning row found for feeding_group {feeding_group}.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, f'No planning row found for feeding_group {feeding_group}.', status=404)
 
         recipe_type = FeedingGroupRecipePolicyService.resolve_recipe_type(
             feeding_group=feeding_group,
@@ -1349,14 +1281,10 @@ def get_suggested_mix_by_group():
             'message': f'Suggested mix for {feeding_group} cohort.',
         }), 200
     except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)
     except Exception:
         current_app.logger.exception('Failed to get suggested mix by feeding group.')
-        return jsonify({'code': 'INTERNAL_ERROR', 'error': 'Failed to get suggested mix by feeding group.'}), 500
-
-
-
-
+        return error_response(ErrorCode.INTERNAL_ERROR, 'Failed to get suggested mix by feeding group.', status=500)
 
 
 @nutrition_alias_bp.route('/api/v1/recipes/formulate', methods=['POST'])
@@ -1380,7 +1308,6 @@ def auto_save_recipe_alias():
     return auto_save_recipe()
 
 
-
 @nutrition_alias_bp.route('/api/v1/feed-formulation/suggested-mix', methods=['GET'])
 @jwt_required()
 @role_required(Role.FARMER)
@@ -1392,13 +1319,11 @@ def get_suggested_feed_mix_alias():
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_mixer_ingredients(recipe_type):
-    tenant_id = _get_tenant_id_from_claims()
-    if tenant_id is None:
-        return jsonify({'error': 'Missing or invalid tenant in token.'}), 400
+    tenant_id = require_tenant_id()
 
     normalized_recipe_type = FeedMixerPolicyService.normalize_recipe_type(recipe_type, default=None)
     if normalized_recipe_type is None:
-        return jsonify({'error': 'recipe_type must be one of: dairy_meal, main_meal.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'recipe_type must be one of: dairy_meal, main_meal.', status=400)
 
     rows = InventoryRepository.list_by_tenant(tenant_id)
     ingredients = []
@@ -1451,6 +1376,6 @@ def list_mixer_ingredients_query():
         or request.args.get('mixerType')
     )
     if not recipe_type:
-        return jsonify({'error': 'recipe_type (or mixer_type/mixerType) is required.'}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, 'recipe_type (or mixer_type/mixerType) is required.', status=400)
 
     return list_mixer_ingredients(recipe_type)

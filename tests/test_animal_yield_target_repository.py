@@ -3,6 +3,8 @@ Tests for AnimalYieldTargetRepository - data access layer tests.
 """
 
 from datetime import date
+
+import pytest
 from app import db
 from app.models.livestock import Cow, AnimalYieldTarget, CowStatus
 from app.models.tenant import Tenant
@@ -23,7 +25,6 @@ class TestAnimalYieldTargetRepository(BaseTestCase):
             tenant_id=self.tenant.id,
             tag_number='C-001',
             name='Daisy',
-            breed='Holstein',
             date_of_birth=date(2020, 1, 1),
             current_status=CowStatus.LACTATING,
             is_active=True,
@@ -181,11 +182,12 @@ class TestAnimalYieldTargetRepository(BaseTestCase):
         assert retrieved_for_other is None
 
     def test_create_target_with_invalid_cow(self):
-        """Test that creating target with non-existent cow fails."""
-        target = self.repo.create_or_update(
-            tenant_id=self.tenant.id,
-            cow_id=9999,  # Non-existent
-            target_liters=2.5
-        )
-        assert target is None
+        """Creating a target for a cow that does not exist in this tenant is refused, as in
+        YieldTargetRepository.create; the service turns it into a 404."""
+        with pytest.raises(ValueError, match='not found'):
+            self.repo.create_or_update(
+                tenant_id=self.tenant.id,
+                cow_id=9999,  # Non-existent
+                target_liters=2.5
+            )
 

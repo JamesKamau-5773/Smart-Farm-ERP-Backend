@@ -22,6 +22,7 @@ from app.services.social_login_service import (
     SocialLoginService,
 )
 from app.utils.auth_errors import AuthError
+from app.utils.person_name import person_name
 from app.utils.current_user import require_current_user
 
 auth_google_bp = Blueprint('auth_google', __name__)
@@ -133,7 +134,7 @@ def google_pending_signup():
         # cross-site cookie; readable only by allowed CORS origins.
         'signup_token': ticket,
         'email': identity.email,
-        'name': identity.name,
+        'name': person_name(identity.name),
         'expires_in_seconds': SignupTicketCodec.remaining_seconds(ticket),
     }), 200
 

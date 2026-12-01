@@ -1,11 +1,13 @@
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import patch
 
 from app import db
-from app.models.finance import Delivery, SalesLedger
-from app.models.supply import MilkLog
+from app.models.finance import SalesLedger
+from app.utils.clock import farm_today
 from tests.base import BaseTestCase
+from tests.factories import make_buyer, make_customer, make_delivery, make_milk_log
 
 
 class DashboardAPITestCase(BaseTestCase):
@@ -13,52 +15,30 @@ class DashboardAPITestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.auth_headers = self.get_auth_headers()
+        self.cow = self.create_cow()
 
     def _setup_dashboard_data(self):
-        """Helper to create a consistent set of data for dashboard tests."""
-        today = datetime.now(timezone.utc).date()
+        """A consistent set of data for dashboard tests, all on the farm's current day."""
+        today = farm_today()
+        now = datetime.now(timezone.utc)
+        buyer = make_buyer(tenant=self.tenant)
+        customer = make_customer(tenant=self.tenant)
 
-        # 1. Setup Data
         # Production: 50L total, 45L saleable
-        db.session.add(MilkLog(
-            tenant_id=self.tenant.id,
-            cow_id=self.cow.id,
-            amount_liters=25,
-            is_saleable=True,
-            timestamp=datetime.now(timezone.utc)
-        ))
-        db.session.add(MilkLog(
-            tenant_id=self.tenant.id,
-            cow_id=self.cow.id,
-            amount_liters=20,
-            is_saleable=True,
-            timestamp=datetime.now(timezone.utc)
-        ))
-        db.session.add(MilkLog(
-            tenant_id=self.tenant.id,
-            cow_id=self.cow.id,
-            amount_liters=5,
-            is_saleable=False,  # Not for sale
-            timestamp=datetime.now(timezone.utc)
-        ))
+        for liters, saleable in ((25, True), (20, True), (5, False)):
+            make_milk_log(tenant=self.tenant, cow_id=self.cow.id, amount_liters=liters,
+                          recorded_by=self.auth_user.id, is_saleable=saleable, timestamp=now)
 
         # Sales: 10L to buyer, 15.5L to customer = 25.5L total sold
         db.session.add(SalesLedger(
             tenant_id=self.tenant.id,
-            buyer_id=self.buyer.id,
+            buyer_id=buyer.id,
             date=today,
             liters_sold=10,
             price_per_liter=50,
             total_amount=500
         ))
-        db.session.add(Delivery(
-            tenant_id=self.tenant.id,
-            customer_id=self.customer.id,
-            date=today,
-            billable_liters=15.5,
-            price_per_liter=60,
-            total_price=930
-        ))
+        make_delivery(tenant=self.tenant, customer=customer, day=today, liters=15.5, price_per_liter=60)
         db.session.commit()
 
     @patch('app.api.dashboard.FinanceService.get_daily_financial_summary')
@@ -68,12 +48,13 @@ class DashboardAPITestCase(BaseTestCase):
         and calculates its own operational metrics.
         """
         # 1. Mock the FinanceService to provide controlled financial data
+        # Decimals, as the real FinanceService returns.
         mock_get_summary.return_value = {
-            'revenue_total_kes': 1234.56,
-            'feed_cost_total_kes': 500.0,
-            'net_margin_kes': 734.56,
-            'other_expenses_kes': 0.0,
-            'total_costs_kes': 500.0
+            'revenue_total_kes': Decimal('1234.56'),
+            'feed_cost_total_kes': Decimal('500.00'),
+            'net_margin_kes': Decimal('734.56'),
+            'other_expenses_kes': Decimal('0'),
+            'total_costs_kes': Decimal('500.00'),
         }
 
         # 2. Setup the operational data (milk logs, sales, etc.)

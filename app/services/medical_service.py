@@ -5,6 +5,7 @@ from app.services.audit_service import record_audit
 from app.services.milk_hold_service import MilkHoldService
 from app.services.milk_withdrawal_service import MilkWithdrawalService
 from flask import jsonify
+from app.utils.api_errors import ErrorCode, error_response
 
 class MedicalService:
     @staticmethod
@@ -15,7 +16,7 @@ class MedicalService:
         # 1. Validate Livestock Exists
         livestock = CowRepository.get_by_id(livestock_id, tenant_id=tenant_id)
         if not livestock:
-            return jsonify({"error": "Cow not found in registry."}), 404
+            return error_response(ErrorCode.NOT_FOUND, "Cow not found in registry.", status=404)
 
         # 2. Extract Data
         diagnosis = data.get('diagnosis')
@@ -24,7 +25,7 @@ class MedicalService:
         remarks = data.get('remarks')
 
         if not diagnosis:
-            return jsonify({"error": "Diagnosis is required for clinical logs."}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "Diagnosis is required for clinical logs.", status=400)
 
         # 3. Save Record
         record = MedicalRepository.create_record(tenant_id, livestock_id, vet_id, diagnosis, medication, withdrawal_days, remarks)
@@ -73,7 +74,7 @@ class MedicalService:
         livestock_id = cow_id
         livestock = CowRepository.get_by_id(livestock_id, tenant_id=tenant_id)
         if not livestock:
-            return jsonify({"error": "Cow not found in registry."}), 404
+            return error_response(ErrorCode.NOT_FOUND, "Cow not found in registry.", status=404)
 
         if not is_locked:
             MilkWithdrawalService.check_release(livestock, tenant_id, override_reason)

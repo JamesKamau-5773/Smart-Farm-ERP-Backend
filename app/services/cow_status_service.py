@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import date
 from typing import TYPE_CHECKING
 from dateutil.relativedelta import relativedelta
 
 from app.models.livestock import CowStatus, LactationCycle
+from app.utils.clock import farm_today
 if TYPE_CHECKING:
     from app.models.livestock import Cow
 from app.repositories.breeding_repo import BreedingLogRepository
@@ -51,7 +51,7 @@ class CowStatusService:
             # Has calved before. Is she currently milking or dry? LactationCycle has no end date:
             # a cycle ends when it is closed (is_active False) or its drying-off date has passed.
             dried_off = latest_cycle.is_active is False or (
-                latest_cycle.drying_date is not None and latest_cycle.drying_date <= date.today()
+                latest_cycle.drying_date is not None and latest_cycle.drying_date <= farm_today()
             )
             return CowStatus.DRY if dried_off else CowStatus.LACTATING
 
@@ -59,14 +59,14 @@ class CowStatusService:
         if not cow.date_of_birth:
             return CowStatus.HEIFER  # Default for unknown age
 
-        age = relativedelta(date.today(), cow.date_of_birth)
+        age = relativedelta(farm_today(), cow.date_of_birth)
         # Industry standard: calf until ~1 year, then heifer until first calving.
         return CowStatus.CALF if age.years < 1 else CowStatus.HEIFER
 
     @staticmethod
     def compute_pregnancy_status(cow, tenant_id: int) -> str:
         # A calf cannot be pregnant. Determine if it's a calf by age.
-        age = relativedelta(date.today(), cow.date_of_birth) if cow.date_of_birth else None
+        age = relativedelta(farm_today(), cow.date_of_birth) if cow.date_of_birth else None
         if age and age.years < 1:
             return CowStatusService.NOT_APPLICABLE
 
@@ -103,7 +103,7 @@ class CowStatusService:
         )
         if calving_date is None:
             return None
-        return max((date.today() - calving_date).days, 0)
+        return max((farm_today() - calving_date).days, 0)
 
     @staticmethod
     def compute_days_open(cow, tenant_id: int) -> int | None:
@@ -125,9 +125,9 @@ class CowStatusService:
 
         latest_log = BreedingLogRepository.get_most_recent_for_cow(cow.id, tenant_id)
         if latest_log is None or latest_log.insemination_date is None:
-            return max((date.today() - latest_cycle.actual_calving_date).days, 0)
+            return max((farm_today() - latest_cycle.actual_calving_date).days, 0)
 
-        return max((date.today() - latest_cycle.actual_calving_date).days, 0)
+        return max((farm_today() - latest_cycle.actual_calving_date).days, 0)
 
     @staticmethod
     def compute_status_fields(cow, tenant_id: int) -> dict:

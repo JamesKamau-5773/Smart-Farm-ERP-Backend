@@ -21,7 +21,7 @@ from app.models.supply import InventoryBatch, InventoryItem, InventoryTransactio
 from app.repositories.supply_repo import InventoryRepository
 from app.services.inventory_audit_service import InventoryAuditService
 from app.services.inventory_ledger_service import InventoryLedgerService
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 
 # Reasons a user can give for stock lost before it was fed.
 LOSS_REASONS = frozenset({'SPOILAGE', 'SPILL', 'EXPIRED', 'DAMAGE', 'SHRINKAGE'})
