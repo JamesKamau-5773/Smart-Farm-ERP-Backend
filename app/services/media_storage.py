@@ -44,6 +44,19 @@ def uses_cloudinary() -> bool:
     return current_app.config.get('MEDIA_STORAGE') == 'cloudinary'
 
 
+def _refuse_local_storage_in_production() -> None:
+    """Production keeps files on Cloudinary only: Render's disk is wiped on every deploy, so a
+    local save would look successful and then vanish."""
+    if current_app.config.get('APP_ENV') == 'production':
+        from app.utils.api_errors import ApiError, ErrorCode
+
+        raise ApiError(
+            ErrorCode.STORAGE_NOT_CONFIGURED,
+            'Uploads are not available: file storage is not configured on this server.',
+            503,
+        )
+
+
 def _cloudinary():
     """The configured SDK. Credentials come from CLOUDINARY_URL, never from code."""
     import cloudinary
@@ -148,6 +161,7 @@ class MediaStorage:
         """Saves a file anyone with the link may see; returns the link to store."""
         if uses_cloudinary():
             return _upload(source, folder=folder, name=name, delivery_type='upload')['secure_url']
+        _refuse_local_storage_in_production()
         relative = f'{folder.strip("/")}/{name}{extension}'
         _save_local(source, os.path.join(current_app.config['UPLOAD_ROOT'], relative))
         return f'/uploads/{relative}'
@@ -179,6 +193,7 @@ class MediaStorage:
             result = _upload(source, folder=f'private/{folder}', name=name, delivery_type='authenticated')
             file_format = result.get('format') or extension.lstrip('.')
             return f"{CLOUDINARY_KEY_PREFIX}{result['resource_type']}/{file_format}/{result['public_id']}"
+        _refuse_local_storage_in_production()
         relative = os.path.join(folder, f'{name}{extension}')
         if isinstance(source, (str, os.PathLike)):
             _save_local(source, os.path.join(PrivateFileStorage._root(), relative))

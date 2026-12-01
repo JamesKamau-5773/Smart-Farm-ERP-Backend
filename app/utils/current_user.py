@@ -12,3 +12,14 @@ def require_current_user() -> User:
     if not user:
         raise AuthError('UNAUTHENTICATED', 'User not found.', 401)
     return user
+
+
+def live_user():
+    """The signed-in user read live from the database, or None (roles never come from claims)."""
+    from app import db
+
+    user_id = get_jwt_identity()
+    try:
+        return db.session.get(User, int(user_id)) if user_id is not None else None
+    except (TypeError, ValueError):
+        return None

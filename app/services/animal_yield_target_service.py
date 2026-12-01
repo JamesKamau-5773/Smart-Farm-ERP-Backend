@@ -65,7 +65,7 @@ class AnimalYieldTargetService:
         )
 
         # Set is_active based on cow status and update in database
-        target.is_active = cow.current_status == CowStatus.LACTATING
+        target.apply_cow_status(cow.current_status)
         
         from app import db
         db.session.merge(target)  # Re-attach to session after repository's commit

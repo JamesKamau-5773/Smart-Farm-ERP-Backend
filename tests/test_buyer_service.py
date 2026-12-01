@@ -13,6 +13,11 @@ from tests.base import BaseTestCase
 class TestBuyerService(BaseTestCase):
     """Test suite for the BuyerService."""
 
+    def setUp(self):
+        super().setUp()
+        # The farm user who records payments (Transaction.recorded_by).
+        self.user = self.create_user(username='farmer', password='password', role='FARMER')
+
     def test_create_buyer_success(self):
         """Test successful creation of a buyer."""
         buyer = BuyerService.create_buyer(

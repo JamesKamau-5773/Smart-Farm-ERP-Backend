@@ -10,6 +10,9 @@ from decimal import Decimal
 from app.models.hr import EMPLOYEE_STATUTORY_FIELDS, EMPLOYER_STATUTORY_FIELDS, STATUTORY_FIELDS, EmployeeLoanMovement, PayrollRun
 from app.repositories.hr_repo import PayrollRepository
 from app.services.employee_status_policy import EmployeeStatusPolicy
+from app.utils.numbers import to_decimal
+from app.utils.person_name import person_name
+from app.utils.user_display import name_for_employee
 
 def _camel(name: str) -> str:
     head, *rest = name.split('_')
@@ -31,9 +34,6 @@ def _float(value):
     return float(value) if isinstance(value, Decimal) else value
 
 
-def _decimal(value) -> Decimal:
-    return value if isinstance(value, Decimal) else Decimal(str(value or 0))
-
 
 def _iso(value):
     return value.isoformat() if value else None
@@ -49,7 +49,9 @@ class EmployeeSerializer:
         user = employee.user
         return {
             'id': employee.id,
-            'name': employee.full_name,
+            # `name` is for showing (None without a real name); `full_name` is the stored value
+            # the staff form edits.
+            'name': name_for_employee(employee),
             'full_name': employee.full_name,
             'role': employee.role,
             'status': EmployeeStatusPolicy.current_status(employee),
@@ -105,7 +107,7 @@ class PayrollRecordSerializer:
             'notes': payroll.notes,
             **_fields(
                 staff_id=payroll.staff_id,
-                staff_name=payroll.employee.full_name if payroll.employee else None,
+                staff_name=name_for_employee(payroll.employee),
                 payroll_year=payroll.payroll_year,
                 payroll_month=payroll.payroll_month,
                 base_salary=_float(payroll.base_salary),
@@ -122,11 +124,11 @@ class PayrollRunSerializer:
         line_items = line_items if line_items is not None else PayrollRepository.get_run_line_items(run_id=run.id)
 
         def total(field):
-            return sum((_decimal(getattr(item, field)) for item in line_items), Decimal('0'))
+            return sum((to_decimal(getattr(item, field)) for item in line_items), Decimal('0'))
 
         statutory = {field: total(field) for field in STATUTORY_FIELDS}
         leave, overdue, advance = total('leave_deduction'), total('overdue_penalty_deduction'), total('advance_deduction')
-        gross, net, deductions = _decimal(run.total_gross_pay), _decimal(run.total_net_pay), _decimal(run.total_deductions)
+        gross, net, deductions = to_decimal(run.total_gross_pay), to_decimal(run.total_net_pay), to_decimal(run.total_deductions)
         staff_count = len(line_items)
 
         response = {
@@ -173,7 +175,7 @@ class PayrollRunSerializer:
             'status': item.status,
             **_fields(
                 staff_id=item.staff_id,
-                staff_name=item.staff_name,
+                staff_name=person_name(item.staff_name),
                 base_salary=_float(item.base_salary),
                 approved_leave_days=item.approved_leave_days,
                 overdue_penalty_days=item.overdue_penalty_days,
@@ -191,8 +193,8 @@ class PayrollRunSerializer:
                 actual_return_date=_iso(item.actual_return_date),
                 days_paid=item.days_paid,
                 statutory_rates_version=item.statutory_rates_version,
-                total_statutory_deductions=float(sum(_decimal(getattr(item, field)) for field in EMPLOYEE_STATUTORY_FIELDS)),
-                **{field: _float(_decimal(getattr(item, field))) for field in STATUTORY_FIELDS},
+                total_statutory_deductions=float(sum(to_decimal(getattr(item, field)) for field in EMPLOYEE_STATUTORY_FIELDS)),
+                **{field: _float(to_decimal(getattr(item, field))) for field in STATUTORY_FIELDS},
             ),
         }
 

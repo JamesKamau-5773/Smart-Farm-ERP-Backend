@@ -52,8 +52,8 @@ class DemoDenial:
     code: str
     message: str
 
-    def body(self) -> dict:
-        return {'code': self.code, 'error': self.message, 'demo': True}
+    # Kept top-level for the frontend's demo banner.
+    extra = {'demo': True}
 
 
 READ_ONLY = DemoDenial(

@@ -12,13 +12,18 @@ from app import db
 from app.models.farm import Farm
 from app.models.tenant import Tenant
 from app.models.user import Role, User
+from app.services.audit_service import record_audit
 from app.services.auth_service import AuthService
 from app.services.account_invitation_service import AccountInvitationService
+from app.services.access_policy import require_assignable_role
 from app.services.page_access import normalize_page_access
-from app.utils.jwt_payload import normalize_tenant_type, public_tenant_id
+from app.utils.jwt_payload import cooperative_name, normalize_tenant_type, public_cooperative_id, public_farm_id, public_tenant_id
 from app.utils.phone import phone_identifier, phone_username
 from app.utils.auth_errors import WeakPasswordError
 from app.utils.password_policy import PasswordPolicy
+from app.utils.person_name import name_field, require_person_name
+from app.utils.user_display import name_for_user
+from app.utils.api_errors import ApiError, ErrorCode, error_response
 
 
 class CooperativeService:
@@ -38,9 +43,9 @@ class CooperativeService:
     @staticmethod
     def _serialize_cooperative(tenant: Tenant) -> dict:
         return {
-            'cooperative_id': public_tenant_id(tenant.id),
+            'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type),
             'tenant_id': public_tenant_id(tenant.id),
-            'cooperative_name': tenant.name,
+            'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type),
             'tenant_name': tenant.name,
             'tenant_type': normalize_tenant_type(getattr(tenant, 'tenant_type', None)),
             'region': getattr(tenant, 'region', None),
@@ -60,7 +65,7 @@ class CooperativeService:
         return ''
 
     @staticmethod
-    def create_cooperative(data: dict):
+    def create_cooperative(data: dict, *, actor_id: int | None = None, ip_address: str | None = None):
         cooperative_name = (data.get('name') or data.get('cooperative_name') or '').strip()
         region = (data.get('region') or '').strip() or None
         registration_number = (data.get('registration_number') or data.get('registrationNumber') or '').strip() or None
@@ -71,15 +76,17 @@ class CooperativeService:
         admin_email = (data.get('admin_email') or data.get('adminEmail') or '').strip() or None
 
         if not cooperative_name:
-            return jsonify({'error': 'name is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'name is required.', status=400)
         if not region:
-            return jsonify({'error': 'region is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'region is required.', status=400)
         if not registration_number:
-            return jsonify({'error': 'registration_number is required.'}), 400
-        if not admin_name:
-            return jsonify({'error': 'admin_name is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'registration_number is required.', status=400)
+        try:
+            admin_name = require_person_name(admin_name, 'admin_name')
+        except ApiError as error:
+            return error.to_response()
         if not admin_username:
-            return jsonify({'error': 'admin_username or admin_phone_number is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'admin_username or admin_phone_number is required.', status=400)
         violations = PasswordPolicy.violations(admin_password, personal_values=[admin_username, admin_phone, admin_email])
         if violations:
             return WeakPasswordError(violations).to_response()
@@ -110,32 +117,35 @@ class CooperativeService:
             )
             admin_user.set_password(admin_password)
             db.session.add(admin_user)
+            db.session.flush()
+            # The trial is granted when the admin (the owner) verifies their phone.
+            record_audit(
+                user_id=actor_id, action='COOPERATIVE_CREATED', entity_type='Tenant', entity_id=tenant.id,
+                old_value=None,
+                new_value={'name': tenant.name, 'region': tenant.region, 'admin_user_id': admin_user.id},
+                ip_address=ip_address,
+            )
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'Could not create cooperative due to duplicate fields.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Could not create cooperative due to duplicate fields.', status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Registration failed.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Registration failed.', status=500)
 
-        access_token, payload = AuthService._issue_token_and_payload(
-            user=admin_user,
-            tenant=tenant,
-            farms=[farm],
-            active_farm=farm,
-        )
-
+        # No session for the new admin is issued here: the platform admin creating the
+        # cooperative must not receive a token that acts as someone else. The cooperative
+        # admin signs in with the credentials they were given.
         return jsonify({
             'message': 'Cooperative created successfully.',
             **CooperativeService._serialize_cooperative(tenant),
+            'farm': {'id': public_farm_id(farm.id), 'name': farm.name},
             'admin': {
                 'id': admin_user.id,
-                'name': admin_user.name,
+                'name': name_for_user(admin_user),
                 'username': admin_user.username,
                 'role': admin_user.role,
             },
-            'access_token': access_token,
-            **payload,
         }), 201
 
     @staticmethod
@@ -143,28 +153,25 @@ class CooperativeService:
         try:
             cooperative_pk = int(str(cooperative_id).replace('tenant_', '').strip())
         except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid cooperative id.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid cooperative id.', status=400)
 
         tenant = db.session.get(Tenant, cooperative_pk)
         if not tenant:
-            return jsonify({'error': 'Tenant not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Tenant not found.', status=404)
 
-        full_name = (data.get('full_name') or data.get('name') or '').strip()
+        raw_name, name_key = name_field(data, 'full_name', 'name')
         phone_number = AuthService._normalize_phone_number(data.get('phone_number') or data.get('phoneNumber'))
         email = (data.get('email') or '').strip() or None
-        role = (data.get('role') or Role.FARMER).strip().upper() or Role.FARMER
         try:
+            role = require_assignable_role(data.get('role'), CooperativeService._allowed_roles(assignable_roles))
             page_access = normalize_page_access(data.get('page_access'), role)
+            full_name = require_person_name(raw_name, name_key)
+        except ApiError as error:
+            return error.to_response()
         except ValueError as error:
-            return jsonify({'error': str(error)}), 400
-
-        if not full_name:
-            return jsonify({'error': 'full_name is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
         if not phone_number:
-            return jsonify({'error': 'phone_number is required and must be a valid phone number.'}), 400
-        allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
-        if role not in allowed_roles:
-            return jsonify({'error': 'role is not assignable to a tenant member.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'phone_number is required and must be a valid phone number.', status=400)
 
         username = CooperativeService._normalize_username(data, phone_number, full_name)
 
@@ -194,10 +201,10 @@ class CooperativeService:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return jsonify({'error': 'Could not create member due to duplicate fields.'}), 409
+            return error_response(ErrorCode.CONFLICT, 'Could not create member due to duplicate fields.', status=409)
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Could not create member invite.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Could not create member invite.', status=500)
 
         invite_url = AccountInvitationService._invite_url(invite_token)
 
@@ -205,7 +212,7 @@ class CooperativeService:
             'message': 'Member invite created successfully.',
             'member': {
                 'id': member.id,
-                'name': member.name,
+                'name': name_for_user(member),
                 'username': member.username,
                 'role': member.role,
                 'is_active': member.is_active,
@@ -213,25 +220,49 @@ class CooperativeService:
             },
             'invite_token': invite_token,
             'invite_url': invite_url,
-            'cooperative_id': public_tenant_id(tenant.id),
-            'cooperative_name': tenant.name,
+            'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type),
+            'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type),
         }), 201
 
     @staticmethod
-    def import_members_from_csv(cooperative_id: str, file_storage, assignable_roles=None):
+    def _allowed_roles(assignable_roles):
+        """The roles a request may assign: exactly ``assignable_roles``; None (platform admin
+        routes only) means every tenant member role."""
+        return set(Role.assignable_tenant_member_roles() if assignable_roles is None else assignable_roles)
+
+    @staticmethod
+    def _row_error(row_number: int, code: str, message: str, fields=None) -> dict:
+        """One CSV row the import refused: ``{row, code, error, fields?}`` (codes as in errors.md)."""
+        entry = {'row': row_number, 'code': code, 'error': message}
+        if fields:
+            entry['fields'] = fields
+        return entry
+
+    @staticmethod
+    def import_members_from_csv(cooperative_id: str, file_storage, assignable_roles=None, *,
+                                default_role=None, actor_id=None):
+        """Members from a CSV. A row's role is its ``role`` column, else ``default_role``; there is
+        no other default. Every role, given or default, must be one the inviter may assign: a bad
+        ``default_role`` refuses the whole request, a bad or missing row role refuses that row."""
         try:
             cooperative_pk = int(str(cooperative_id).replace('tenant_', '').strip())
         except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid cooperative id.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'Invalid cooperative id.', status=400)
 
         tenant = db.session.get(Tenant, cooperative_pk)
         if not tenant:
-            return jsonify({'error': 'Tenant not found.'}), 404
+            return error_response(ErrorCode.NOT_FOUND, 'Tenant not found.', status=404)
 
-        allowed_roles = set(assignable_roles or Role.assignable_tenant_member_roles())
+        allowed_roles = CooperativeService._allowed_roles(assignable_roles)
+        default_role = (default_role or '').strip() or None
+        if default_role is not None:
+            try:
+                default_role = require_assignable_role(default_role, allowed_roles, 'default_role')
+            except ApiError as error:
+                return error.to_response()
 
         if not file_storage:
-            return jsonify({'error': 'CSV file is required.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'CSV file is required.', status=400)
 
         raw_bytes = file_storage.read()
         if isinstance(raw_bytes, bytes):
@@ -241,10 +272,11 @@ class CooperativeService:
 
         csv_reader = csv.DictReader(io.StringIO(raw_text))
         if not csv_reader.fieldnames:
-            return jsonify({'error': 'CSV file must include a header row.'}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, 'CSV file must include a header row.', status=400)
 
         created_members = []
         errors = []
+        row_error = CooperativeService._row_error
 
         for row_number, row in enumerate(csv_reader, start=2):
             if not any(str(value).strip() for value in row.values() if value is not None):
@@ -254,18 +286,29 @@ class CooperativeService:
             phone_number = CooperativeService._csv_value(row, 'phone_number', 'phone', 'phoneNumber')
             email = CooperativeService._csv_value(row, 'email') or None
             farm_location = CooperativeService._csv_value(row, 'farm_location', 'farmLocation', 'location') or None
-            role = (CooperativeService._csv_value(row, 'role') or Role.FARMER).upper()
+            row_role = CooperativeService._csv_value(row, 'role') or default_role
             normalized_phone = AuthService._normalize_phone_number(phone_number)
             username = CooperativeService._normalize_username(row, normalized_phone, full_name)
 
             if not full_name or not phone_number:
-                errors.append({'row': row_number, 'error': 'full_name and phone_number are required.'})
+                missing = {key: 'required' for key, value in (('full_name', full_name), ('phone_number', phone_number))
+                           if not value}
+                errors.append(row_error(row_number, ErrorCode.VALIDATION_ERROR,
+                                        'full_name and phone_number are required.', missing))
+                continue
+            try:
+                full_name = require_person_name(full_name, 'full_name')
+            except ApiError as error:
+                errors.append(row_error(row_number, error.code, error.message, error.extra.get('fields')))
                 continue
             if not normalized_phone:
-                errors.append({'row': row_number, 'error': 'phone_number must be a valid phone number.'})
+                errors.append(row_error(row_number, ErrorCode.VALIDATION_ERROR, 'phone_number must be a valid phone number.',
+                                        {'phone_number': 'invalid'}))
                 continue
-            if role not in allowed_roles:
-                errors.append({'row': row_number, 'error': 'role is not assignable to a tenant member.'})
+            try:
+                role = require_assignable_role(row_role, allowed_roles)
+            except ApiError as error:
+                errors.append(row_error(row_number, error.code, error.message, error.extra.get('fields')))
                 continue
 
             try:
@@ -297,7 +340,7 @@ class CooperativeService:
 
                     created_members.append({
                         'id': member.id,
-                        'name': member.name,
+                        'name': name_for_user(member),
                         'username': member.username,
                         'phone_number': normalized_phone,
                         'farm_location': farm_location,
@@ -307,21 +350,28 @@ class CooperativeService:
                         'invite_url': invite_url,
                     })
             except IntegrityError:
-                errors.append({'row': row_number, 'error': 'Could not create member due to duplicate fields.'})
+                errors.append(row_error(row_number, ErrorCode.CONFLICT, 'Could not create member due to duplicate fields.'))
             except Exception:
-                errors.append({'row': row_number, 'error': 'Could not create member from CSV row.'})
+                errors.append(row_error(row_number, ErrorCode.INTERNAL_ERROR, 'Could not create member from CSV row.'))
 
         try:
+            if created_members:
+                # Which members a CSV import created, and by whom: ids only, no personal data.
+                record_audit(
+                    user_id=actor_id, action='MEMBERS_IMPORTED', entity_type='Tenant', entity_id=tenant.id,
+                    old_value=None, new_value={'member_ids': [member['id'] for member in created_members]},
+                    ip_address=None,
+                )
             db.session.commit()
         except Exception:
             db.session.rollback()
-            return jsonify({'error': 'Could not import members.'}), 500
+            return error_response(ErrorCode.INTERNAL_ERROR, 'Could not import members.', status=500)
 
         status_code = 201 if not errors else 207
         return jsonify({
             'message': 'CSV member import completed.',
-            'cooperative_id': public_tenant_id(tenant.id),
-            'cooperative_name': tenant.name,
+            'cooperative_id': public_cooperative_id(tenant.id, tenant.tenant_type),
+            'cooperative_name': cooperative_name(tenant.name, tenant.tenant_type),
             'created_count': len(created_members),
             'error_count': len(errors),
             'members': created_members,

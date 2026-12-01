@@ -4,7 +4,7 @@ from typing import Optional
 from datetime import datetime, timezone, timedelta
 
 from app import db
-from app.utils.farm_time import farm_timestamp_for, to_farm_date
+from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog, MilkDropAlert
 from app.services.inventory_costing_service import InventoryCostingService
 from sqlalchemy import func
@@ -170,7 +170,7 @@ class InventoryRepository:
             logged_by=logged_by,
             notes=notes,
             reason_code=reason_code,
-            transaction_date=datetime.now(timezone.utc)
+            transaction_date=utc_now()
         )
         db.session.add(transaction)
         if commit:
@@ -194,7 +194,7 @@ class MilkRepository:
         if days <= 0:
             return 0.0
 
-        reference = as_of or datetime.now(timezone.utc)
+        reference = as_of or utc_now()
         start_date = reference - timedelta(days=days)
 
         query = db.session.query(func.avg(MilkLog.amount_liters)).filter(
@@ -241,7 +241,7 @@ class MilkRepository:
         milker_employee_id: Optional[int] = None,
     ) -> MilkLog:
         """Creates a new milk log entry and sets its initial status."""
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         # Preserve the farm's current time-of-day but honor an explicitly submitted milking date.
         timestamp = farm_timestamp_for(milking_date, now) if milking_date else now
         log = MilkLog(

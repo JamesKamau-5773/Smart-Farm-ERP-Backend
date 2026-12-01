@@ -1,11 +1,15 @@
+import logging
 import os
 import requests
 import base64
-from datetime import datetime
 from flask import current_app, jsonify
 from requests.auth import HTTPBasicAuth
 from app.repositories.customer_repo import CustomerRepository
 from app.services.payment_service import PaymentService
+from app.utils.clock import farm_now
+from app.utils.api_errors import ErrorCode, error_response
+
+log = logging.getLogger(__name__)
 
 
 class MpesaService:
@@ -62,32 +66,25 @@ class MpesaService:
         """
         config_errors = MpesaService._get_config_errors()
         if config_errors:
-            return jsonify({
-                "error": "M-Pesa is not configured on this server.",
-                "config_issues": config_errors
-            }), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "M-Pesa is not configured on this server.", status=400, extra={'config_issues': config_errors})
 
         # Format phone number to strictly 254 format if submitted as 07xx
         if phone_number.startswith('0'):
             phone_number = '254' + phone_number[1:]
 
         if not phone_number.isdigit() or len(phone_number) != 12 or not phone_number.startswith('2547'):
-            return jsonify({
-                "error": "Invalid phone_number. Use format 2547XXXXXXXX."
-            }), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "Invalid phone_number. Use format 2547XXXXXXXX.", status=400)
 
         try:
             access_token = MpesaService.generate_access_token()
         except Exception:
-            return jsonify({
-                "error": "Failed to authenticate with Safaricom Daraja API. Check M-Pesa credentials."
-            }), 502
+            return error_response(ErrorCode.UPSTREAM_ERROR, "Failed to authenticate with Safaricom Daraja API. Check M-Pesa credentials.", status=502)
 
         api_url = f"{MpesaService.get_base_url()}/mpesa/stkpush/v1/processrequest"
 
         shortcode = str(current_app.config.get('MPESA_BUSINESS_SHORTCODE'))
         passkey = str(current_app.config.get('MPESA_PASSKEY'))
-        timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+        timestamp = farm_now().strftime('%Y%m%d%H%M%S')
 
         # Safaricom requires the password to be Base64(Shortcode + Passkey + Timestamp)
         data_to_encode = shortcode + passkey + timestamp
@@ -124,13 +121,12 @@ class MpesaService:
                     "checkout_request_id": safaricom_data.get('CheckoutRequestID')
                 }), 200
             else:
-                return jsonify({
-                    "error": "Safaricom rejected the request.",
-                    "details": safaricom_data
-                }), response.status_code
+                details = safaricom_data if isinstance(safaricom_data, dict) else {'response': safaricom_data}
+                return error_response(ErrorCode.UPSTREAM_ERROR, "Safaricom rejected the request.",
+                                      status=response.status_code, details=details)
 
         except requests.exceptions.RequestException as e:
-            return jsonify({"error": "Failed to connect to Safaricom."}), 503
+            return error_response(ErrorCode.SERVICE_UNAVAILABLE, "Failed to connect to Safaricom.", status=503)
 
     @staticmethod
     def process_stk_callback(payload: dict):
@@ -182,9 +178,9 @@ class MpesaService:
                 # The user cancelled, had insufficient funds, or the request timed out.
                 # ResultCode != 0. You can log the failure if needed.
                 error_desc = stk_callback.get('ResultDesc', 'Unknown Error')
-                print(f"STK Push Failed: {error_desc}")
+                log.warning('M-Pesa STK push failed', extra={'event': 'mpesa.stk_failed', 'result_desc': error_desc})
                 return False
 
-        except Exception as e:
-            print(f"Error processing M-Pesa callback: {str(e)}")
+        except Exception:
+            log.exception('M-Pesa callback processing failed', extra={'event': 'mpesa.callback_failed'})
             return False

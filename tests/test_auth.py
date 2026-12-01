@@ -1,6 +1,7 @@
 import io
 import json
 from tests.base import BaseTestCase
+from tests.factories import login_headers
 from app.models.user import User, Role
 from app.models.tenant import Tenant
 from app.models.farm import Farm
@@ -180,6 +181,7 @@ class AuthTestCase(BaseTestCase):
     def test_register_workspace_allows_super_admin_with_valid_bootstrap_key(self):
         original_key = self.app.config['BOOTSTRAP_SUPER_ADMIN_KEY']
         self.app.config['BOOTSTRAP_SUPER_ADMIN_KEY'] = 'bootstrap-secret-2026'
+        self.app.config['ALLOW_SUPER_ADMIN_BOOTSTRAP'] = True
 
         try:
             with self.client:
@@ -199,6 +201,11 @@ class AuthTestCase(BaseTestCase):
                 self.assertEqual(response.status_code, 201)
                 data = json.loads(response.data.decode())
                 self.assertEqual(data['role'], Role.SUPER_ADMIN)
+                # Created straight into the platform tenant, which has no farm.
+                admin = User.query.filter_by(role=Role.SUPER_ADMIN).one()
+                self.assertTrue(admin.tenant.is_platform)
+                self.assertEqual(admin.tenant.farms, [])
+                self.assertIsNone(data['farm_id'])
         finally:
             self.app.config['BOOTSTRAP_SUPER_ADMIN_KEY'] = original_key
 
@@ -233,7 +240,7 @@ class AuthTestCase(BaseTestCase):
             self.assertTrue(data['access_token'])
 
     def test_super_admin_cannot_be_deleted_without_override(self):
-        self.create_user(username='platform_admin', password='password', role=Role.SUPER_ADMIN)
+        self.create_platform_admin()
 
         with self.app.app_context():
             admin = User.query.filter_by(username='platform_admin').first()
@@ -242,33 +249,25 @@ class AuthTestCase(BaseTestCase):
                 db.session.commit()
             db.session.rollback()
 
-    def test_super_admin_can_be_deleted_with_explicit_override(self):
-        self.create_user(username='platform_admin', password='password', role=Role.SUPER_ADMIN)
-        original = self.app.config.get('ALLOW_SUPER_ADMIN_REMOVAL', False)
-        self.app.config['ALLOW_SUPER_ADMIN_REMOVAL'] = True
+    def test_super_admin_can_be_deleted_only_inside_the_platform_change_scope(self):
+        from app.utils.super_admin_guard import super_admin_changes_allowed
 
-        try:
-            with self.app.app_context():
-                admin = User.query.filter_by(username='platform_admin').first()
-                db.session.delete(admin)
-                db.session.commit()
-                self.assertIsNone(User.query.filter_by(username='platform_admin').first())
-        finally:
-            self.app.config['ALLOW_SUPER_ADMIN_REMOVAL'] = original
+        self.create_platform_admin()
+        self.app.config['ALLOW_SUPER_ADMIN_REMOVAL'] = True  # The old config switch no longer works.
+        admin = User.query.filter_by(username='platform_admin').first()
+        db.session.delete(admin)
+        with self.assertRaises(ValueError):
+            db.session.commit()
+        db.session.rollback()
+
+        admin = User.query.filter_by(username='platform_admin').first()
+        with super_admin_changes_allowed():
+            db.session.delete(admin)
+            db.session.commit()
+        self.assertIsNone(User.query.filter_by(username='platform_admin').first())
 
     def test_superadmin_can_create_cooperative(self):
-        self.create_user(username='platform_admin', password='password', role=Role.SUPER_ADMIN)
-
-        login_resp = self.client.post(
-            '/api/auth/login',
-            data=json.dumps(dict(
-                username='platform_admin',
-                password='password'
-            )),
-            content_type='application/json'
-        )
-        self.assertEqual(login_resp.status_code, 200)
-        token = json.loads(login_resp.data.decode())['access_token']
+        platform_headers, _, _ = self.platform_admin_session()
 
         response = self.client.post(
             '/api/tenant/cooperatives',
@@ -282,7 +281,7 @@ class AuthTestCase(BaseTestCase):
                 'admin_password': 'StrongPass123',
             }),
             content_type='application/json',
-            headers={'Authorization': f'Bearer {token}'},
+            headers=platform_headers,
         )
         self.assertEqual(response.status_code, 201)
         data = json.loads(response.data.decode())
@@ -291,19 +290,12 @@ class AuthTestCase(BaseTestCase):
         self.assertEqual(data['region'], 'Central')
         self.assertEqual(data['registration_number'], 'REG-2026-001')
         self.assertIn('admin', data)
+        # The platform admin gets no session for the new cooperative admin.
+        self.assertNotIn('access_token', data)
+        self.assertTrue(data['farm']['id'].startswith('farm_'))
 
     def test_member_invite_can_be_claimed(self):
-        self.create_user(username='platform_admin', password='password', role=Role.SUPER_ADMIN)
-
-        login_resp = self.client.post(
-            '/api/auth/login',
-            data=json.dumps(dict(
-                username='platform_admin',
-                password='password'
-            )),
-            content_type='application/json'
-        )
-        token = json.loads(login_resp.data.decode())['access_token']
+        platform_headers, _, _ = self.platform_admin_session()
 
         coop_resp = self.client.post(
             '/api/tenant/cooperatives',
@@ -317,20 +309,24 @@ class AuthTestCase(BaseTestCase):
                 'admin_password': 'StrongPass123',
             }),
             content_type='application/json',
-            headers={'Authorization': f'Bearer {token}'},
+            headers=platform_headers,
         )
         self.assertEqual(coop_resp.status_code, 201)
         coop_data = json.loads(coop_resp.data.decode())
 
+        # The cooperative admin manages its own members through the tenant routes
+        # (the /cooperatives/<id>/... routes are for the platform admin).
+        self.client.delete_cookie('access_token_cookie')
+        coop_headers = login_headers(self.anonymous_client(), username='sunrise_admin', password='StrongPass123')
         invite_resp = self.client.post(
-            f"/api/tenant/cooperatives/{coop_data['cooperative_id']}/members",
+            '/api/tenant/members/invite',
             data=json.dumps({
                 'full_name': 'Jane Farmer',
                 'phone_number': '0712333444',
                 'role': Role.FARMER,
             }),
             content_type='application/json',
-            headers={'Authorization': f"Bearer {coop_data['access_token']}"},
+            headers=coop_headers,
         )
         self.assertEqual(invite_resp.status_code, 201)
         invite_data = json.loads(invite_resp.data.decode())
@@ -349,17 +345,7 @@ class AuthTestCase(BaseTestCase):
         self.assertEqual(claim_data['role'], Role.FARMER)
 
     def test_bulk_member_csv_import_creates_invites(self):
-        self.create_user(username='platform_admin', password='password', role=Role.SUPER_ADMIN)
-
-        login_resp = self.client.post(
-            '/api/auth/login',
-            data=json.dumps(dict(
-                username='platform_admin',
-                password='password'
-            )),
-            content_type='application/json'
-        )
-        token = json.loads(login_resp.data.decode())['access_token']
+        platform_headers, _, _ = self.platform_admin_session()
 
         coop_resp = self.client.post(
             '/api/tenant/cooperatives',
@@ -373,24 +359,27 @@ class AuthTestCase(BaseTestCase):
                 'admin_password': 'StrongPass123',
             }),
             content_type='application/json',
-            headers={'Authorization': f'Bearer {token}'},
+            headers=platform_headers,
         )
         self.assertEqual(coop_resp.status_code, 201)
         coop_data = json.loads(coop_resp.data.decode())
 
         csv_payload = (
-            'full_name,phone_number,farm_location\n'
-            'Jane Farmer,0712333444,Plot A\n'
-            'John Farmer,0712333445,Plot B\n'
+            # Phase 1e (BR-043): every row needs a role; there is no FARMER default.
+            'full_name,phone_number,farm_location,role\n'
+            'Jane Farmer,0712333444,Plot A,FARMER\n'
+            'John Farmer,0712333445,Plot B,FARMER\n'
         )
 
+        self.client.delete_cookie('access_token_cookie')
+        coop_headers = login_headers(self.anonymous_client(), username='bulk_admin', password='StrongPass123')
         import_resp = self.client.post(
-            f"/api/tenant/cooperatives/{coop_data['cooperative_id']}/members/bulk",
+            '/api/tenant/members/import',
             data={
                 'file': (io.BytesIO(csv_payload.encode('utf-8')), 'members.csv'),
             },
             content_type='multipart/form-data',
-            headers={'Authorization': f"Bearer {coop_data['access_token']}"},
+            headers=coop_headers,
         )
         self.assertEqual(import_resp.status_code, 201)
         import_data = json.loads(import_resp.data.decode())

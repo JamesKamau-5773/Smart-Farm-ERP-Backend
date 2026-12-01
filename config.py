@@ -1,6 +1,7 @@
 import os
 import tempfile
 from datetime import timedelta
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 from sqlalchemy.engine import make_url
 
@@ -17,7 +18,7 @@ def _required_secret(env_name: str, fallback: str, min_length: int = 32) -> str:
     return value or fallback
 
 
-def _postgres_database_uri(env_name: str, fallback: str) -> str:
+def _postgres_database_uri(env_name: str, fallback: str, *, required_in_production: bool = True) -> str:
     """Return a synchronous PostgreSQL URL using the installed psycopg v3 driver.
 
     Managed PostgreSQL providers, including Render, commonly provide URLs that
@@ -26,13 +27,43 @@ def _postgres_database_uri(env_name: str, fallback: str) -> str:
     provider-supplied URLs work without requiring a second PostgreSQL driver.
     """
     value = os.environ.get(env_name)
-    if os.environ.get('APP_ENV', 'development').lower() == 'production' and not value:
+    production = os.environ.get('APP_ENV', 'development').lower() == 'production'
+    if production and required_in_production and not value:
         raise RuntimeError(f'{env_name} must be set in production.')
     value = value or fallback
     parsed = make_url(value)
     if not parsed.drivername.startswith('postgresql'):
         raise RuntimeError(f"{env_name} must use a PostgreSQL URI.")
     return parsed.set(drivername='postgresql+psycopg').render_as_string(hide_password=False)
+
+def _optional_iso_date(env_name: str):
+    """An ISO date (YYYY-MM-DD) from the environment, or None when unset. A malformed value
+    refuses to start rather than being read as unset."""
+    from datetime import date
+
+    value = (os.environ.get(env_name) or '').strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise RuntimeError(f'{env_name} must be an ISO date (YYYY-MM-DD), got {value!r}.') from None
+
+
+def assert_safe_runtime_environment(environ=None) -> None:
+    """Refuse to run on Render unless APP_ENV is 'production'.
+
+    Without it the app would quietly use development defaults: hard-coded fallback secrets,
+    insecure cookies, no CSRF. Render sets RENDER in every service (web, cron, shell).
+    """
+    environ = os.environ if environ is None else environ
+    app_env = (environ.get('APP_ENV') or 'development').strip().lower()
+    if environ.get('RENDER') and app_env != 'production':
+        raise RuntimeError(
+            f"Refusing to start: this is a Render service (RENDER is set) but APP_ENV is {app_env!r}. "
+            "Set APP_ENV=production in the service's environment."
+        )
+
 
 class Config:
     APP_ENV = os.environ.get('APP_ENV', 'development').lower()
@@ -49,6 +80,9 @@ class Config:
     JWT_COOKIE_CSRF_PROTECT = os.environ.get('JWT_COOKIE_CSRF_PROTECT', str(APP_ENV == 'production')) == 'True'
     JWT_CSRF_IN_COOKIES = True
     BOOTSTRAP_SUPER_ADMIN_KEY = os.environ.get('BOOTSTRAP_SUPER_ADMIN_KEY', '')
+    # The HTTP bootstrap (POST /api/auth/register with role SUPER_ADMIN) is closed unless this is
+    # True. Open it only to create the first super admin, then switch it off and remove the key.
+    ALLOW_SUPER_ADMIN_BOOTSTRAP = os.environ.get('ALLOW_SUPER_ADMIN_BOOTSTRAP', 'False') == 'True'
 
     # Flask session cookie: only carries Authlib's OAuth state/nonce during the
     # Google redirect, which is a top-level navigation, so Lax is sufficient.
@@ -58,6 +92,9 @@ class Config:
 
     # Calendar dates for farm records (mixing, feeding) use the farm's local day.
     FARM_TIMEZONE = os.environ.get('FARM_TIMEZONE', 'Africa/Nairobi')
+    # The farm day (Africa/Nairobi) subscriptions start. Unset: not started (no gate, no status).
+    # Set it only once automatic payments are live (docs/production-checklist.md).
+    SUBSCRIPTION_LAUNCH_DATE = _optional_iso_date('SUBSCRIPTION_LAUNCH_DATE')
 
     # Authentication hardening
     FRONTEND_BASE_URL = os.environ.get('FRONTEND_BASE_URL', 'http://localhost:5173')
@@ -65,6 +102,17 @@ class Config:
     AUTH_CODE_PEPPER = _required_secret('AUTH_CODE_PEPPER', 'dev-auth-code-pepper-not-for-production-use')
     AUTH_CHALLENGE_TTL_SECONDS = int(os.environ.get('AUTH_CHALLENGE_TTL_SECONDS', 600))
     AUTH_CHALLENGE_MAX_ATTEMPTS = int(os.environ.get('AUTH_CHALLENGE_MAX_ATTEMPTS', 5))
+
+    # Platform admin (SUPER_ADMIN) sessions and two-factor authentication (TOTP).
+    # Fernet keys (comma-separated, newest first) that encrypt TOTP secrets at rest. Generate one with
+    # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())".
+    # Without a key the 2FA endpoints answer 503 and the super admin cannot finish signing in.
+    MFA_ENCRYPTION_KEYS = os.environ.get('MFA_ENCRYPTION_KEYS', '')
+    MFA_ISSUER = os.environ.get('MFA_ISSUER', 'Maziwa Smart')
+    # Before 2FA the super admin's token lasts this long and can only complete 2FA or log out.
+    PLATFORM_ADMIN_PENDING_MFA_MINUTES = int(os.environ.get('PLATFORM_ADMIN_PENDING_MFA_MINUTES', 10))
+    # After 2FA. There are no refresh tokens: the super admin signs in again when it ends.
+    PLATFORM_ADMIN_SESSION_MINUTES = int(os.environ.get('PLATFORM_ADMIN_SESSION_MINUTES', 30))
 
     # Google sign-in (OAuth 2.0 / OpenID Connect via Authlib)
     GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID')
@@ -74,8 +122,17 @@ class Config:
 
     # Transactional email (Resend)
     RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
+    # Logging (app/utils/logging_setup.py) and optional error monitoring (app/utils/monitoring.py).
+    LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
+    # Sentry is on only when this is set; events are scrubbed of personal data.
+    SENTRY_DSN = os.environ.get('SENTRY_DSN') or None
     EMAIL_FROM = os.environ.get('EMAIL_FROM')
-    AUTH_EMAIL_ASYNC = os.environ.get('AUTH_EMAIL_ASYNC', str(APP_ENV == 'production')) == 'True'
+    # 'sync' (default): send during the request. 'celery': queue for a worker; set it only where a
+    # Celery worker is deployed. (Replaces AUTH_EMAIL_ASYNC, which defaulted to queueing in
+    # production although no worker runs there.)
+    EMAIL_DELIVERY = (os.environ.get('EMAIL_DELIVERY') or 'sync').strip().lower()
+    # Scheduled jobs (app/jobs): how long idempotency records are kept before the daily purge.
+    IDEMPOTENCY_RETENTION_DAYS = int(os.environ.get('IDEMPOTENCY_RETENTION_DAYS') or 30)
 
     # CORS: Whitelist of allowed origins for better security
     _DEFAULT_CORS_ORIGINS = ','.join((
@@ -90,6 +147,18 @@ class Config:
         origin.strip()
         for origin in os.environ.get('CORS_ALLOWED_ORIGINS', _DEFAULT_CORS_ORIGINS).split(',')
         if origin.strip()
+    )
+
+    # Headers holding the visitor's IP, set by a proxy we trust (app/utils/client_ip.py).
+    # Production runs on Render behind Cloudflare, which overwrites both headers; set
+    # CLIENT_IP_HEADERS= (empty) for a production server reachable without that proxy.
+    CLIENT_IP_HEADERS = tuple(
+        header.strip()
+        for header in os.environ.get(
+            'CLIENT_IP_HEADERS',
+            'True-Client-IP,CF-Connecting-IP' if APP_ENV == 'production' else '',
+        ).split(',')
+        if header.strip()
     )
 
     SQLALCHEMY_DATABASE_URI = _postgres_database_uri(
@@ -154,15 +223,35 @@ class TestConfig(Config):
     TESTING = True
     SECRET_KEY = 'test-secret-key-that-is-at-least-thirty-two-characters'
     JWT_SECRET_KEY = 'test-jwt-secret-key-that-is-at-least-thirty-two-characters'
+    # This class body runs on every import of config, production included, where no
+    # test database exists; only the tests themselves need it.
     SQLALCHEMY_DATABASE_URI = _postgres_database_uri(
         'TEST_DATABASE_URL',
         'postgresql+psycopg://postgres:password@localhost:5433/jivu_farm_db_test',
+        required_in_production=False,
     )
     RATELIMIT_STORAGE_URI = 'memory://'
+    # bcrypt's minimum cost: hashing at the production cost (12) took ~0.3 s per password.
+    BCRYPT_LOG_ROUNDS = 4
+    # The test database is thrown away: commits need not wait for the disk flush.
+    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off'}}
+    # Tests set REMOTE_ADDR directly; tests/test_client_ip.py enables the headers itself.
+    CLIENT_IP_HEADERS = ()
     WTF_CSRF_ENABLED = False
     JWT_COOKIE_CSRF_PROTECT = False
     AUTH_CODE_PEPPER = 'test-auth-code-pepper-that-is-at-least-thirty-two-characters'
-    AUTH_EMAIL_ASYNC = False
+    # Subscriptions are off in tests whatever the environment holds; subscription tests set it.
+    SUBSCRIPTION_LAUNCH_DATE = None
+    # External services are off in tests whatever the developer's .env holds; a test that needs
+    # one sets or mocks it explicitly.
+    GOOGLE_CLIENT_ID = None
+    GOOGLE_CLIENT_SECRET = None
+    GOOGLE_REDIRECT_URI = None
+    RESEND_API_KEY = None
+    SENTRY_DSN = None
+    # Test-only key for TOTP secrets, generated per test process (never committed).
+    MFA_ENCRYPTION_KEYS = Fernet.generate_key().decode('ascii')
+    EMAIL_DELIVERY = 'sync'
     FRONTEND_BASE_URL = 'https://app.example.test'
     # Isolated from the real instance/uploads tree so test runs never write/delete real files.
     UPLOAD_ROOT = os.environ.get('TEST_UPLOAD_ROOT', tempfile.mkdtemp(prefix='jivu_test_uploads_'))

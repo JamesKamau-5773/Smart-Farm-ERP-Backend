@@ -7,12 +7,10 @@ from app.services.password_reset_service import PasswordResetService
 from app import limiter
 from app.repositories.user_repo import UserRepository
 from app.utils.jwt_payload import parse_public_int_id
-from app.utils.farm_time import farm_timezone_name
-from app.services.page_access import normalize_page_access
-from app.services.account_state_service import AccountStateService
 from app.services.session_service import SessionService
 from app.utils.rate_limiting import login_identifier_key
-from app.utils.user_display import ROLE_LABELS
+from app.services.session_payload import session_farms, session_fields
+from app.utils.api_errors import ErrorCode, error_response
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -34,10 +32,7 @@ def login():
 
     # Input Validation
     if not identifier or not data.get('password'):
-        return jsonify({
-            "code": "VALIDATION_ERROR",
-            "error": "login (phone, email or username) and password are required",
-        }), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "login (phone, email or username) and password are required", status=400)
 
     return AuthService.authenticate_user(
         identifier,
@@ -65,7 +60,7 @@ def switch_farm():
     data = request.get_json() or {}
     farm_id = data.get('farm_id')
     if not farm_id:
-        return jsonify({"error": "farm_id is required"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "farm_id is required", status=400)
 
     user_id = get_jwt_identity()
     return AuthService.switch_farm(user_id, farm_id, auth_method=SessionService.auth_method_from_claims(get_jwt()))
@@ -83,7 +78,7 @@ def claim_account():
     password = data.get('password') or ''
     username = data.get('username')
     if not token or not password:
-        return jsonify({"error": "token and password are required"}), 400
+        return error_response(ErrorCode.VALIDATION_ERROR, "token and password are required", status=400)
     return AccountInvitationService.claim_invite(token, password, username=username)
 
 
@@ -93,7 +88,7 @@ def complete_password_reset():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({'error': 'User not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
     return PasswordResetService.complete_required_reset(
         user,
         request.get_json(silent=True) or {},
@@ -115,7 +110,7 @@ def change_password():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({'error': 'User not found.'}), 404
+        return error_response(ErrorCode.NOT_FOUND, 'User not found.', status=404)
     return PasswordResetService.change_password(
         user,
         request.get_json(silent=True) or {},
@@ -130,63 +125,33 @@ def me():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({"error": "User not found"}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
     from flask_jwt_extended import get_jwt
     claims = get_jwt() or {}
     tenant = getattr(user, 'tenant', None)
-
-    phone_number = AuthService._resolve_phone_number(user)
-
-    return jsonify({
-        'id': user.id,
-        'name': user.name or user.username,
-        'username': user.username,
-        'phone_number': phone_number,
-        'email': user.email,
-        'role': user.role,
-        # For the profile page: how to show the role, since when, and the staff record if linked.
-        'role_label': ROLE_LABELS.get(user.role, 'Team member'),
-        'member_since': user.created_at.date().isoformat() if user.created_at else None,
-        'staff_profile': _staff_profile(user),
-        'is_active': user.is_active,
-        'requires_password_reset': user.requires_password_reset,
-        'farm_location': getattr(user, 'farm_location', None),
-        'tenant_id': claims.get('tenant_id') or (f'tenant_{tenant.id}' if tenant else None),
-        'tenant_name': claims.get('tenant_name') or (tenant.name if tenant else None),
-        'tenant_type': claims.get('tenant_type') or (getattr(tenant, 'tenant_type', None) if tenant else None),
-        'farm_id': claims.get('farm_id'),
-        'farm_name': claims.get('farm_name'),
-        'available_farms': claims.get('available_farms', []),
-        'permissions': [user.role],
-        'page_access': normalize_page_access(user.page_access, user.role),
-        'farm_timezone': farm_timezone_name(),
-        'session_expires_at': _session_expires_at(claims),
-        **AccountStateService.describe(user, SessionService.auth_method_from_claims(claims)),
-    }), 200
+    farms = session_farms(tenant)
+    return jsonify(session_fields(
+        user, tenant=tenant, active_farm=_active_farm(farms, claims), farms=farms,
+        auth_method=SessionService.auth_method_from_claims(claims), jti=claims.get('jti'),
+        expires_at=_expires_at(claims),
+    )), 200
 
 
-def _staff_profile(user):
-    """The employee record linked to this login, or None. Only what the person may see of themselves."""
-    employee = getattr(user, 'employee_profile', None)
-    if not employee:
+def _active_farm(farms, claims):
+    """The session's farm, if it is still one of the tenant's farms."""
+    try:
+        farm_pk = parse_public_int_id(str(claims.get('farm_id')), 'farm_')
+    except (TypeError, ValueError):
         return None
-    return {
-        'employee_id': employee.id,
-        'full_name': employee.full_name,
-        'job_title': employee.role,
-        'hire_date': employee.hire_date.isoformat() if employee.hire_date else None,
-        'status': employee.status,
-    }
+    return next((farm for farm in farms if farm.id == farm_pk), None)
 
 
-def _session_expires_at(claims):
+def _expires_at(claims):
     from datetime import datetime, timezone
 
     exp = (claims or {}).get('exp')
-    if not exp:
-        return None
-    return datetime.fromtimestamp(int(exp), tz=timezone.utc).isoformat().replace('+00:00', 'Z')
+    return datetime.fromtimestamp(int(exp), tz=timezone.utc) if exp else None
 
 
 @auth_bp.route('/me', methods=['PATCH'])
@@ -205,7 +170,7 @@ def update_me():
     user_id = get_jwt_identity()
     user = UserRepository.get_by_id(int(user_id)) if user_id else None
     if not user:
-        return jsonify({"error": "User not found"}), 404
+        return error_response(ErrorCode.NOT_FOUND, "User not found", status=404)
 
     data = request.get_json(silent=True) or {}
     return AuthService.update_profile(user, data, ip_address=request.remote_addr)

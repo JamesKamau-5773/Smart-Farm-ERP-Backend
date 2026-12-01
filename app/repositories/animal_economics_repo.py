@@ -10,6 +10,7 @@ from app import db
 from app.models.finance import AnimalCostAllocation, Delivery, SalesLedger
 from app.models.livestock import Cow, LactationCycle
 from app.models.supply import MilkLog
+from app.utils.clock import local_date_sql
 
 
 class AnimalEconomicsRepository:
@@ -36,13 +37,13 @@ class AnimalEconomicsRepository:
     @staticmethod
     def get_saleable_milk_by_day(*, tenant_id: int, cow_id: int) -> dict[date, float]:
         rows = db.session.query(
-            func.date(MilkLog.timestamp),
+            local_date_sql(MilkLog.timestamp),
             func.coalesce(func.sum(MilkLog.amount_liters), 0),
         ).filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.cow_id == cow_id,
             MilkLog.is_saleable.is_(True),
-        ).group_by(func.date(MilkLog.timestamp)).all()
+        ).group_by(local_date_sql(MilkLog.timestamp)).all()
         return {day: float(liters) for day, liters in rows if day is not None}
 
     @staticmethod
@@ -50,13 +51,13 @@ class AnimalEconomicsRepository:
         if not days:
             return {}
         rows = db.session.query(
-            func.date(MilkLog.timestamp),
+            local_date_sql(MilkLog.timestamp),
             func.coalesce(func.sum(MilkLog.amount_liters), 0),
         ).filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.is_saleable.is_(True),
-            func.date(MilkLog.timestamp).in_(days),
-        ).group_by(func.date(MilkLog.timestamp)).all()
+            local_date_sql(MilkLog.timestamp).in_(days),
+        ).group_by(local_date_sql(MilkLog.timestamp)).all()
         return {day: float(liters) for day, liters in rows if day is not None}
 
     @staticmethod

@@ -711,7 +711,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertEqual(suggest_adjustments.call_args.kwargs['recipe_type'], 'dairy_meal')
 
     def test_feed_cost_efficiency_applies_three_day_biological_lag(self):
-        cow = Cow(tag_number='COW-NUTRITION-01', date_of_birth=date(2022, 1, 1))
+        cow = Cow(tenant_id=self.tenant.id, tag_number='COW-NUTRITION-01', date_of_birth=date(2022, 1, 1))
         db.session.add(cow)
         db.session.flush()
 
@@ -933,7 +933,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertEqual(FeedBatchConsumptionEvent.query.filter_by(batch_id=batch.id).count(), 0)
 
     def test_feed_cost_efficiency_saleable_only_toggle(self):
-        cow = Cow(tag_number='COW-NUTRITION-02', date_of_birth=date(2022, 1, 2))
+        cow = Cow(tenant_id=self.tenant.id, tag_number='COW-NUTRITION-02', date_of_birth=date(2022, 1, 2))
         db.session.add(cow)
         db.session.flush()
 
@@ -994,7 +994,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertEqual(row_saleable['costPerLiter'], 12.0)
 
     def test_active_batch_roi_trend_weekly(self):
-        cow = Cow(tag_number='COW-NUTRITION-03', date_of_birth=date(2022, 1, 3))
+        cow = Cow(tenant_id=self.tenant.id, tag_number='COW-NUTRITION-03', date_of_birth=date(2022, 1, 3))
         db.session.add(cow)
         db.session.flush()
 

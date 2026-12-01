@@ -81,7 +81,7 @@ class YieldTargetService:
                 times_to_feed_daily=times_to_feed_daily,
             )
             # Set is_active based on cow status and persist
-            updated.is_active = cow.current_status == CowStatus.LACTATING
+            updated.apply_cow_status(cow.current_status)
             db.session.merge(updated)  # Re-attach after repository's commit
             db.session.commit()  # Persist is_active change
             
@@ -107,7 +107,7 @@ class YieldTargetService:
                 times_to_feed_daily=times_to_feed_daily,
             )
             # Set is_active based on cow status and persist
-            target.is_active = cow.current_status == CowStatus.LACTATING
+            target.apply_cow_status(cow.current_status)
             db.session.merge(target)  # Re-attach after repository's commit
             db.session.commit()  # Persist is_active change
             

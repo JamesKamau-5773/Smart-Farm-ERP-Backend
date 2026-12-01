@@ -13,6 +13,8 @@ from app.models.livestock import AnimalTimelineEvent, BreedingLog, Cow, Lactatio
 from app.repositories.breeding_repo import BreedingLogRepository
 from app.repositories.cow_repo import CowRepository
 from app.services.genetic_projection_service import GeneticProjectionService
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_body
+from app.utils.clock import farm_today, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +167,7 @@ class CalvingService:
     @staticmethod
     def _parse_calving_date(raw_date: Any) -> Tuple[Optional[date], Optional[datetime], Optional[str]]:
         if not raw_date:
-            now_dt = datetime.now(timezone.utc)
+            now_dt = utc_now()
             return now_dt.date(), now_dt, None
 
         if isinstance(raw_date, datetime):
@@ -187,7 +189,7 @@ class CalvingService:
                 d = datetime.strptime(raw_str, "%Y-%m-%d").date()
                 dt = datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
 
-            if d > date.today():
+            if d > farm_today():
                 return None, None, "Calving date cannot be in the future."
             return d, dt, None
         except (ValueError, TypeError):
@@ -211,7 +213,7 @@ class CalvingService:
           6. Records timeline events for dam and calf
         """
         if tenant_id is None:
-            return {"error": "Missing or invalid tenant in token."}, 400
+            return error_body(ErrorCode.VALIDATION_ERROR, "Missing or invalid tenant in token."), 400
 
         # Resolve mother cow (dam)
         cow = None
@@ -225,16 +227,16 @@ class CalvingService:
             cow = CowRepository.get_by_tag(str(cow_id_or_tag), tenant_id=tenant_id)
 
         if not cow:
-            return {"error": f"Cow '{cow_id_or_tag}' not found for this tenant."}, 404
+            return error_body(ErrorCode.NOT_FOUND, f"Cow '{cow_id_or_tag}' not found for this tenant."), 404
 
         if not cow.is_active:
-            return {"error": "Cannot log calving for an inactive/archived cow."}, 400
+            return error_body(ErrorCode.VALIDATION_ERROR, "Cannot log calving for an inactive/archived cow."), 400
 
         # Normalize and validate payload
         norm = CalvingService.normalize_calving_payload(data)
         calving_d, calving_dt, date_err = CalvingService._parse_calving_date(norm["calving_date_raw"])
         if date_err:
-            return {"error": date_err}, 400
+            return error_body(ErrorCode.VALIDATION_ERROR, date_err), 400
 
         # Validate calf tag uniqueness if calf registration is requested
         calf_tag = norm["calf_tag"]
@@ -243,9 +245,7 @@ class CalvingService:
                 tenant_id=tenant_id, tag_number=calf_tag, is_active=True
             ).first()
             if existing_active_calf:
-                return {
-                    "error": f"An active animal with tag number '{calf_tag}' already exists for this tenant."
-                }, 409
+                return error_body(ErrorCode.CONFLICT, f"An active animal with tag number '{calf_tag}' already exists for this tenant."), 409
 
         try:
             # 1. Update mother cow master record
@@ -448,5 +448,5 @@ class CalvingService:
 
         except Exception as exc:
             db.session.rollback()
-            log.exception("Failed to record calving for cow_id=%s: %s", cow.id, str(exc))
-            return {"error": f"Failed to record calving event: {str(exc)}"}, 500
+            log.exception("Failed to record calving for cow_id=%s", cow.id)
+            return error_body(ErrorCode.INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE), 500

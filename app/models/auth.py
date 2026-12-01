@@ -1,10 +1,8 @@
-from datetime import datetime, timezone
+from datetime import timezone
 
 from app import db
+from app.utils.clock import utc_now
 
-
-def _utcnow():
-    return datetime.now(timezone.utc)
 
 
 def _as_aware(value):
@@ -27,7 +25,7 @@ class SocialAccount(db.Model):
     provider = db.Column(db.String(32), nullable=False)
     provider_user_id = db.Column(db.String(255), nullable=False)
     email = db.Column(db.String(255), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     last_login_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     user = db.relationship('User', backref=db.backref('social_accounts', lazy=True, cascade='all, delete-orphan'))
@@ -71,7 +69,7 @@ class VerificationChallenge(db.Model):
     last_inbound_message_id = db.Column(db.String(128), nullable=True, index=True)
     created_by_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     created_ip = db.Column(db.String(64), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     user = db.relationship('User', foreign_keys=[user_id])
 
@@ -89,7 +87,7 @@ class VerificationChallenge(db.Model):
             return ChallengeStatus.VERIFIED
         if self.attempts >= self.max_attempts:
             return ChallengeStatus.LOCKED
-        if _as_aware(self.expires_at) <= _utcnow():
+        if _as_aware(self.expires_at) <= utc_now():
             return ChallengeStatus.EXPIRED
         return ChallengeStatus.PENDING
 
@@ -127,5 +125,5 @@ class AccountDataIssue(db.Model):
     raw_value = db.Column(db.String(255), nullable=True)
     normalized_value = db.Column(db.String(255), nullable=True)
     conflicting_user_id = db.Column(db.Integer, nullable=True)
-    detected_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    detected_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     resolved_at = db.Column(db.DateTime(timezone=True), nullable=True)

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from app import db
 from app.models.supply import FeedRecipe, InventoryItem
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 
 

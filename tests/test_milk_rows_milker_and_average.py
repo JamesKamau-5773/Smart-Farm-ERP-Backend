@@ -16,7 +16,7 @@ class MilkRowPeopleTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER, name='Wanjiru')
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         self.milker = Employee(tenant_id=self.tenant.id, full_name='Otieno', hire_date=date(2026, 1, 1),
                                base_salary=10000)
         db.session.add_all([self.cow, self.milker])
@@ -40,11 +40,13 @@ class MilkRowPeopleTestCase(BaseTestCase):
         self.assertEqual(row['recorded_by_name'], 'Wanjiru')
         self.assertEqual(row['recorded_via'], 'app')
 
-    def test_without_a_named_milker_the_recorder_is_the_milker(self):
+    def test_without_a_named_milker_no_milker_is_shown(self):
+        # A blank milker means the milker wasn't recorded: never assume it was the recorder.
         self.assertEqual(self._post().status_code, 201)
         row = self._rows()[0]
         self.assertIsNone(row['milker_id'])
-        self.assertEqual(row['milker_name'], 'Wanjiru')
+        self.assertIsNone(row['milker_name'])
+        self.assertIsNone(row['recorded_by_is_milker'])
         self.assertEqual(row['recorded_by_name'], 'Wanjiru')
 
     def test_milker_must_be_an_employee_of_this_farm(self):
@@ -67,7 +69,7 @@ class MilkRowPeopleTestCase(BaseTestCase):
         self.assertEqual(patch({'milker_id': self.milker.id}).get_json()['milker_id'], self.milker.id)
         self.assertEqual(self._rows()[0]['milker_name'], 'Otieno')
         self.assertIsNone(patch({'milker_id': None}).get_json()['milker_id'])
-        self.assertEqual(self._rows()[0]['milker_name'], 'Wanjiru')
+        self.assertIsNone(self._rows()[0]['milker_name'])
         self.assertEqual(patch({'milker_id': 'x'}).status_code, 400)
 
 
@@ -77,7 +79,7 @@ class MilkersListTestCase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.herdsman = self.create_user(username='herdsman', password='password', role=Role.FARM_HAND)
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         hired = date(2026, 1, 1)
         self.me = Employee(tenant_id=self.tenant.id, user_id=self.herdsman.id, full_name='Kamau',
                            role='Herdsman', hire_date=hired, base_salary=12000)
@@ -126,7 +128,7 @@ class _MilkAverageBase(BaseTestCase):
     def setUp(self):
         super().setUp()
         self.farmer = self.create_user(username='farmer', password='password', role=Role.FARMER)
-        self.cow = Cow(tag_number='COW001', date_of_birth=date(2022, 1, 1))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='COW001', date_of_birth=date(2022, 1, 1))
         db.session.add(self.cow)
         db.session.commit()
         self.client.post('/api/auth/login', data=json.dumps({'username': 'farmer', 'password': 'password'}),

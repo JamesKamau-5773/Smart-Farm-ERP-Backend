@@ -5,13 +5,14 @@ add up to the full wage cost. Stages only; the caller commits.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
 from app.models.finance import CostClass, Transaction, TransactionCategory, TransactionStatus, TransactionType
 from app.models.hr import Employee
 from app.repositories.ledger_repo import TransactionRepository
+from app.utils.clock import utc_now
 
 SOURCE_DOCUMENT_TYPE = 'EMPLOYEE_ADVANCE'
 
@@ -20,7 +21,7 @@ class AdvanceLedgerService:
     @staticmethod
     def post_advance(employee: Employee, amount: Decimal, occurred_on: date, *,
                      actor_id: Optional[int], farm_id: Optional[int]) -> Transaction:
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         return TransactionRepository.stage(Transaction(
             tenant_id=employee.tenant_id,
             farm_id=farm_id,

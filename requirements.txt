@@ -48,6 +48,7 @@ psycopg-binary==3.3.4
 pycparser==3.0
 pydyf==0.12.1
 Pygments==2.20.0
+pyotp==2.9.0
 PyJWT==2.12.1
 pyphen==0.17.2
 pytest==8.3.2
@@ -55,6 +56,7 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.0.0
 redis==5.0.1
 requests==2.34.0
+sentry-sdk[flask]==2.19.2
 rich==13.9.4
 setuptools==84.0.0
 six==1.17.0

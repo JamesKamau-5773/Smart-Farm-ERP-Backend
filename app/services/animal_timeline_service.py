@@ -6,6 +6,7 @@ from flask import current_app
 
 from app import db
 from app.models.livestock import AnimalTimelineEvent
+from app.utils.clock import utc_now
 
 
 class AnimalTimelineService:
@@ -44,7 +45,7 @@ class AnimalTimelineService:
         if resolved_date is not None and resolved_date.tzinfo is None:
             resolved_date = resolved_date.replace(tzinfo=timezone.utc)
         if resolved_date is None:
-            resolved_date = datetime.now(timezone.utc)
+            resolved_date = utc_now()
 
         try:
             event = AnimalTimelineEvent(

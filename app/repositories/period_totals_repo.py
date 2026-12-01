@@ -27,6 +27,7 @@ from app.services.ledger_classification import LedgerBucket
 from app.services.period_amounts import LedgerAmounts, ProductionAmounts
 from app.services.period_resolver import DateRange, Level
 from app.services.request_scope import FarmScope
+from app.utils.numbers import to_decimal
 
 
 def _truncate(level: Level, local_date):
@@ -34,9 +35,6 @@ def _truncate(level: Level, local_date):
         return local_date
     return cast(func.date_trunc(level.value, cast(local_date, DateTime)), Date)
 
-
-def _decimal(value) -> Decimal:
-    return value if isinstance(value, Decimal) else Decimal(str(value or 0))
 
 
 def _as_date(value) -> date:
@@ -75,7 +73,7 @@ class LedgerTotalsRepository:
         for row in query.all():
             keys, (income, expenses, unpaid, credit, count) = _split(row, key_count)
             results.append((keys, LedgerAmounts(
-                income=_decimal(income), expenses=_decimal(expenses), unpaid=_decimal(unpaid), credit=_decimal(credit), count=int(count or 0),
+                income=to_decimal(income), expenses=to_decimal(expenses), unpaid=to_decimal(unpaid), credit=to_decimal(credit), count=int(count or 0),
             )))
         return results
 
@@ -104,7 +102,7 @@ class ProductionTotalsRepository:
         for row in query.all():
             keys, (litres, entries, milking_days, cow_days) = _split(row, key_count)
             results.append((keys, ProductionAmounts(
-                litres=_decimal(litres), entries=int(entries or 0),
+                litres=to_decimal(litres), entries=int(entries or 0),
                 milking_days=int(milking_days or 0), cow_days=int(cow_days or 0),
             )))
         return results
@@ -124,7 +122,7 @@ class ProductionTotalsRepository:
             query = query.filter(MilkDisposition.disposition_date >= filters.date_from)
         if filters.date_to is not None:
             query = query.filter(MilkDisposition.disposition_date <= filters.date_to)
-        return _decimal(query.scalar())
+        return to_decimal(query.scalar())
 
     @staticmethod
     def last_entry_date(scope: FarmScope, filters: ProductionFilters) -> date | None:

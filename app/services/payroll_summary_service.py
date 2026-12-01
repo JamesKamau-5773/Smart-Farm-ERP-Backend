@@ -4,7 +4,7 @@ from __future__ import annotations
 from app.models.hr import PayrollRunStatus
 from app.repositories.hr_repo import PayrollRepository
 from app.services.hr_serializers import PayrollRunSerializer, period_id
-from app.utils.farm_time import farm_today
+from app.utils.clock import farm_today
 
 
 class PayrollSummaryService:

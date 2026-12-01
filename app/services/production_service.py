@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
 from app.models.supply import MilkLog, MilkSession
 from app.repositories.supply_repo import MilkRepository
 from app.repositories.cow_repo import CowRepository
 from flask import jsonify
 from app import db
-from app.utils.farm_time import farm_timestamp_for, farm_today, to_farm_date
+from app.utils.clock import farm_timestamp_for, farm_today, to_farm_date, utc_now
+from app.utils.api_errors import ErrorCode, error_response
 
 class ProductionService:
     # Set the anomaly threshold (e.g., a drop > 15% triggers a warning)
@@ -68,7 +68,7 @@ class ProductionService:
                         'Closed automatically: the milk record was corrected and is no longer a drop.'
                     )
                     alert.investigated_by = int(user_id) if user_id else None
-                    alert.investigated_at = datetime.now(timezone.utc)
+                    alert.investigated_at = utc_now()
 
         if is_drop and (not was_drop or moved):
             if not MilkRepository.has_drop_alert(log.cow_id, log.tenant_id, new_date):
@@ -86,20 +86,16 @@ class ProductionService:
         # Sessions are stored and returned as Morning / Midday / Evening only.
         canonical_session = MilkSession.normalize(session)
         if canonical_session is None:
-            return jsonify({
-                "code": "VALIDATION_ERROR",
-                "error": "session must be Morning, Midday or Evening.",
-                "fields": {"session": "invalid"},
-            }), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, "session must be Morning, Midday or Evening.", status=400, extra={'fields': {"session": "invalid"}})
         session = canonical_session
         
         # 1. Validate Livestock and retrieve current Hardlock state
         livestock = CowRepository.get_by_id(livestock_id, tenant_id=tenant_id)
         if not livestock:
-            return jsonify({"error": "Cow not found."}), 404
+            return error_response(ErrorCode.NOT_FOUND, "Cow not found.", status=404)
         
         if not livestock.is_active or livestock.current_status == 'Dry':
-            return jsonify({"error": f"Livestock {livestock.tag_number} is currently flagged as {livestock.current_status} and should not be milked."}), 400
+            return error_response(ErrorCode.VALIDATION_ERROR, f"Livestock {livestock.tag_number} is currently flagged as {livestock.current_status} and should not be milked.", status=400)
 
         # 1b. One record per cow, milking session and day. Retries of the same submission are
         # replayed by the idempotency middleware before reaching here, so this only stops a
@@ -108,14 +104,8 @@ class ProductionService:
         existing = MilkRepository.find_session_log(livestock_id, session, target_date, tenant_id)
         if existing:
             cow_label = livestock.name or livestock.tag_number
-            return jsonify({
-                "error": (
-                    f"{cow_label}'s {str(session).strip().lower()} milk for {target_date.isoformat()} is already recorded "
-                    f"({float(existing.amount_liters):g} L). Edit that record instead of adding another."
-                ),
-                "code": "DUPLICATE_MILK_ENTRY",
-                "existing_log_id": existing.id,
-            }), 409
+            return error_response(ErrorCode.DUPLICATE_MILK_ENTRY, f"{cow_label}'s {str(session).strip().lower()} milk for {target_date.isoformat()} is already recorded "
+                    f"({float(existing.amount_liters):g} L). Edit that record instead of adding another.", status=409, extra={'existing_log_id': existing.id})
 
         # 2. Safety First: Inherit the Farmer's Hardlock decision
         # If the livestock is locked for medical reasons, this specific milk log is flagged as NOT saleable.
@@ -123,7 +113,7 @@ class ProductionService:
 
         # 3. Anomaly Detection (same session, 7-day average), anchored to the submitted milking date
         # so backdated entries are compared against the average leading up to that date, not today.
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         reference_dt = farm_timestamp_for(milking_date, now) if milking_date else now
         is_anomaly, historical_average, warning_msg = ProductionService.evaluate_drop(
             livestock_id, amount, session, tenant_id, reference_dt,
