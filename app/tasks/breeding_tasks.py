@@ -1,55 +1,43 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
 
 from app import celery as celery_app
-from app import db
-from app.models.livestock import BreedingLog
-from app.models.user import User
-from app.utils.masking import mask_email
+from app.models.notification import NotificationKind
 
 log = logging.getLogger(__name__)
 
 
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
-def send_pregnancy_check_reminder(self, tenant_id: int, cow_id: int, breeding_log_id: int) -> dict:
-    """Send a reminder to review pregnancy status after 21 days of AI service."""
-    try:
-        breeding_log = db.session.get(BreedingLog, breeding_log_id)
-        if breeding_log is None or breeding_log.tenant_id != tenant_id or breeding_log.cow_id != cow_id:
-            return {"status": "skipped", "reason": "breeding_log_not_found_or_mismatch"}
+def send_breeding_reminder(self, tenant_id: int, breeding_log_id: int, kind: str) -> dict:
+    """The day-21 return-to-heat or day-45 pregnancy check reminder of one insemination
+    (app/services/breeding_reminder_service.py). Safe to retry: the notification is written once."""
+    from app.services.breeding_reminder_service import BreedingReminderService
 
-        user = db.session.query(User).filter_by(tenant_id=tenant_id).order_by(User.id.asc()).first()
-        reminder_payload = {
-            "tenant_id": tenant_id,
-            "cow_id": cow_id,
-            "breeding_log_id": breeding_log_id,
-            "message": "Pregnancy check due: review this cow for heat return or pregnancy confirmation.",
-            "owner_contact": user.email if user else None,
-        }
-        log.info("Pregnancy check reminder queued: %s", {**reminder_payload, "owner_contact": mask_email(user.email) if user and user.email else None})
-        return {"status": "queued", "reminder": reminder_payload}
+    try:
+        return BreedingReminderService.send(tenant_id, breeding_log_id, kind)
     except Exception as exc:
-        log.exception("Failed to send pregnancy check reminder for breeding_log_id=%s", breeding_log_id)
+        log.exception('Failed to send the %s reminder for breeding_log_id=%s', kind, breeding_log_id)
         raise self.retry(exc=exc)
 
 
-def schedule_pregnancy_check_reminder(*, tenant_id: int, cow_id: int, breeding_log_id: int, insemination_date: date) -> None:
-    """Schedule the reminder 21 days after the insemination date.
+@celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
+def send_pregnancy_check_reminder(self, tenant_id: int, cow_id: int, breeding_log_id: int) -> dict:
+    """Deprecated name, kept so reminders queued before the rename still run: it was always the
+    day-21 reminder, which is a return-to-heat check, not a pregnancy check."""
+    from app.services.breeding_reminder_service import BreedingReminderService
 
-    Best-effort side effect: a broker/Celery outage must never fail the
-    insemination write that already committed, so dispatch errors are logged
-    and swallowed here rather than propagated to the caller.
-    """
-    reminder_date = insemination_date + timedelta(days=21)
-    reminder_datetime = datetime.combine(reminder_date, datetime.min.time(), tzinfo=timezone.utc)
-
-    eta = reminder_datetime
     try:
-        send_pregnancy_check_reminder.apply_async(args=[tenant_id, cow_id, breeding_log_id], eta=eta)
-    except Exception:
-        log.exception(
-            "Failed to schedule pregnancy check reminder for breeding_log_id=%s (tenant_id=%s, cow_id=%s)",
-            breeding_log_id, tenant_id, cow_id,
-        )
+        return BreedingReminderService.send(tenant_id, breeding_log_id, NotificationKind.RETURN_TO_HEAT_CHECK)
+    except Exception as exc:
+        log.exception('Failed to send the return-to-heat reminder for breeding_log_id=%s', breeding_log_id)
+        raise self.retry(exc=exc)
+
+
+@celery_app.task(name='app.tasks.breeding_tasks.send_heat_window_notifications')
+def send_heat_window_notifications() -> dict:
+    """Daily at 06:00 farm time (celery beat, app/celery_utils.py): every farm's heat windows that
+    open today or tomorrow. Safe to run again: each notification is written once."""
+    from app.services.heat_alert_service import HeatAlertService
+
+    return HeatAlertService.notify_all_farms()

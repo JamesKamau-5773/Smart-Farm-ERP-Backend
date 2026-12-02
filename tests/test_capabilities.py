@@ -14,7 +14,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 REQUIRED = {'milk.release', 'milk.hold.record', 'milk.test.record', 'ledger.correct', 'ledger.receipt_photo.add',
             'inventory.item.archive', 'inventory.item.restore', 'staff.onboard', 'members.invite', 'units.list',
             'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update',
-            'inventory.item.data_fix', 'inventory.movement.record', 'member_dashboard.view'}
+            'inventory.item.data_fix', 'inventory.movement.record', 'member_dashboard.view', 'reports.financial',
+            'notifications.view'}
 
 
 class RegistryTestCase(unittest.TestCase):

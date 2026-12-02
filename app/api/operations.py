@@ -9,6 +9,7 @@ from app.services.genetic_projection_service import GeneticProjectionService
 from app.services.breeding_accounting_service import BreedingAccountingService
 from app.repositories.cow_repo import CowRepository
 from app.repositories.breeding_repo import BreedingLogRepository
+from app.services.reproduction_service import ReproductionService
 from app.models.supply import MilkLog, MilkSession
 from app.models.supply import MilkDropAlert
 from app.models.finance import Transaction, TransactionCategory, TransactionType
@@ -1552,6 +1553,7 @@ def breeding_alias_list():
         query = query.filter(BreedingLog.status == status.title())
     query = query.order_by(BreedingLog.id.desc())
     paginated = _paginate_query(query)
+    today = farm_today()
     rows = [
         {
             'id': row.id,
@@ -1574,10 +1576,16 @@ def breeding_alias_list():
             'certificate_image_url': row.certificate_image_url,
             'heat_observation_id': row.heat_observation.id if row.heat_observation else None,
             'status': row.status,
+            **ReproductionService.insemination_timing(row.insemination_date, row.status, today),
         }
         for row in paginated.items
     ]
-    return jsonify({'items': rows, 'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages}}), 200
+    return jsonify({
+        'items': rows,
+        'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages},
+        # Herd-wide, whatever the page or status filter.
+        'summary': BreedingLogRepository.check_due_counts(tenant_id, today),
+    }), 200
 
 
 @operations_bp.route('/api/breeding', methods=['POST'])

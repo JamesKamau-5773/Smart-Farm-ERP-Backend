@@ -149,6 +149,13 @@ LEDGER_CORRECT = _action(
 LEDGER_RECEIPT_PHOTO_ADD = _action(
     name='ledger.receipt_photo.add', description='Attach a receipt photo to a ledger entry.',
     roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='finance')
+REPORTS_FINANCIAL = _action(
+    name='reports.financial', description='View and download buyer statements and the farm performance report.',
+    roles=frozenset({Role.FARMER}), page='reports', grant_page='finance', writes=False)
+NOTIFICATIONS_VIEW = _action(
+    name='notifications.view',
+    description="See the farm's notifications (breeding reminders, heat alerts), mark them read and get them by email.",
+    roles=frozenset({Role.FARMER}), page='breeding', writes=False)
 INVENTORY_ITEM_ARCHIVE = _action(
     name='inventory.item.archive', description='Archive an inventory item.',
     roles=frozenset({Role.FARMER}), page='inventory')

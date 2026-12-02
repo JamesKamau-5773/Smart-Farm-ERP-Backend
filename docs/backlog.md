@@ -4,6 +4,10 @@ Agreed work that is not scheduled yet. Each item says what it is, why, and what 
 
 ## Buyer statement endpoint
 
+Partly delivered (2026-12) as `GET /api/reports/buyer-statement` (opening and closing balance,
+running balance, PDF/XLSX/DOCX/CSV; see backend-endpoint-map.md). Still open: the shape below for
+the WhatsApp builder (`summary` keys, per-day `consumption_breakdown`, `shift`, receipt numbers).
+
 `GET /api/finance/buyers/<id>/statement?from=YYYY-MM-DD&to=YYYY-MM-DD`, computed on the server:
 
 - `buyer`: the buyer object, as the single-buyer route returns it.
@@ -18,6 +22,13 @@ Thin over existing data: no new tables. It supplies what the frontend's WhatsApp
 (`src/lib/billing.js`) reads (`summary` and a per-day `consumption_breakdown`). Numbered invoices,
 PDFs and tax are separate: they need decisions on numbering and tax rules first. The frontend has
 never called the old invoice routes (`/buyers/<id>/invoice/generate`, `/invoices/<id>/send`).
+
+## Notification language and delivery
+
+Notifications and their emails are in English for everyone: users have no stored language yet
+(`user_language` in app/services/notification_service.py reads a `language` attribute once one
+exists; both texts are already stored). Not built: WhatsApp or SMS delivery (paid), and email
+preferences (opting out of notification emails).
 
 ## Phase 0B M-Pesa rebuild
 

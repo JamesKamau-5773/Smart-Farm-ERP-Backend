@@ -28,6 +28,17 @@ def list_heat_observations():
     return jsonify(BreedingService.list_heat_observations(tenant_id, request.args.get('cow_id'))), 200
 
 
+@breeding_bp.route('/heats-due', methods=['GET'])
+@jwt_required()
+@require_tenant_context
+@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+def list_heats_due():
+    """Cows whose predicted heat window is open or opens within ``days`` days (default 7, at most 30)."""
+    from app.services.heat_alert_service import HeatAlertService, parse_days
+
+    return jsonify(HeatAlertService.heats_due(require_tenant_id(), parse_days(request.args.get('days')))), 200
+
+
 @breeding_bp.route('/insemination/<int:log_id>/outcome', methods=['PATCH'])
 @jwt_required()
 @require_tenant_context

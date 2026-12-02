@@ -20,6 +20,7 @@ from app.repositories.breeding_repo import BreedingLogRepository, HeatObservatio
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.audit_service import record_audit
 from app.services.breeding_service import BreedingService
+from app.services.breeding_reminder_service import BreedingReminderService
 from app.services.reproduction_service import ReproductionService
 from app.utils.clock import utc_now
 
@@ -267,6 +268,7 @@ class BreedingAccountingService:
                 ip_address=ip_address,
             )
         db.session.commit()
+        BreedingReminderService.schedule(log)
         for superseded_log in superseded_logs:
             AnimalTimelineService.record_event(
                 tenant_id=tenant_id,

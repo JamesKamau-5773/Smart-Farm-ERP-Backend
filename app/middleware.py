@@ -121,6 +121,7 @@ def enforce_demo_read_only():
         endpoint=request.endpoint,
         path=request.path,
         google_intent=_google_oauth_intent(),
+        export_format=request.args.get('format'),
     )
     if denial is None:
         return None

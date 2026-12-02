@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from io import BytesIO
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 from flask_jwt_extended import jwt_required
-from sqlalchemy import func
+from sqlalchemy import Date, DateTime, cast, func
 
 from app import db
 from app.utils.datetimes import parse_iso_date
@@ -13,10 +14,15 @@ from app.models.finance import Buyer, CostClass, Customer, Delivery, SalesLedger
 from app.models.supply import MilkLog
 from app.models.user import Role
 from app.services import buyer_performance_service
+from app.services.access_policy import REPORTS_FINANCIAL
 from app.services.animal_economics_service import AnimalEconomicsService
-from app.utils.decorators import require_tenant_context, role_required
+from app.services.reporting import buyer_statement, exporters, farm_performance
+from app.services.reporting.common import parse_date_arg, require_ordered
+from app.services.period_resolver import Level, bucket_key, bucket_range, period_label
+from app.services.request_scope import FarmScope
+from app.utils.decorators import require_tenant_context, requires, role_required
 from app.utils.clock import farm_today, local_date_sql
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.api_errors import ApiError, ErrorCode, error_response
 from app.utils.context import require_tenant_id
 
 reports_bp = Blueprint('reports', __name__)
@@ -301,6 +307,49 @@ def _build_dairy_unit_economics_for_tenant(
     }
 
 
+MILK_INVENTORY_GROUPS = (Level.DAY, Level.WEEK, Level.MONTH)
+
+
+def _bucket_sql(level: Level, column):
+    """A date column truncated to the start of its day, ISO week (Monday) or month, in SQL."""
+    if level == Level.DAY:
+        return column
+    return cast(func.date_trunc(level.value, cast(column, DateTime)), Date)
+
+
+def _milk_inventory_buckets(tenant_id: int, start_date: date, end_date: date, level: Level) -> dict:
+    """Saleable litres produced and litres sold per bucket, each source summed in SQL."""
+    produced_day = local_date_sql(MilkLog.timestamp)
+    sources = (
+        (_bucket_sql(level, produced_day), func.sum(MilkLog.amount_liters), 'produced',
+         (MilkLog.tenant_id == tenant_id, MilkLog.is_saleable.is_(True), produced_day.between(start_date, end_date))),
+        (_bucket_sql(level, SalesLedger.date), func.sum(SalesLedger.liters_sold), 'sold',
+         (SalesLedger.tenant_id == tenant_id, SalesLedger.date.between(start_date, end_date))),
+        (_bucket_sql(level, Delivery.date), func.sum(Delivery.billable_liters), 'sold',
+         (Delivery.tenant_id == tenant_id, Delivery.date.between(start_date, end_date))),
+    )
+    buckets: dict = {}
+    for bucket, total, figure, conditions in sources:
+        for key, value in db.session.query(bucket, total).filter(*conditions).group_by(bucket).all():
+            key = key.date() if isinstance(key, datetime) else key
+            buckets.setdefault(key, {'produced': 0.0, 'sold': 0.0})[figure] += float(value or 0)
+    return buckets
+
+
+def _milk_inventory_group(level: Level, bucket_start_date: date, figures: dict, start_date: date, end_date: date) -> dict:
+    produced, sold = figures['produced'], figures['sold']
+    span = bucket_range(level, bucket_start_date)
+    return {
+        'key': bucket_key(level, bucket_start_date),
+        'label': period_label(level, bucket_start_date),
+        'start_date': max(span.start, start_date).isoformat(),
+        'end_date': min(span.end, end_date).isoformat(),
+        'total_produced': round(produced, 2),
+        'total_sold': round(sold, 2),
+        'total_unsold': round(produced - sold, 2),
+    }
+
+
 @reports_bp.route('/api/reports/milk-inventory', methods=['GET'])
 @jwt_required()
 @require_tenant_context
@@ -308,64 +357,33 @@ def _build_dairy_unit_economics_for_tenant(
 def milk_inventory_report():
     """
     Provides a historical report of milk produced vs. sold over a date range.
+
+    ``group_by`` (day, the default; week, ISO weeks from Monday; or month) adds ``groups``: the
+    totals per group, newest first, clipped to the range. ``summary`` holds the grand totals.
     """
     tenant_id = require_tenant_id()
 
     end_date = _parse_date_param('end_date', farm_today())
     start_date = _parse_date_param('start_date', end_date - timedelta(days=29))
+    raw_group = (request.args.get('group_by') or Level.DAY.value).strip().lower()
+    level = next((option for option in MILK_INVENTORY_GROUPS if option.value == raw_group), None)
+    if level is None:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'group_by must be day, week or month.', status=400,
+                              extra={'fields': {'group_by': 'invalid'}})
 
-    # 1. Get daily production of saleable milk
-    production_data = db.session.query(
-        local_date_sql(MilkLog.timestamp).label('date'),
-        func.sum(MilkLog.amount_liters).label('total_produced')
-    ).filter(
-        MilkLog.tenant_id == tenant_id,
-        MilkLog.is_saleable.is_(True),
-        local_date_sql(MilkLog.timestamp).between(start_date, end_date)
-    ).group_by('date').all()
+    days = _milk_inventory_buckets(tenant_id, start_date, end_date, Level.DAY)
+    day_groups = [_milk_inventory_group(Level.DAY, day, figures, start_date, end_date)
+                  for day, figures in sorted(days.items(), reverse=True)]
+    daily_records = [{'date': group['start_date'], 'total_produced': group['total_produced'],
+                      'total_sold': group['total_sold'], 'total_unsold': group['total_unsold']} for group in day_groups]
+    if level == Level.DAY:
+        groups = day_groups
+    else:
+        groups = [_milk_inventory_group(level, bucket, figures, start_date, end_date) for bucket, figures
+                  in sorted(_milk_inventory_buckets(tenant_id, start_date, end_date, level).items(), reverse=True)]
 
-    # 2. Get daily sales to buyers
-    buyer_sales_data = db.session.query(
-        SalesLedger.date.label('date'),
-        func.sum(SalesLedger.liters_sold).label('total_sold')
-    ).filter(
-        SalesLedger.tenant_id == tenant_id,
-        SalesLedger.date.between(start_date, end_date)
-    ).group_by('date').all()
-
-    # 3. Get daily sales to customers (deliveries)
-    customer_sales_data = db.session.query(
-        Delivery.date.label('date'),
-        func.sum(Delivery.billable_liters).label('total_sold')
-    ).filter(
-        Delivery.tenant_id == tenant_id,
-        Delivery.date.between(start_date, end_date)
-    ).group_by('date').all()
-
-    # 4. Combine results in Python for flexibility
-    report = {}
-    for row in production_data:
-        report.setdefault(row.date, {'produced': 0, 'sold': 0})['produced'] += float(row.total_produced)
-    for row in buyer_sales_data:
-        report.setdefault(row.date, {'produced': 0, 'sold': 0})['sold'] += float(row.total_sold)
-    for row in customer_sales_data:
-        report.setdefault(row.date, {'produced': 0, 'sold': 0})['sold'] += float(row.total_sold)
-
-    # 5. Format for response and calculate summaries
-    daily_records = []
-    total_produced, total_sold = 0.0, 0.0
-
-    for day, data in sorted(report.items(), key=lambda item: item[0], reverse=True):
-        produced, sold = data['produced'], data['sold']
-        daily_records.append({
-            'date': day.isoformat(),
-            'total_produced': round(produced, 2),
-            'total_sold': round(sold, 2),
-            'total_unsold': round(produced - sold, 2)
-        })
-        total_produced += produced
-        total_sold += sold
-
+    total_produced = sum(figures['produced'] for figures in days.values())
+    total_sold = sum(figures['sold'] for figures in days.values())
     summary = {
         'start_date': start_date.isoformat(),
         'end_date': end_date.isoformat(),
@@ -374,7 +392,7 @@ def milk_inventory_report():
         'total_unsold': round(total_produced - total_sold, 2)
     }
 
-    return jsonify({'summary': summary, 'daily_records': daily_records}), 200
+    return jsonify({'summary': summary, 'daily_records': daily_records, 'group_by': level.value, 'groups': groups}), 200
 
 
 @reports_bp.route('/api/reports/dairy-unit-economics', methods=['GET'])
@@ -533,3 +551,63 @@ def get_buyer_performance():
     start_date = _parse_date_param('start_date', None)
     end_date = _parse_date_param('end_date', None)
     return jsonify(buyer_performance_service.performance(tenant_id, buyer_ids, start_date, end_date)), 200
+
+
+def _report_response(document, export_format: str):
+    """The report as JSON, or as a file from the exporter registered for ``export_format``."""
+    if export_format == exporters.JSON_FORMAT:
+        response = jsonify({**document.to_dict(), 'formats': list(exporters.formats())})
+    else:
+        exported = exporters.exporter_for(export_format).export(document)
+        response = send_file(BytesIO(exported.content), mimetype=exported.content_type,
+                             as_attachment=True, download_name=exported.filename)
+        response.headers['Content-Type'] = exported.content_type  # send_file appends a charset to text types
+
+    response.headers['Cache-Control'] = 'no-store'
+    return response, 200
+
+
+def _required_buyer_id() -> int:
+    raw = (request.args.get('buyer_id') or '').strip()
+    if not raw:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, 'buyer_id is required.', fields={'buyer_id': 'required'})
+    try:
+        return int(raw)
+    except ValueError:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, 'buyer_id must be a whole number.',
+                       fields={'buyer_id': 'invalid'}) from None
+
+
+@reports_bp.route('/api/reports/buyer-statement', methods=['GET'])
+@jwt_required()
+@require_tenant_context
+@requires(REPORTS_FINANCIAL)
+def buyer_statement_report():
+    """A buyer's statement: opening balance, sales and payments with a running balance, closing
+    balance. ``format`` is json (default), pdf, xlsx, docx or csv."""
+    export_format = exporters.requested_format(request.args.get('format'))
+    buyer_id = _required_buyer_id()
+    end_date = parse_date_arg(request.args, 'end_date') or farm_today()
+    start_date = parse_date_arg(request.args, 'start_date') or end_date.replace(day=1)
+    require_ordered(start_date, end_date)
+    document = buyer_statement.build(FarmScope.from_request(), buyer_id, start_date, end_date)
+    return _report_response(document, export_format)
+
+
+@reports_bp.route('/api/reports/farm-performance', methods=['GET'])
+@jwt_required()
+@require_tenant_context
+@requires(REPORTS_FINANCIAL)
+def farm_performance_report():
+    """Herd, production, finance and unit economics for a bank or SACCO, at most 24 months.
+    ``format`` is json (default), pdf, xlsx, docx or csv."""
+    export_format = exporters.requested_format(request.args.get('format'))
+    start_date, end_date = farm_performance.resolve_period(
+        parse_date_arg(request.args, 'start_date'), parse_date_arg(request.args, 'end_date'), farm_today(),
+    )
+    scope = FarmScope.from_request()
+    unit_economics = _build_dairy_unit_economics_for_tenant(
+        tenant_id=scope.tenant_id, start_date=start_date, end_date=end_date,
+    )
+    document = farm_performance.build(scope, start_date, end_date, unit_economics=unit_economics)
+    return _report_response(document, export_format)

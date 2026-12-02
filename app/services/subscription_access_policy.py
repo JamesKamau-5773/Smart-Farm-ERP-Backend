@@ -43,6 +43,9 @@ WRITE_ALLOWED_ENDPOINTS = {
     'auth_verification.send_email_verification': "verifying the user's own email address",
     'auth_verification.confirm_email_verification': "verifying the user's own email address",
     'auth_google.unlink_google': "the user's own sign-in methods",
+    # The user's own read state (per user; no farm record changes).
+    'notifications.mark_notification_read': "the user's own notification read state",
+    'notifications.mark_all_notifications_read': "the user's own notification read state",
     # No farm session: the WhatsApp bot refuses writes itself (whatsapp_command_router).
     'whatsapp.receive_webhook': 'no session; the bot refuses farm writes itself',
 }

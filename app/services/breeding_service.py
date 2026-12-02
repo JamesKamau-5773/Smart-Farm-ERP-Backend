@@ -21,7 +21,7 @@ from app import db
 from app.models.livestock import CowStatus, HeatObservation
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.reproduction_service import ReproductionService
-from app.tasks.breeding_tasks import schedule_pregnancy_check_reminder
+from app.services.breeding_reminder_service import BreedingReminderService
 from app.utils.clock import farm_today
 from app.utils.api_errors import ApiError, ErrorCode
 
@@ -188,6 +188,7 @@ class BreedingService:
             "certificate_image_url": log.certificate_image_url,
             "heat_observation_id": log.heat_observation.id if log.heat_observation else None,
             "status": log.status,
+            **ReproductionService.insemination_timing(log.insemination_date, log.status),
         }
 
     @staticmethod
@@ -525,12 +526,7 @@ class BreedingService:
         response = BreedingService._build_insemination_payload(log, milestones)
         response["stock_level_remaining"] = stock_level_remaining
 
-        schedule_pregnancy_check_reminder(
-            tenant_id=tenant_id,
-            cow_id=livestock.id,
-            breeding_log_id=log.id,
-            insemination_date=insemination_date,
-        )
+        BreedingReminderService.schedule(log)
 
         return response
 
@@ -626,6 +622,7 @@ class BreedingService:
         log.external_sire_code = external_sire_code
         log.provided_by = provided_by
         log.sire_pta_scores = sire_pta_scores
+        date_moved = log.insemination_date != insemination_date
         log.insemination_date = insemination_date
         log.expected_calving_date = ReproductionService.calculate_milestones(insemination_date)["expected_calving_date"]
         log.insemination_time = BreedingService._extract_insemination_time(data)
@@ -637,6 +634,9 @@ class BreedingService:
         log.is_repeat_service = bool(data.get("is_repeat_service", data.get("isRepeatService", False)))
 
         BreedingLogRepository.save()
+        if date_moved:
+            # Reminders queued for the old date find nothing due and write nothing.
+            BreedingReminderService.schedule(log)
 
         milestones = ReproductionService.calculate_milestones(insemination_date)
         sire_label = semen.bull_name if semen else external_sire_code or "Unknown sire"
@@ -686,7 +686,8 @@ class BreedingService:
             event_data={'breeding_log_id': log.id, 'status': status},
         )
 
-        return {"message": "Breeding status updated.", "id": log.id, "status": log.status}
+        return {"message": "Breeding status updated.", "id": log.id, "status": log.status,
+                **ReproductionService.insemination_timing(log.insemination_date, log.status)}
 
     @staticmethod
     def _sync_cow_status_with_outcome(livestock, log) -> None:
@@ -732,7 +733,8 @@ class BreedingService:
             event_data={'breeding_log_id': log.id, 'status': status},
         )
 
-        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status}
+        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status,
+                **ReproductionService.insemination_timing(log.insemination_date, log.status)}
 
     @staticmethod
     def bull_performance_summary(tenant_id: int):

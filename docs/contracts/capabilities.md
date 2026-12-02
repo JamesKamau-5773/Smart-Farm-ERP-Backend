@@ -33,7 +33,9 @@ How an action is decided:
 | `milk.hold.record` | Put a cow's milk on hold. | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
 | `milk.release` | Lock or release a cow's milk for sale (the safety hard lock). | exactly ADMIN, FARMER, FARM_ADMIN, VETERINARY_DOCTOR | medical | — | — | yes |
 | `milk.test.record` | Record a milk test (a FAIL puts the milk on hold). | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
+| `notifications.view` | See the farm's notifications (breeding reminders, heat alerts), mark them read and get them by email. | FARMER | breeding | breeding | — | no |
 | `production.yield.verify` | Mark a milk record as verified. | exactly ADMIN, FARMER, FARM_ADMIN, FARM_MANAGER | production | — | — | yes |
+| `reports.financial` | View and download buyer statements and the farm performance report. | FARMER | reports | finance | — | no |
 | `staff.onboard` | Invite or set up a login for a staff member's employee record. | FARMER | member_admin | member_admin | — | yes |
 | `staff.password_reset` | Issue a one-time password reset link for a lower-ranked user. | any role meeting the condition | — | — | member-administration rank 70 or more (FARM_ADMIN, ADMIN, a single-farm FARMER, or the platform admin after two-factor authentication) | yes |
 | `subscription.pay` | Pay for the farm's subscription. | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace; only once subscriptions have started, never in the demo or for the platform admin | no |

@@ -425,6 +425,45 @@ have (no grant is written, moved or backfilled).
 4. [once] Tell the frontend about the Phase 2b section of
    [contracts/frontend-impact-phase-2.md](contracts/frontend-impact-phase-2.md).
 
+## Report exports — buyer statements and farm performance
+
+No migration and no new environment variable.
+
+1. [once] Install the new requirements on deploy (`pip install -r requirements.txt`): `openpyxl`
+   (Excel) and `python-docx` (Word), with their dependencies `et_xmlfile` and `lxml`. PDF uses the
+   WeasyPrint already installed.
+2. [once] Staff see these reports only with both the reports page and the finance page (action
+   `reports.financial`); farm owners and admins always do. A manager or supervisor who needs them
+   must be granted the finance page by the owner.
+3. [once] Tell the frontend about `GET /api/reports/buyer-statement` and
+   `GET /api/reports/farm-performance` (backend-endpoint-map.md, Finance). Labels are English
+   only: the backend has no stored user language yet.
+
+## Notifications — breeding reminders, heat alerts, email
+
+One migration: `v4a5b6c7d8e9` (new tables `notifications` and `notification_reads`; no existing
+row changes). No new environment variable.
+
+1. [once] `flask --app run:app db upgrade` before the new code serves traffic.
+2. [once] **Celery must actually run in production.** render.yaml has no Celery worker, no beat
+   and no Redis, so today nothing queued ever runs (this was already true of the old day-21
+   reminder). Before relying on reminders, heat alerts or notification emails:
+   - a Redis instance, with `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` set on the web service
+     and the worker;
+   - a background worker: `celery -A celery_worker.celery worker --loglevel=info`;
+   - exactly one beat process: `celery -A celery_worker.celery beat --loglevel=info` (or `-B` on a
+     single worker). Beat runs `send_heat_window_notifications` daily at 06:00 Africa/Nairobi
+     (`app/celery_utils.py`). Locally, docker-compose has the worker but no beat.
+3. [once] New inseminations queue `send_breeding_reminder` twice (day 21 return-to-heat, day 45
+   pregnancy check, 06:00 farm time). Reminders queued earlier under `send_pregnancy_check_reminder`
+   still run (kept as the day-21 reminder), so don't purge the queue.
+4. [once] Email: each new notification queues one `send_email_task` per recipient with an email
+   address (owner, farm admins, staff with the breeding page), through `app/services/email_sender.py`.
+   Without `RESEND_API_KEY` and `EMAIL_FROM` the task logs and drops the message; the notification
+   is unaffected either way.
+5. [once] Tell the frontend: `GET /api/v1/notifications`, `PATCH /api/v1/notifications/<id>/read`,
+   `PATCH /api/v1/notifications/read-all`, `GET /api/v1/breeding/heats-due` (backend-endpoint-map.md).
+
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
 Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks

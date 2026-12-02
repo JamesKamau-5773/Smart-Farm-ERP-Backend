@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 from sqlalchemy import func, case
@@ -152,6 +152,22 @@ class BreedingLogRepository:
         except SQLAlchemyError:
             db.session.rollback()
             raise Exception("Failed, Database error while updating breeding log.")
+
+    @staticmethod
+    def check_due_counts(tenant_id: int, today: date) -> dict:
+        """Breeding logs without a recorded outcome whose return-to-heat or pregnancy check is due
+        (the rule of ReproductionService.insemination_timing, counted in SQL)."""
+        from app.services.reproduction_service import ReproductionService as R
+
+        heat_from = today - timedelta(days=R.RETURN_TO_HEAT_CHECK_DAYS)
+        check_from = today - timedelta(days=R.PREGNANCY_CHECK_DAYS)
+        heat, check = db.session.query(
+            func.count(case((BreedingLog.insemination_date.between(check_from + timedelta(days=1), heat_from), 1))),
+            func.count(case((BreedingLog.insemination_date <= check_from, 1))),
+        ).filter(
+            BreedingLog.tenant_id == tenant_id, BreedingLog.status == R.OUTCOME_PENDING,
+        ).one()
+        return {'return_to_heat_check_due_count': int(heat), 'pregnancy_check_due_count': int(check)}
 
 
 class HeatObservationRepository:

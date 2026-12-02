@@ -122,6 +122,7 @@ def create_app(config_class=Config):
     from app.models.mfa import MfaSession, UserMfaCredential, UserMfaRecoveryCode
     from app.models.job_run import JobRun
     from app.models.subscription import SubscriptionLedgerEntry
+    from app.models.notification import Notification
 
     from app.services.session_service import SessionService
 
@@ -149,6 +150,7 @@ def create_app(config_class=Config):
     from app.api.auth_verification import auth_verification_bp
     from app.api.operations import operations_bp, operations_alias_bp
     from app.api.breeding import breeding_bp
+    from app.api.notifications import notifications_bp
     from app.api.export import export_bp
     from app.api.inventory import inventory_bp
     from app.api.finance import finance_bp
@@ -186,6 +188,7 @@ def create_app(config_class=Config):
     app.register_blueprint(operations_bp, url_prefix='/api/operations')
     app.register_blueprint(operations_alias_bp)
     app.register_blueprint(breeding_bp, url_prefix='/api/v1/breeding')
+    app.register_blueprint(notifications_bp, url_prefix='/api/v1/notifications')
     app.register_blueprint(export_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(finance_bp, url_prefix='/api/finance')

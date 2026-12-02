@@ -22,6 +22,25 @@ class _FallbackCelery:
     def send_task(self, *args, **kwargs):
         raise RuntimeError('Celery is not installed in this environment.')
 
+def beat_settings(app) -> dict:
+    """Periodic tasks for ``celery beat``, in farm time. Old-style names, like the rest of the
+    Celery settings taken from the Flask config (Celery refuses a mix of old and new names)."""
+    from celery.schedules import crontab
+
+    from app.utils.clock import DEFAULT_FARM_TIMEZONE
+
+    return {
+        'CELERY_TIMEZONE': app.config.get('FARM_TIMEZONE', DEFAULT_FARM_TIMEZONE),
+        'CELERYBEAT_SCHEDULE': {
+            # Heat windows opening today and tomorrow (app/services/heat_alert_service.py).
+            'heat-window-notifications': {
+                'task': 'app.tasks.breeding_tasks.send_heat_window_notifications',
+                'schedule': crontab(hour=6, minute=0),
+            },
+        },
+    }
+
+
 def make_celery(app):
     if Celery is None:
         return _FallbackCelery()
@@ -32,6 +51,7 @@ def make_celery(app):
         broker=app.config['CELERY_BROKER_URL']
     )
     celery.conf.update(app.config)
+    celery.conf.update(beat_settings(app))
 
     class ContextTask(celery.Task):
         def __call__(self, *args, **kwargs):
