@@ -439,6 +439,29 @@ No migration and no new environment variable.
    `GET /api/reports/farm-performance` (backend-endpoint-map.md, Finance). Labels are English
    only: the backend has no stored user language yet.
 
+## Receipt template — one customer copy (preview and PDF)
+
+Three migrations, after Phase 4's `z8e9f0a1b2c3`: `rc01a2b3c4d5` (new nullable `farms.receipt_phone`),
+`rc02b3c4d5e6` (new table `receipt_documents` and its append-only trigger),
+`rc03c4d5e6f7` (removes the restyle exception from `prevent_receipt_mutation`, where that trigger
+exists). No existing row changes. No new environment variable.
+
+1. [once] `flask --app run:app db upgrade` before the new code serves traffic.
+2. [once] **Re-render policy for existing receipts: none.** No stored receipt PDF is re-rendered or
+   replaced, and no fingerprint changes. Receipts issued under template 3 keep their original;
+   the first time one is downloaded or shared, a template-4 copy (in the language asked for) is
+   made and stored in `receipt_documents` beside it. Voiding stores the voided copy at once; that
+   copy is what the PDF route serves from then on. `scripts/upgrade_receipt_pdfs.py` is gone, and
+   the database now refuses any rewrite of an original, even with
+   `app.allow_receipt_document_restyle` set.
+3. [once] Rendering uses WeasyPrint and the DejaVu Sans font, as template 3 did; nothing new to
+   install. Each stored copy is about 11 KB; at most one per receipt, status and language.
+4. [once] Tell the frontend: `docs/contracts/frontend-impact-receipt-template.md` (modal shows
+   `GET /api/finance/receipts/<id>/preview` in a sandboxed iframe; no CSP change) and
+   `docs/contracts/receipts.md` (closes BR-024: receipt statuses are exactly `ISSUED`, `VOIDED`).
+5. [each deploy, until done] Kiswahili marked `# REVIEW` in `app/services/receipt_labels.py`
+   needs a native speaker's check; customers see it.
+
 ## Notifications — breeding reminders, heat alerts, email
 
 One migration: `v4a5b6c7d8e9` (new tables `notifications` and `notification_reads`; no existing

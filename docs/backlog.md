@@ -98,7 +98,7 @@ recorded ones). By file:
 |---|---|
 | `app/api/nutrition.py` | 41 |
 | `app/api/operations.py` | 31 |
-| `app/api/finance.py` | 24 |
+| `app/api/finance.py` | 22 |
 | `app/api/hr.py` | 22 |
 | `app/api/inventory.py` | 12 |
 | `app/api/clinical.py` | 11 |
@@ -175,3 +175,26 @@ migration), set by sign-up and cooperative creation, filled from the first accou
 farms, and changed only by an explicit ownership transfer. Needed once owners can be deactivated
 or replaced: today a deactivated first account that never verified leaves its farm NOT_STARTED.
 Owner by role is not an alternative: FARMER and ADMIN are not unique in a tenant.
+
+## Sign-up names tenants "<farm> Tenant"
+
+Both sign-up paths name a new tenant `f'{farm_name} Tenant'` when the client sends no
+`tenant_name`: social sign-up (`app/services/social_login_service.py`) and phone/password sign-up
+(`app/services/auth_service.py`). The name used to print as "Issued by" on receipts; template 4
+prints the farm name instead, but the suffix remains wherever else the tenant name is shown. Name
+the tenant after the farm in both paths (one shared default), and decide whether to rename existing
+`… Tenant` tenants (a data migration, with the platform admin's say).
+
+## Receipt language from the user's own setting (Phase 5)
+
+Receipts (preview and PDF) take `?lang=`, then `Accept-Language`, then English
+(`app/utils/language.request_language`). When `users.preferred_language` exists, fall back to it
+before `Accept-Language`, in that one function; `notification_service.user_language` reads the
+same setting.
+
+## Receipt routes still on role_required
+
+`POST /api/finance/transactions/<id>/receipt` (issue), `POST /api/finance/receipts/<id>/void` and
+`GET /api/finance/receipts/<id>/audit` still use `@role_required`. Name them (`finance.receipt.issue`,
+`finance.receipt.void`, `finance.receipt.audit`) the way `finance.receipt.view` was: record the
+access matrix first, then switch.
