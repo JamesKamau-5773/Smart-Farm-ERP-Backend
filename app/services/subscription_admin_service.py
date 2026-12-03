@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from app import db
 from app.models.subscription import LedgerKind, SubscriptionLedgerEntry
@@ -18,17 +18,12 @@ from app.models.tenant import Tenant
 from app.services import subscription_service as subscriptions
 from app.services.audit_service import record_audit
 from app.services.platform_account_service import AccountChangePlan, _check_reason, _cli_actor
+from app.services.subscription_payments import (
+    AUDIT_ACTIONS, PaymentRefused, add_entry, kes as _kes, prepare_payment, record_payment,
+)
 from app.services.subscription_status import COMP_MAX_DAYS
 from app.utils.clock import farm_day_bounds, farm_today, to_farm_date, utc_now
 from app.utils.jwt_payload import parse_public_id, public_tenant_id
-
-AUDIT_ACTIONS = {
-    LedgerKind.PAYMENT: 'SUBSCRIPTION_PAYMENT_RECORDED',
-    LedgerKind.COMP: 'SUBSCRIPTION_COMP_GRANTED',
-    LedgerKind.REVOCATION: 'SUBSCRIPTION_ENTRY_REVOKED',
-    LedgerKind.REFUND_NOTE: 'SUBSCRIPTION_REFUND_NOTED',
-}
-
 
 class FarmNotFound(LookupError):
     pass
@@ -49,10 +44,6 @@ def _farm_refusal(tenant: Tenant) -> Optional[str]:
     return None
 
 
-def _kes(amount) -> str:
-    return f'KES {Decimal(amount):,.0f}'
-
-
 def _period_line(tenant: Tenant) -> str:
     state = subscriptions.compute_state(tenant)
     if state is None:
@@ -62,28 +53,19 @@ def _period_line(tenant: Tenant) -> str:
 
 
 def _plan(title: str, tenant: Optional[Tenant], refusal: Optional[str], entry: Optional[SubscriptionLedgerEntry],
-          lines: List[str]) -> AccountChangePlan:
+          lines: List[str], write: Optional[Callable[[], SubscriptionLedgerEntry]] = None) -> AccountChangePlan:
+    """``write`` adds the entry and its audit row (default: ``entry`` as it is)."""
     plan = AccountChangePlan(title=title)
     plan.refusal = refusal
     if refusal:
         return plan
     plan.changes = [*lines, _period_line(tenant), f'audit entry {AUDIT_ACTIONS[entry.kind]}']
+    write = write or (lambda: add_entry(entry, user_id=None, actor=_cli_actor()))
 
     def apply():
-        db.session.add(entry)
-        db.session.flush()
-        record_audit(
-            user_id=None, action=AUDIT_ACTIONS[entry.kind], entity_type='Tenant', entity_id=tenant.id,
-            old_value=None, new_value={
-                'entry_id': entry.id, 'kind': entry.kind, 'months': entry.months, 'days': entry.days,
-                'amount_kes': str(entry.amount_kes) if entry.amount_kes is not None else None,
-                'quoted_amount_kes': str(entry.quoted_amount_kes) if entry.quoted_amount_kes is not None else None,
-                'tier': entry.tier, 'reference': entry.reference, 'revokes_entry_id': entry.revokes_entry_id,
-                'reason': entry.reason, **_cli_actor(),
-            }, ip_address=None,
-        )
+        written = write()
         db.session.commit()
-        plan.entry_id = entry.id
+        plan.entry_id = written.id
 
     plan.apply = apply
     return plan
@@ -107,27 +89,24 @@ def plan_payment(tenant: Tenant, *, amount_kes: int, months: int, reference: str
         refusal = '--reference is required (the M-Pesa receipt code).'
     if refusal is None and paid_on is not None and paid_on > farm_today():
         refusal = '--paid-on cannot be in the future.'
-    if refusal is None and SubscriptionLedgerEntry.query.filter_by(kind=LedgerKind.PAYMENT, reference=reference).first():
-        refusal = f'A payment with reference {reference} is already recorded.'
     if refusal:
         return _plan(title, tenant, refusal, None, [])
 
-    quote = subscriptions.quote(tenant, months, day=paid_on)
-    if Decimal(amount_kes) < quote.amount_kes:
-        return _plan(title, tenant, f'{_kes(amount_kes)} is less than the quote, {_kes(quote.amount_kes)}.', None, [])
-    entry = SubscriptionLedgerEntry(
-        tenant_id=tenant.id, kind=LedgerKind.PAYMENT, months=months, amount_kes=Decimal(amount_kes),
-        quoted_amount_kes=quote.amount_kes, tier=quote.tier.name, active_cows=quote.active_cows,
-        price_table_date=quote.table.effective_from, reference=reference, effective_at=_effective_at(paid_on),
-    )
-    extra = Decimal(amount_kes) - quote.amount_kes
-    return _plan(title, tenant, None, entry, [
+    effective_at = _effective_at(paid_on)
+    try:
+        prepared = prepare_payment(tenant, amount_kes=amount_kes, months=months, reference=reference,
+                                   effective_at=effective_at)
+    except PaymentRefused as refused:
+        return _plan(title, tenant, str(refused), None, [])
+    quote, extra = prepared.quote, prepared.credit_kes
+    return _plan(title, tenant, None, prepared.entry, [
         f'add PAYMENT: {months} month(s), {_kes(amount_kes)}, reference {reference}, paid on '
         f'{(paid_on or farm_today()).isoformat()}',
         f'quote: {_kes(quote.amount_kes)} ({quote.tier.name}, {quote.active_cows} active cows, prices from '
         f'{quote.table.effective_from.isoformat()})',
         *([f'credit: +{_kes(extra)}'] if extra else []),
-    ])
+    ], write=lambda: record_payment(tenant, amount_kes=amount_kes, months=months, reference=reference,
+                                    effective_at=effective_at, user_id=None, actor=_cli_actor(), quote=quote))
 
 
 def plan_comp(tenant: Tenant, *, days: int, reason: str) -> AccountChangePlan:

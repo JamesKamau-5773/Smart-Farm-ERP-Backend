@@ -63,6 +63,9 @@ class SubscriptionLedgerEntry(db.Model):
         db.Index('uq_subscription_ledger_one_trial', 'tenant_id', unique=True,
                  postgresql_where=db.text("kind = 'TRIAL_GRANT'")),
         db.Index('ix_subscription_ledger_tenant_effective', 'tenant_id', 'effective_at', 'id'),
+        # A receipt credits one farm once.
+        db.Index('uq_subscription_ledger_payment_reference', 'reference', unique=True,
+                 postgresql_where=db.text("kind = 'PAYMENT'")),
     )
 
 
