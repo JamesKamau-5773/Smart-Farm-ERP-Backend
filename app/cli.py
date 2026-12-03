@@ -293,6 +293,21 @@ def backfill_trials(apply):
                else 'Dry run: nothing was written. Run again with --apply to write.')
 
 
+@subscription_cli.command('reconcile')
+@click.option('--dry-run', is_flag=True, help='Count what would be queried; query and change nothing.')
+def reconcile(dry_run):
+    """Settle stuck M-Pesa payments (run every 5 minutes): one STK query per PENDING payment at least
+    2 minutes old, EXPIRED after 24 hours; lists amount mismatches to settle by hand."""
+    from app.services.subscription_reconciliation import ReconcileRefused, reconcile as run, report_lines
+
+    try:
+        result = run(apply=not dry_run)
+    except ReconcileRefused as error:
+        raise click.ClickException(str(error)) from None
+    for line in report_lines(result, apply=not dry_run):
+        click.echo(line)
+
+
 jobs_cli = AppGroup('jobs', help='Scheduled jobs (Render Cron Jobs run `flask jobs run <name>`).')
 
 

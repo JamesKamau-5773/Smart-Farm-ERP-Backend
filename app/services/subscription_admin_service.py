@@ -180,7 +180,20 @@ def status_lines(tenant: Tenant) -> List[str]:
             f'{" [REVOKED]" if entry.id in revoked else ""}'
             f'{" - " + entry.reason if entry.reason else ""}'
         )
-    return lines
+    return [*lines, *_mismatch_lines(tenant)]
+
+
+def _mismatch_lines(tenant: Tenant) -> List[str]:
+    """M-Pesa payments of the wrong amount (no time was added): to settle by hand."""
+    from app.services.subscription_reconciliation import amount_mismatches
+
+    mismatches = amount_mismatches(tenant.id)
+    if not mismatches:
+        return []
+    return [f'Amount mismatches to settle by hand ({len(mismatches)}):', *(
+        f'  payment #{request.id} {to_farm_date(request.created_at).isoformat()} asked {_kes(request.amount_kes)}, '
+        f'paid {_kes(request.paid_amount_kes or 0)}{" ref " + request.mpesa_receipt if request.mpesa_receipt else ""}'
+        for request in mismatches)]
 
 
 # -- backfill-trials ----------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 """The farm's subscription payments by M-Pesa.
 
 POST /api/subscription/payments   {plan, phone?} + Idempotency-Key: push the payment prompt (202)
+GET  /api/subscription/payments/<id>   one of the farm's payments (a stuck one is queried, at most every 30 s)
 POST /api/subscription/mpesa/callback/<token>   Safaricom's STK callback (no session)
 
 Logic lives in app/services/subscription_checkout.py; who may pay is the subscription.pay
@@ -13,6 +14,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 
 from app import db, limiter
+from app.models.subscription import SubscriptionPaymentRequest
 from app.models.tenant import Tenant
 from app.services import daraja_client, subscription_checkout, subscription_settlement
 from app.services import subscription_mpesa_settings as mpesa_settings
@@ -46,6 +48,16 @@ def start_payment():
     payment = subscription_checkout.start_payment(require_current_user(), tenant, plan=body.get('plan'),
                                                   phone=body.get('phone'))
     return jsonify({'payment': subscription_checkout.describe(payment)}), 202
+
+
+@subscription_bp.route('/payments/<int:payment_id>', methods=['GET'])
+@jwt_required()
+@requires(SUBSCRIPTION_PAY)
+def get_payment(payment_id):
+    payment = SubscriptionPaymentRequest.query.filter_by(id=payment_id, tenant_id=require_tenant_id()).first()
+    if payment is None:
+        return error_response(ErrorCode.NOT_FOUND, 'Payment not found.', status=404)
+    return jsonify({'payment': subscription_checkout.describe(subscription_settlement.refresh(payment))}), 200
 
 
 def _callback_allowed(token: str) -> bool:
