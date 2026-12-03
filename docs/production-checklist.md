@@ -522,8 +522,8 @@ in step 4.**
 5. [once] Deploy. Check the deploy log shows `w5b6c7d8e9f0`, `x6c7d8e9f0a1`, `y7d8e9f0a1b2` and `z8e9f0a1b2c3`, then
    (read-only) that every tenant has a code:
    `SELECT count(*) FROM tenants WHERE farm_code IS NULL;` (expect 0).
-   Downgrade, if needed: `flask --app run:app db downgrade u3f4a5b6c7d8` drops the table, the index,
-   the column and the sequence (payment requests and farm codes are lost; ledger entries stay).
+   Downgrade, if needed: `flask --app run:app db downgrade v4a5b6c7d8e9` drops the two tables, the index,
+   the column and the sequence (payment requests, unmatched payments and farm codes are lost; ledger entries stay).
 6. [once] Render → New → **Cron Job** from the same repo and environment, schedule `*/5 * * * *`,
    command `flask --app run:app subscription reconcile`. It queries every payment still `PENDING`
    2 minutes after its start, settles it, marks it `EXPIRED` after 24 hours, and prints the number of

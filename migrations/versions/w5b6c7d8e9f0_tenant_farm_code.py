@@ -1,7 +1,7 @@
 """The farm's short code (Phase 4).
 
 Revision ID: w5b6c7d8e9f0
-Revises: u3f4a5b6c7d8
+Revises: v4a5b6c7d8e9
 Create Date: 2026-12-02
 
 * New sequence tenant_farm_code_seq and column tenants.farm_code ('MS-0001', 'MS-0002', ...):
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 
 revision = 'w5b6c7d8e9f0'
-down_revision = 'u3f4a5b6c7d8'
+down_revision = 'v4a5b6c7d8e9'
 branch_labels = None
 depends_on = None
 
