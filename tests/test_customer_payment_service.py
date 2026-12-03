@@ -1,12 +1,15 @@
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
+
+import time_machine
 
 from app import db
 from app.models.finance import Buyer, Customer, Delivery, PaymentStatus, SalesLedger, Transaction, TransactionCategory, TransactionType
 from app.models.user import Role
 from app.services.buyer_service import BuyerService
 from app.services.payment_service import PaymentService
+from app.utils.clock import to_farm_date
 from tests.base import BaseTestCase
 
 
@@ -148,3 +151,39 @@ class CustomerPaymentServiceTestCase(BaseTestCase):
         self.assertEqual(result['transaction'].transaction_type, TransactionType.PAYMENT)
         self.assertEqual(result['transaction'].category, TransactionCategory.BUYER_PAYMENT)
         self.assertEqual(result['applied_amount'], 200.0)
+
+
+# 01:30 Nairobi is 22:30 UTC the day before: the hours when the UTC and farm dates differ.
+NAIROBI_0130 = datetime(2026, 12, 3, 22, 30, tzinfo=timezone.utc)
+NAIROBI_1200 = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
+
+
+class CustomerPaymentFarmDateTestCase(BaseTestCase):
+    """A payment dated by the user lands on that farm day (Africa/Nairobi), whatever the hour."""
+
+    def setUp(self):
+        super().setUp()
+        self.customer = Customer(tenant_id=self.tenant.id, name='Night Customer', phone_number='254700000002',
+                                 agreed_rate_per_liter=Decimal('60.00'), account_balance=Decimal('600.00'))
+        db.session.add(self.customer)
+        db.session.commit()
+
+    def _pay_on(self, day, now):
+        with time_machine.travel(now, tick=False):
+            headers = self.get_auth_headers(Role.FARMER)   # signed in on the frozen clock
+            response = self.client.post(f'/api/customers/{self.customer.id}/payments', headers=headers, json={
+                'amount': 200, 'reference_code': f'CASH-{now.hour}', 'payment_method': 'Cash', 'date': day})
+        self.assertEqual(response.status_code, 201, response.get_json())
+        return response.get_json()['transaction']
+
+    def _assert_on_farm_day(self, now):
+        payload = self._pay_on('2026-08-30', now)
+        stored = db.session.get(Transaction, payload['id']).timestamp
+        self.assertEqual(to_farm_date(stored), date(2026, 8, 30))
+        self.assertEqual(payload['date'][:10], '2026-08-30')
+
+    def test_after_midnight_nairobi(self):
+        self._assert_on_farm_day(NAIROBI_0130)
+
+    def test_at_noon_nairobi(self):
+        self._assert_on_farm_day(NAIROBI_1200)
