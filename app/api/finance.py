@@ -231,7 +231,7 @@ def record_customer_payment(customer_id):
     if data.get('date'):
         try:
             payment_date = datetime.fromisoformat(data['date']).date()
-            payment_timestamp = datetime.combine(payment_date, payment_timestamp.timetz())
+            payment_timestamp = farm_timestamp_for(payment_date, payment_timestamp)
         except (TypeError, ValueError):
             return error_response(ErrorCode.VALIDATION_ERROR, 'date must be in YYYY-MM-DD format.', status=400)
     try:

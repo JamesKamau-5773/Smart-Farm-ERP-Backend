@@ -575,6 +575,21 @@ in step 4.**
 * A receipt recorded by hand before the callback arrives is not credited twice: the callback finds
   the reference already in the ledger.
 
+## Customer payments and salary advances on the farm day
+
+No migration and no new environment variable. A customer payment or salary advance dated by the
+user now lands on that farm day (Africa/Nairobi) whatever the hour; before, one entered between
+00:00 and 03:00 Nairobi was stored on the next day. Entries already stored are not changed.
+
+1. [once, read-only, before deploying] In the Neon SQL editor, on the production branch:
+   ```sql
+   SHOW timezone;
+   ```
+   Record the result here: `____` (date checked: `____`). If it is not `Africa/Nairobi` (Neon's
+   default is UTC), fields that print a stored timestamp, such as a transaction's `date`, show the
+   UTC day for entries made between 00:00 and 03:00 Nairobi: see "Farm-time audit" in
+   [backlog.md](backlog.md). Don't change the database setting to hide it.
+
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
 Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks
