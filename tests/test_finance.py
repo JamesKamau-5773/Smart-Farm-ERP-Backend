@@ -938,41 +938,6 @@ class FinanceTestCase(BaseTestCase):
             db.session.commit()
         db.session.rollback()
 
-    def test_receipt_pdf_restyle_is_audited(self):
-        self._login('farmer', 'password')
-        customer = Customer(
-            tenant_id=self.tenant.id,
-            name='Restyle Customer',
-            phone_number='254700000088',
-            account_balance=500,
-        )
-        db.session.add(customer)
-        db.session.commit()
-        with self.client:
-            payment_response = self.client.post(f'/api/finance/customers/{customer.id}/payments', json={
-                'amount': 250,
-                'reference_code': 'RESTYLE-RECEIPT-1',
-            })
-        receipt = db.session.get(Transaction, payment_response.get_json()['transaction']['id']).receipt
-        db.session.expire(receipt, ['template_version'])
-        db.session.execute(
-            update(type(receipt))
-            .where(type(receipt).id == receipt.id)
-            .values(template_version='1')
-        )
-        db.session.commit()
-
-        upgraded_count = ReceiptService.rerender_documents_to_current_template(
-            tenant_id=self.tenant.id,
-            performed_by=self.farmer.id,
-        )
-        db.session.commit()
-
-        db.session.refresh(receipt)
-        self.assertEqual(upgraded_count, 1)
-        self.assertEqual(receipt.template_version, ReceiptService.TEMPLATE_VERSION)
-        self.assertTrue(ReceiptAuditLog.query.filter_by(receipt_id=receipt.id, action='DOCUMENT_RESTYLED').first())
-
     def test_draft_revenue_cannot_issue_receipt(self):
         transaction = Transaction(
             tenant_id=self.tenant.id,

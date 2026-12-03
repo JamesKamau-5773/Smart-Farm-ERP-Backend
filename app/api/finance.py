@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import io
 import os
 
@@ -21,8 +20,9 @@ from app.services import customer_balances
 from app.services.buyer_service import BuyerService, DuplicateBuyerError
 from app.services.customer_service import CustomerService
 from app.services.animal_cost_allocation_service import AnimalCostAllocationService
-from app.services import receipt_renderer
+from app.services import receipt_document_store, receipt_renderer
 from app.services.receipt_service import ReceiptService
+from app.utils.language import request_language
 from app.services.transaction_attachment_serializer import TransactionAttachmentSerializer
 from app.services.transaction_attachment_service import TransactionAttachmentService
 from app.repositories.ledger_query import apply_ledger_filters
@@ -829,18 +829,19 @@ def download_receipt_pdf(receipt_id):
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
-    if receipt.document_content is None:
-        # Same renderer as receipts issued with their PDF.
-        receipt.document_content = ReceiptService._render_document(receipt)
-        receipt.document_sha256 = hashlib.sha256(receipt.document_content).hexdigest()
-    ReceiptService.record_access(receipt, 'DOWNLOADED', int(get_jwt_identity()), request.remote_addr)
+    user_id = int(get_jwt_identity())
+    copy = receipt_document_store.copy_for(receipt, request_language(request), user_id)
+    ReceiptService.record_access(receipt, 'DOWNLOADED', user_id, request.remote_addr, copy.audit_details())
     db.session.commit()
-    return send_file(
-        io.BytesIO(receipt.document_content),
+    response = send_file(
+        io.BytesIO(copy.content),
         mimetype='application/pdf',
         as_attachment=True,
         download_name=receipt_renderer.download_name(receipt),
     )
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['Content-Language'] = copy.language
+    return response
 
 
 @finance_bp.route('/receipts/<int:receipt_id>/void', methods=['POST'])

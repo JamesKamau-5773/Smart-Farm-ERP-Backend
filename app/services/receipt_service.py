@@ -11,7 +11,6 @@ from app.models.farm import Farm
 from app.models.finance import (
     Buyer,
     Receipt,
-    ReceiptAuditLog,
     ReceiptStatus,
     Transaction,
     TransactionStatus,
@@ -19,7 +18,7 @@ from app.models.finance import (
 )
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.services import receipt_renderer
+from app.services import receipt_audit, receipt_document_store, receipt_renderer
 from app.services.receipt_view import farm_time
 from app.utils.clock import utc_now
 from app.utils.user_display import name_for_user
@@ -36,11 +35,7 @@ def _local_display(value) -> str | None:
 
 
 class ReceiptService:
-    # 4: the customer copy: farm name on top, only the fields that have a value, English or
-    # Kiswahili, 100 mm wide on one page, the same page as the in-app preview.
-    TEMPLATE_VERSION = '4'
-    # The copy stored when a receipt is issued; other languages are made when first asked for.
-    ISSUE_LANGUAGE = 'en'
+    TEMPLATE_VERSION = receipt_renderer.TEMPLATE_VERSION
     CURRENCY = 'KES'
 
     @staticmethod
@@ -81,18 +76,11 @@ class ReceiptService:
 
     @staticmethod
     def _audit(receipt: Receipt, action: str, performed_by: int | None, ip_address: str | None, details=None):
-        db.session.add(ReceiptAuditLog(
-            tenant_id=receipt.tenant_id,
-            receipt_id=receipt.id,
-            action=action,
-            performed_by=performed_by,
-            ip_address=ip_address,
-            details=details,
-        ))
+        receipt_audit.record(receipt, action, performed_by, ip_address, details)
 
-    @classmethod
-    def _render_document(cls, receipt: Receipt, language: str | None = None) -> bytes:
-        return receipt_renderer.pdf(receipt, language or cls.ISSUE_LANGUAGE)
+    @staticmethod
+    def _render_document(receipt: Receipt) -> bytes:
+        return receipt_renderer.pdf(receipt, receipt_renderer.ISSUE_LANGUAGE)
 
     @classmethod
     def issue(
@@ -184,41 +172,6 @@ class ReceiptService:
         cls._audit(receipt, 'ISSUED', issued_by, ip_address, {'document_sha256': receipt.document_sha256})
         return receipt
 
-    @classmethod
-    def rerender_documents_to_current_template(
-        cls,
-        *,
-        tenant_id: int | None = None,
-        performed_by: int | None = None,
-    ) -> int:
-        """Upgrade stored PDF presentation while preserving receipt identity and audit history."""
-        query = Receipt.query.filter(Receipt.template_version != cls.TEMPLATE_VERSION)
-        if tenant_id is not None:
-            query = query.filter(Receipt.tenant_id == tenant_id)
-        receipts = query.with_for_update().all()
-
-        for receipt in receipts:
-            previous_template_version = receipt.template_version
-            previous_hash = receipt.document_sha256
-            receipt.template_version = cls.TEMPLATE_VERSION
-            document = cls._render_document(receipt)
-            document_hash = hashlib.sha256(document).hexdigest()
-            receipt.document_content = document
-            receipt.document_sha256 = document_hash
-            cls._audit(receipt, 'DOCUMENT_RESTYLED', performed_by, None, {
-                'from_template_version': previous_template_version,
-                'to_template_version': cls.TEMPLATE_VERSION,
-                'previous_document_sha256': previous_hash,
-                'document_sha256': document_hash,
-            })
-        db.session.info['allow_receipt_document_restyle'] = True
-        try:
-            db.session.execute(text("SET LOCAL app.allow_receipt_document_restyle = 'on'"))
-            db.session.flush()
-        finally:
-            db.session.info.pop('allow_receipt_document_restyle', None)
-        return len(receipts)
-
     @staticmethod
     def get_for_tenant(receipt_id: int, tenant_id: int) -> Receipt | None:
         return Receipt.query.filter_by(id=receipt_id, tenant_id=tenant_id).first()
@@ -242,12 +195,16 @@ class ReceiptService:
         receipt.voided_at = utc_now()
         receipt.voided_by = voided_by
         receipt.void_reason = reason[:255]
-        cls._audit(receipt, 'VOIDED', voided_by, ip_address, {'reason': receipt.void_reason})
+        # The voided copy is stored now and served from here on; the original stays as issued.
+        voided_copy = receipt_document_store.copy_for(receipt, receipt_renderer.ISSUE_LANGUAGE, voided_by)
+        cls._audit(receipt, 'VOIDED', voided_by, ip_address, {
+            'reason': receipt.void_reason, 'voided_document_sha256': voided_copy.sha256})
         return receipt
 
     @classmethod
-    def record_access(cls, receipt: Receipt, action: str, performed_by: int | None, ip_address: str | None):
-        cls._audit(receipt, action, performed_by, ip_address)
+    def record_access(cls, receipt: Receipt, action: str, performed_by: int | None, ip_address: str | None,
+                      details: dict | None = None):
+        cls._audit(receipt, action, performed_by, ip_address, details)
 
     @staticmethod
     def serialize(receipt: Receipt) -> dict:
@@ -263,6 +220,7 @@ class ReceiptService:
             'currency': receipt.currency,
             'template_version': receipt.template_version,
             'document_sha256': receipt.document_sha256,
+            'documents': receipt_document_store.fingerprints(receipt),
             'voided_at': receipt.voided_at.isoformat() if receipt.voided_at else None,
             'voided_by': receipt.voided_by,
             'void_reason': receipt.void_reason,

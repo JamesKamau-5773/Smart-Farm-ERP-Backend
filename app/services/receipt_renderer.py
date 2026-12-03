@@ -8,6 +8,11 @@ from app.services.pdf_renderer import PdfRenderer
 from app.utils.filenames import safe_filename
 
 TEMPLATE = 'pdf/receipt.html'
+# 4: the customer copy: farm name on top, only the fields that have a value, English or
+# Kiswahili, 100 mm wide on one page, the same page as the in-app preview.
+TEMPLATE_VERSION = '4'
+# The language of the original, stored when a receipt is issued; other copies are made when asked for.
+ISSUE_LANGUAGE = 'en'
 # Sized for phones: about the width of a till roll, one page as tall as the receipt.
 PAGE_WIDTH_MM = 100
 
