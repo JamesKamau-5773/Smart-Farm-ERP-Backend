@@ -175,3 +175,31 @@ migration), set by sign-up and cooperative creation, filled from the first accou
 farms, and changed only by an explicit ownership transfer. Needed once owners can be deactivated
 or replaced: today a deactivated first account that never verified leaves its farm NOT_STARTED.
 Owner by role is not an alternative: FARMER and ADMIN are not unique in a tenant.
+
+## Farm-time audit
+
+Rule: farm days come from `app/utils/clock.py` only; storage is UTC. Two dated-entry bugs that broke
+it (a customer payment or salary advance dated between 00:00 and 03:00 Nairobi landed on the next
+farm day) were fixed with `clock.farm_timestamp_for`. These places still take a day from UTC, or
+from whatever time zone the database session uses, and need the same review:
+
+* `.date()` on a stored timestamp (the day of the DB session's time zone, not the farm's):
+  `app/api/operations.py:208`, `app/api/operations.py:235`,
+  `app/services/animal_cost_allocation_service.py:66`.
+* A timestamp rendered in the DB session's time zone, read by clients as a date:
+  `app/api/finance.py:113` (`date`: the transaction's `timestamp.isoformat()`; the frontend reads its
+  first 10 characters).
+* Farm days turned into UTC-midnight windows (padded by a day, so mostly harmless; still not the
+  farm's day): `app/api/operations.py:225-226`, `app/repositories/supply_repo.py:219-220`,
+  `app/repositories/supply_repo.py:301-302`, `app/services/nutrition_service.py:78-82`.
+* Farm days stored as UTC midnight: `app/services/breeding_service.py:508`,
+  `app/services/breeding_accounting_service.py:279`, `app/services/calving_service.py:178`,
+  `app/services/calving_service.py:190`, `app/services/animal_timeline_service.py:103`.
+
+Why the tests miss these: the local test database's session time zone is `Africa/Nairobi`, so a
+stored timestamp comes back on the farm's clock and `.date()` happens to give the farm day.
+Production (Neon) may use UTC (see the checklist's `SHOW timezone;` step), where the same code gives
+the UTC day. The audit should run the suite with the DB session in UTC (e.g. `-c timezone=UTC` in
+the test engine's connection options), freeze tests at 01:30 Nairobi, and replace each `.date()` on
+a stored timestamp with `clock.to_farm_date` (and each picked day with `clock.farm_timestamp_for` or
+`clock.farm_day_bounds`).
