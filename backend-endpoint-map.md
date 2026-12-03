@@ -67,6 +67,14 @@ Where implemented, filtering supports `q` and route-specific keys such as `statu
   with `violations`; `403 PASSWORD_RESET_REQUIRED` while a forced reset is pending (use
   `POST /api/auth/change-password`); 429 after 5 attempts in 10 minutes. Demo sessions get `DEMO_READ_ONLY`.
 
+## Subscription
+
+Paying the farm's subscription by M-Pesa STK push (Phase 4). Contract: [docs/contracts/frontend-impact-phase-4.md](docs/contracts/frontend-impact-phase-4.md).
+
+- `POST /api/subscription/payments` (`subscription.pay`; `Idempotency-Key` required; body `{plan: MONTHLY|YEARLY, phone?}`; `202 {payment}`)
+- `GET /api/subscription/payments/<id>` (`subscription.pay`; the farm's own payments only)
+- `POST /api/subscription/mpesa/callback/<token>` (Safaricom only: no session; a wrong token is `404`)
+
 ## HR
 
 - `POST /api/hr/staff`
