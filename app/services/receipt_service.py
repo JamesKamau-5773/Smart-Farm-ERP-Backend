@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from flask import render_template
 from sqlalchemy import text
@@ -23,6 +24,10 @@ from app.utils.brand_assets import logo_data_uri
 from app.utils.clock import farm_timezone, utc_now
 from app.utils.user_display import name_for_user
 from weasyprint import HTML
+
+
+# ``issue(note=...)`` default: the note is the transaction's own description.
+_TRANSACTION_DESCRIPTION = object()
 
 
 def _local_display(value) -> str | None:
@@ -107,11 +112,22 @@ class ReceiptService:
         ip_address: str | None = None,
         issued_at: datetime | None = None,
         render_document: bool = True,
+        balance_after: Decimal | None = None,
+        note: str | None | object = _TRANSACTION_DESCRIPTION,
     ) -> Receipt:
         """Issue the receipt for a posted payment or revenue. ``issued_at`` defaults to now; the demo
         seed passes the payment's own time so its receipts read as issued when the money came in.
         ``render_document=False`` leaves the PDF to be made on first download (the demo, which
-        can't download, skips rendering dozens of PDFs each morning)."""
+        can't download, skips rendering dozens of PDFs each morning).
+
+        ``balance_after`` is what the payer still owes once this payment is applied (negative: credit
+        on account). Only the paths that change that balance know it, so they pass it after applying
+        the payment, in the same database transaction; it is frozen in the snapshot and never
+        recomputed. Without it the receipt shows no balance.
+
+        ``note`` is the description the farmer typed, the only one the customer copy shows. Paths that
+        write a description of their own when none was typed ("Payment from ...") pass what was typed
+        (``None`` for nothing); the rest leave it as the transaction's description."""
         if transaction.id is None:
             db.session.flush()
 
@@ -138,7 +154,7 @@ class ReceiptService:
                 'registration_number': tenant.registration_number,
                 'region': tenant.region,
             },
-            'farm': {'id': farm.id, 'name': farm.name},
+            'farm': {'id': farm.id, 'name': farm.name, 'receipt_phone': farm.receipt_phone},
             'transaction_date': locked_transaction.timestamp.isoformat() if locked_transaction.timestamp else None,
             'transaction_type': cls._enum_value(locked_transaction.transaction_type),
             'transaction_status': locked_transaction.status,
@@ -151,7 +167,9 @@ class ReceiptService:
             'payment_method': locked_transaction.payment_method,
             'payment_reference': locked_transaction.reference_code,
             'description': locked_transaction.description,
+            'note': (locked_transaction.description if note is _TRANSACTION_DESCRIPTION else note) or None,
             'issuer': {'id': issuer.id, 'name': name_for_user(issuer)} if issuer else None,
+            'balance_after': float(round(Decimal(balance_after), 2)) if balance_after is not None else None,
         }
         receipt = Receipt(
             tenant_id=tenant.id,

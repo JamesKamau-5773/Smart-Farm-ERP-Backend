@@ -13,6 +13,9 @@ class Farm(db.Model):
     # Which of Morning, Midday, Evening the farm milks, in that order; NULL is the default
     # (MilkSession.FARM_DEFAULT). Read through ``sessions``; set by PATCH /api/farm/settings.
     milking_sessions = db.Column(db.JSON, nullable=True)
+    # The phone printed on customer receipts (E.164), chosen by the owner; NULL prints none.
+    # Set by PATCH /api/farm/settings; copied into each receipt's snapshot when it is issued.
+    receipt_phone = db.Column(db.String(20), nullable=True)
 
     @property
     def sessions(self) -> list:
