@@ -5,7 +5,9 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from app import db
-from app.models.subscription import LedgerKind, PaymentStatus, SubscriptionLedgerEntry, SubscriptionPaymentRequest
+from app.models.subscription import (
+    LedgerKind, PaymentStatus, SubscriptionLedgerEntry, SubscriptionPaymentRequest, UnmatchedMpesaPayment,
+)
 from app.services.daraja_client import QueryOutcome
 from app.utils.clock import utc_now
 from tests.factories import make_tenant
@@ -76,8 +78,8 @@ class PaymentStatusEndpointTestCase(PaymentTestCase):
 
 class ReconcileTestCase(PaymentTestCase):
 
-    def _cli(self, *args):
-        result = self.app.test_cli_runner().invoke(args=['subscription', *args])
+    def _cli(self, *args, input=None):
+        result = self.app.test_cli_runner().invoke(args=['subscription', *args], input=input)
         db.session.expire_all()
         return result
 
@@ -140,3 +142,21 @@ class ReconcileTestCase(PaymentTestCase):
         self.assertEqual(query.call_count, 2)
         self.assertIn('errors: 1', result.output)
         self.assertEqual(self._statuses()[first.id], PaymentStatus.PENDING)
+
+    def test_lists_unmatched_payments_by_receipt_until_settled_by_hand(self):
+        for receipt in ('TLC1UNMAT1', 'TLC1UNMAT2'):
+            db.session.add(UnmatchedMpesaPayment(mpesa_receipt=receipt, amount_kes=Decimal('1500'),
+                                                 phone_masked='+254*****678'))
+        db.session.commit()
+        result = self._cli('reconcile')
+        self.assertIn('unmatched M-Pesa payments to settle by hand: 2 (TLC1UNMAT1, TLC1UNMAT2)', result.output)
+        status = self._cli('status', '--farm', str(self.tenant_id))
+        self.assertIn('Any farm: unmatched M-Pesa payments to settle by hand: 2', status.output)
+        for output in (result.output, status.output):
+            self.assertNotIn('+254', output)
+
+        # Recorded by hand against the right farm: no longer listed.
+        recorded = self._cli('record-payment', '--farm', str(self.tenant_id), '--amount', '1500', '--months', '1',
+                             '--reference', 'TLC1UNMAT1', input='y\n')
+        self.assertEqual(recorded.exit_code, 0, recorded.output)
+        self.assertIn('settle by hand: 1 (TLC1UNMAT2)', self._cli('reconcile').output)

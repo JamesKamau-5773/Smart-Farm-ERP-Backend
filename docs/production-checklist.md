@@ -466,12 +466,13 @@ row changes). No new environment variable.
 
 ## Phase 4 — automatic M-Pesa payments for subscriptions
 
-Three migrations, all add-only:
+Four migrations, all add-only:
 
 * `w5b6c7d8e9f0`: a new column `tenants.farm_code` (`MS-0001`, …), backfilled for existing tenants
   in id order, then NOT NULL and unique; a new sequence numbers new tenants.
 * `x6c7d8e9f0a1`: a unique index on the ledger PAYMENT reference (a receipt credits once).
 * `y7d8e9f0a1b2`: a new table `subscription_payment_requests`.
+* `z8e9f0a1b2c3`: a new table `subscription_unmatched_mpesa_payments`.
 
 New environment variables `SUBSCRIPTION_MPESA_*` (separate from the paused customer-payment
 `MPESA_*`). Every Safaricom call is mocked in the tests: **the first real calls are the sandbox run
@@ -518,7 +519,7 @@ in step 4.**
    * Cancel one prompt on the phone: the payment becomes `FAILED` (`result_code` 1032).
    * Start one and do not answer it: after the cron job's next run past 2 minutes it is settled by
      the STK query (usually `FAILED`, 1037 or 1032; whatever Daraja answers, it must leave `PENDING`).
-5. [once] Deploy. Check the deploy log shows `w5b6c7d8e9f0`, `x6c7d8e9f0a1` and `y7d8e9f0a1b2`, then
+5. [once] Deploy. Check the deploy log shows `w5b6c7d8e9f0`, `x6c7d8e9f0a1`, `y7d8e9f0a1b2` and `z8e9f0a1b2c3`, then
    (read-only) that every tenant has a code:
    `SELECT count(*) FROM tenants WHERE farm_code IS NULL;` (expect 0).
    Downgrade, if needed: `flask --app run:app db downgrade u3f4a5b6c7d8` drops the table, the index,
@@ -526,7 +527,8 @@ in step 4.**
 6. [once] Render → New → **Cron Job** from the same repo and environment, schedule `*/5 * * * *`,
    command `flask --app run:app subscription reconcile`. It queries every payment still `PENDING`
    2 minutes after its start, settles it, marks it `EXPIRED` after 24 hours, and prints the number of
-   `AMOUNT_MISMATCH` payments and their farm codes (no phones). `--dry-run` counts without
+   `AMOUNT_MISMATCH` payments and their farm codes, and of unmatched payments and their receipts
+   (no phones). `--dry-run` counts without
    querying or changing anything.
 7. [once] Only after a real production payment of the smallest amount has gone through end to end
    (then revoke it with `subscription revoke` and `refund-note`, or keep it as the farm's real
@@ -541,6 +543,12 @@ in step 4.**
   the quote) or refund it and note it (`refund-note`).
 * **EXPIRED** but the payer shows an M-Pesa receipt: the money arrived without a definite answer
   within 24 hours. Record it with `record-payment` and the receipt.
+* **Unmatched M-Pesa payments** (listed by the cron job's output and by `subscription status`, as
+  counts and receipts, no phones): a success callback that matches no payment request, e.g. the push
+  timed out on the server but the payer paid anyway. Stored once per receipt (masked phone, amount,
+  transaction time); no time was added. Find the farm from the M-Pesa portal (the account
+  reference is its farm code), then `record-payment --reference <receipt>` (or refund it and
+  `refund-note --reference <receipt>`). A receipt recorded either way drops off the list.
 * A receipt recorded by hand before the callback arrives is not credited twice: the callback finds
   the reference already in the ledger.
 

@@ -21,6 +21,7 @@ import requests
 from requests.auth import HTTPBasicAuth
 
 from app.utils.clock import farm_now, farm_timezone, from_farm_wall_clock
+from app.utils.masking import mask_phone
 
 BASE_URLS = {
     'production': 'https://api.safaricom.co.ke',
@@ -212,12 +213,13 @@ def stk_query(credentials: DarajaCredentials, checkout_request_id: str, *, now: 
 
 @dataclass(frozen=True)
 class StkCallback:
-    """What Safaricom's STK callback says (the payer's phone is deliberately not kept)."""
+    """What Safaricom's STK callback says. The payer's phone is kept only masked."""
     checkout_request_id: Optional[str]
     result_code: Optional[str]
     amount: Optional[Decimal] = None
     receipt: Optional[str] = None
     transaction_at: Optional[datetime] = None   # UTC
+    phone_masked: Optional[str] = None
 
     @property
     def succeeded(self) -> bool:
@@ -251,4 +253,5 @@ def parse_stk_callback(body) -> Optional[StkCallback]:
         amount=amount,
         receipt=str(values['MpesaReceiptNumber']) if values.get('MpesaReceiptNumber') else None,
         transaction_at=transaction_time(values.get('TransactionDate')),
+        phone_masked=mask_phone(values.get('PhoneNumber')) or None,
     )

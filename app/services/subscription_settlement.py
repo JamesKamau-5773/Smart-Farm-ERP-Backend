@@ -12,6 +12,9 @@ PENDING request is ever settled. Money reaches the ledger only through
   ``flask subscription reconcile`` and ``status`` for settlement by hand.
 * FAILED: Daraja's definite failure (cancelled, timed out on the phone, ...).
 * EXPIRED: no definite answer 24 hours after the start.
+
+A success callback that matches no request is stored as an UnmatchedMpesaPayment (once per
+receipt) for settlement by hand; it never credits time.
 """
 from __future__ import annotations
 
@@ -20,8 +23,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy.dialects.postgresql import insert
+
 from app import db
-from app.models.subscription import LedgerKind, PaymentStatus, SubscriptionLedgerEntry, SubscriptionPaymentRequest
+from app.models.subscription import (
+    LedgerKind, PaymentStatus, SubscriptionLedgerEntry, SubscriptionPaymentRequest, UnmatchedMpesaPayment,
+)
 from app.models.tenant import Tenant
 from app.services import daraja_client
 from app.services import subscription_mpesa_settings as settings
@@ -196,6 +203,9 @@ def handle_callback(callback: daraja_client.StkCallback) -> None:
     """Safaricom's callback for a push: a hint. Only a PENDING request with that checkout id is
     considered, and only the server's own STK query settles it; anything else changes nothing."""
     request = SubscriptionPaymentRequest.query.filter_by(checkout_request_id=callback.checkout_request_id).first()
+    if request is None and callback.succeeded:
+        _store_unmatched(callback)
+        return
     if request is None or request.status != PaymentStatus.PENDING:
         log.info('subscription payment callback ignored', extra={
             'event': 'subscription.callback_ignored', 'payment_id': request.id if request else None,
@@ -215,3 +225,19 @@ def _note_success(request_id: int, callback: daraja_client.StkCallback) -> None:
         request.paid_amount_kes = callback.amount
         request.paid_at = callback.transaction_at
     db.session.commit()
+
+
+def _store_unmatched(callback: daraja_client.StkCallback) -> None:
+    """Money no stored request explains: kept once per receipt (masked phone only), never credited."""
+    if not callback.receipt:
+        log.warning('subscription payment callback unmatched, no receipt',
+                    extra={'event': 'subscription.callback_unmatched_no_receipt'})
+        return
+    db.session.execute(insert(UnmatchedMpesaPayment).values(
+        mpesa_receipt=callback.receipt, checkout_request_id=callback.checkout_request_id,
+        amount_kes=callback.amount, phone_masked=callback.phone_masked, transaction_at=callback.transaction_at,
+        received_at=utc_now(),
+    ).on_conflict_do_nothing(index_elements=['mpesa_receipt']))
+    db.session.commit()
+    log.warning('subscription payment callback unmatched', extra={
+        'event': 'subscription.callback_unmatched', 'phone': callback.phone_masked})

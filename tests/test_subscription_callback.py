@@ -6,7 +6,9 @@ from decimal import Decimal
 
 from app import db
 from app.models.audit import AuditLog
-from app.models.subscription import LedgerKind, PaymentStatus, SubscriptionLedgerEntry, SubscriptionPaymentRequest
+from app.models.subscription import (
+    LedgerKind, PaymentStatus, SubscriptionLedgerEntry, SubscriptionPaymentRequest, UnmatchedMpesaPayment,
+)
 from app.services import subscription_service, subscription_settlement
 from app.services.daraja_client import DarajaUnavailable, QueryOutcome
 from tests.payment_helpers import CALLBACK_TOKEN, PaymentTestCase, mock_push, mock_query, query_result
@@ -90,12 +92,27 @@ class CallbackTestCase(PaymentTestCase):
         self.assertEqual(self.payment().status, PaymentStatus.PENDING)
         self.assertEqual(self.payment().mpesa_receipt, None)
 
-    def test_an_unmatched_callback_changes_nothing(self):
+    def test_an_unmatched_success_is_stored_once_and_never_credited(self):
+        period_end = subscription_service.compute_state(self.tenant).timeline.period_last_day
         with mock_query() as query:
-            self.assertEqual(self.callback(success_body(checkout_id='ws_CO_unknown')).get_json(), ACK)
+            for _ in range(2):   # Safaricom may send it twice
+                self.assertEqual(self.callback(success_body(checkout_id='ws_CO_unknown')).get_json(), ACK)
         query.assert_not_called()
         self.assertEqual(self.payments(), [])
         self.assertEqual(self.payment().status, PaymentStatus.PENDING)
+        self.assertEqual(subscription_service.compute_state(self.tenant).timeline.period_last_day, period_end)
+        [unmatched] = UnmatchedMpesaPayment.query.all()
+        self.assertEqual((unmatched.mpesa_receipt, unmatched.amount_kes, unmatched.phone_masked,
+                          unmatched.transaction_at, unmatched.checkout_request_id),
+                         ('TLC1ABCD2E', Decimal('1500'), '+254*****678', TRANSACTION_AT, 'ws_CO_unknown'))
+        stored = ' '.join(str(value) for value in vars(unmatched).values())
+        self.assertNotIn('712345678', stored)
+
+    def test_an_unmatched_failure_is_not_stored(self):
+        with mock_query() as query:
+            self.assertEqual(self.callback(failure_body(checkout_id='ws_CO_unknown')).get_json(), ACK)
+        query.assert_not_called()
+        self.assertEqual(UnmatchedMpesaPayment.query.count(), 0)
 
     def test_an_unreadable_callback_is_acknowledged(self):
         with mock_query() as query:

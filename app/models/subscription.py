@@ -132,3 +132,18 @@ class SubscriptionPaymentRequest(db.Model):
                  postgresql_where=db.text("status = 'PENDING'")),
         db.Index('ix_subscription_payment_requests_status_created', 'status', 'created_at'),
     )
+
+
+class UnmatchedMpesaPayment(db.Model):
+    """A success callback (valid token) that matches no payment request: money arrived that no
+    stored push explains (e.g. the push timed out on the server but the payer paid). It never
+    credits time; it is listed for settlement by hand. One row per receipt; the phone only masked."""
+    __tablename__ = 'subscription_unmatched_mpesa_payments'
+
+    id = db.Column(db.Integer, primary_key=True)
+    mpesa_receipt = db.Column(db.String(32), nullable=False, unique=True)
+    checkout_request_id = db.Column(db.String(64), nullable=True)
+    amount_kes = db.Column(db.Numeric(12, 2), nullable=True)
+    phone_masked = db.Column(db.String(20), nullable=True)
+    transaction_at = db.Column(db.DateTime(timezone=True), nullable=True)   # UTC
+    received_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)

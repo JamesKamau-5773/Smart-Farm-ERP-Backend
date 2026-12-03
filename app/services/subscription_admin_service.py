@@ -180,7 +180,15 @@ def status_lines(tenant: Tenant) -> List[str]:
             f'{" [REVOKED]" if entry.id in revoked else ""}'
             f'{" - " + entry.reason if entry.reason else ""}'
         )
-    return [*lines, *_mismatch_lines(tenant)]
+    return [*lines, *_mismatch_lines(tenant), *_unmatched_lines()]
+
+
+def _unmatched_lines() -> List[str]:
+    """M-Pesa money no payment request explains (any farm): to match to a farm by hand."""
+    from app.services.subscription_reconciliation import unmatched_line, unmatched_payments
+
+    receipts = [payment.mpesa_receipt for payment in unmatched_payments()]
+    return [f'Any farm: {unmatched_line(receipts)}'] if receipts else []
 
 
 def _mismatch_lines(tenant: Tenant) -> List[str]:
