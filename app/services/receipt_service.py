@@ -4,7 +4,6 @@ import hashlib
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from flask import render_template
 from sqlalchemy import text
 
 from app import db
@@ -20,10 +19,10 @@ from app.models.finance import (
 )
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.utils.brand_assets import logo_data_uri
-from app.utils.clock import farm_timezone, utc_now
+from app.services import receipt_renderer
+from app.services.receipt_view import farm_time
+from app.utils.clock import utc_now
 from app.utils.user_display import name_for_user
-from weasyprint import HTML
 
 
 # ``issue(note=...)`` default: the note is the transaction's own description.
@@ -32,22 +31,16 @@ _TRANSACTION_DESCRIPTION = object()
 
 def _local_display(value) -> str | None:
     """A timestamp in the farm's time zone, as people read it: "22 Oct 2026, 5:58 PM"."""
-    if not value:
-        return None
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value)
-        except ValueError:
-            return value
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    local = value.astimezone(farm_timezone())
-    return local.strftime('%d %b %Y, %I:%M %p').replace(', 0', ', ')
+    local = farm_time(value)
+    return local.strftime('%d %b %Y, %I:%M %p').replace(', 0', ', ') if local else None
 
 
 class ReceiptService:
-    # 3: the layout of the app's receipt preview, with the brand logo and farm-local times.
-    TEMPLATE_VERSION = '3'
+    # 4: the customer copy: farm name on top, only the fields that have a value, English or
+    # Kiswahili, 100 mm wide on one page, the same page as the in-app preview.
+    TEMPLATE_VERSION = '4'
+    # The copy stored when a receipt is issued; other languages are made when first asked for.
+    ISSUE_LANGUAGE = 'en'
     CURRENCY = 'KES'
 
     @staticmethod
@@ -98,10 +91,8 @@ class ReceiptService:
         ))
 
     @classmethod
-    def _render_document(cls, receipt: Receipt) -> bytes:
-        return HTML(
-            string=render_template('pdf/receipt.html', receipt=cls.serialize(receipt), logo_src=logo_data_uri())
-        ).write_pdf()
+    def _render_document(cls, receipt: Receipt, language: str | None = None) -> bytes:
+        return receipt_renderer.pdf(receipt, language or cls.ISSUE_LANGUAGE)
 
     @classmethod
     def issue(

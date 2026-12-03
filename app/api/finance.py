@@ -21,6 +21,7 @@ from app.services import customer_balances
 from app.services.buyer_service import BuyerService, DuplicateBuyerError
 from app.services.customer_service import CustomerService
 from app.services.animal_cost_allocation_service import AnimalCostAllocationService
+from app.services import receipt_renderer
 from app.services.receipt_service import ReceiptService
 from app.services.transaction_attachment_serializer import TransactionAttachmentSerializer
 from app.services.transaction_attachment_service import TransactionAttachmentService
@@ -829,7 +830,7 @@ def download_receipt_pdf(receipt_id):
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
     if receipt.document_content is None:
-        # Same renderer (and logo) as receipts issued with their PDF.
+        # Same renderer as receipts issued with their PDF.
         receipt.document_content = ReceiptService._render_document(receipt)
         receipt.document_sha256 = hashlib.sha256(receipt.document_content).hexdigest()
     ReceiptService.record_access(receipt, 'DOWNLOADED', int(get_jwt_identity()), request.remote_addr)
@@ -838,7 +839,7 @@ def download_receipt_pdf(receipt_id):
         io.BytesIO(receipt.document_content),
         mimetype='application/pdf',
         as_attachment=True,
-        download_name=f"{receipt.receipt_number}.pdf",
+        download_name=receipt_renderer.download_name(receipt),
     )
 
 

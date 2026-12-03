@@ -22,11 +22,10 @@ from app.services.access_policy import NOTIFICATIONS_VIEW, role_allows
 from app.services.email_sender import EmailMessage
 from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.clock import utc_now
+from app.utils.language import DEFAULT_LANGUAGE, LANGUAGES
 
 log = logging.getLogger(__name__)
 
-LANGUAGES = ('en', 'sw')
-DEFAULT_LANGUAGE = 'en'
 
 # kind -> (English title, Kiswahili title), for email subjects
 TITLES = {

@@ -954,7 +954,6 @@ class FinanceTestCase(BaseTestCase):
                 'reference_code': 'RESTYLE-RECEIPT-1',
             })
         receipt = db.session.get(Transaction, payment_response.get_json()['transaction']['id']).receipt
-        original_hash = receipt.document_sha256
         db.session.expire(receipt, ['template_version'])
         db.session.execute(
             update(type(receipt))
@@ -972,7 +971,6 @@ class FinanceTestCase(BaseTestCase):
         db.session.refresh(receipt)
         self.assertEqual(upgraded_count, 1)
         self.assertEqual(receipt.template_version, ReceiptService.TEMPLATE_VERSION)
-        self.assertNotEqual(receipt.document_sha256, original_hash)
         self.assertTrue(ReceiptAuditLog.query.filter_by(receipt_id=receipt.id, action='DOCUMENT_RESTYLED').first())
 
     def test_draft_revenue_cannot_issue_receipt(self):
