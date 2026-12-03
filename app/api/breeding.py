@@ -3,7 +3,8 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.models.user import Role
 from app.services.breeding_service import BreedingService
-from app.utils.decorators import role_required, require_tenant_context
+from app.services.access_policy import BREEDING_HEAT_OBSERVATION_CREATE, BREEDING_HEATS_DUE_VIEW
+from app.utils.decorators import requires, role_required, require_tenant_context
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
 
@@ -13,8 +14,9 @@ breeding_bp = Blueprint('breeding', __name__)
 @breeding_bp.route('/heat-observations', methods=['POST'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+@requires(BREEDING_HEAT_OBSERVATION_CREATE)
 def record_heat_observation():
+    """Not behind the breeding page: ``breeding.heat_observation.create`` decides (farm hands included)."""
     tenant_id = require_tenant_id()
     return jsonify(BreedingService.record_heat_observation(tenant_id, get_jwt_identity(), request.get_json() or {})), 201
 
@@ -31,9 +33,10 @@ def list_heat_observations():
 @breeding_bp.route('/heats-due', methods=['GET'])
 @jwt_required()
 @require_tenant_context
-@role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
+@requires(BREEDING_HEATS_DUE_VIEW)
 def list_heats_due():
-    """Cows whose predicted heat window is open or opens within ``days`` days (default 7, at most 30)."""
+    """Cows whose predicted heat window is open or opens within ``days`` days (default 7, at most 30).
+    Not behind the breeding page: ``breeding.heats_due.view`` decides (farm hands included)."""
     from app.services.heat_alert_service import HeatAlertService, parse_days
 
     return jsonify(HeatAlertService.heats_due(require_tenant_id(), parse_days(request.args.get('days')))), 200

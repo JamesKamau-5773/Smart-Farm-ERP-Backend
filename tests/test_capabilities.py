@@ -15,7 +15,7 @@ REQUIRED = {'milk.release', 'milk.hold.record', 'milk.test.record', 'ledger.corr
             'inventory.item.archive', 'inventory.item.restore', 'staff.onboard', 'members.invite', 'units.list',
             'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update',
             'inventory.item.data_fix', 'inventory.movement.record', 'member_dashboard.view', 'reports.financial',
-            'notifications.view'}
+            'notifications.view', 'breeding.heats_due.view', 'breeding.heat_observation.create'}
 
 
 class RegistryTestCase(unittest.TestCase):
@@ -46,14 +46,17 @@ class MeCapabilitiesTestCase(BaseTestCase):
 
     def test_farm_hand_has_the_daily_actions_only(self):
         self.assertEqual(set(self._capabilities(self.get_auth_headers(Role.FARM_HAND))),
-                         {'tasks.complete', 'units.list', 'member_dashboard.view'})
+                         {'tasks.complete', 'units.list', 'member_dashboard.view', 'breeding.heats_due.view',
+                          'breeding.heat_observation.create'})
 
     def test_page_access_changes_capabilities_live(self):
         headers = self.get_auth_headers(Role.FARM_HAND)
         self.auth_user.page_access = ['tasks', 'feeding', 'safety']
         db.session.commit()
+        # The breeding.* actions are FARM_HAND role defaults, not tied to a page the owner removes.
         self.assertEqual(set(self._capabilities(headers)), {'tasks.complete', 'units.list', 'milk.hold.record', 'milk.test.record',
-                                                         'member_dashboard.view'})
+                                                         'member_dashboard.view', 'breeding.heats_due.view',
+                                                         'breeding.heat_observation.create'})
 
     def test_platform_admin_has_no_farm_actions(self):
         headers, _, _ = self.platform_admin_session()

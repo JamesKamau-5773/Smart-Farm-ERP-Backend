@@ -22,7 +22,7 @@ from app.models.livestock import CowStatus, HeatObservation
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.reproduction_service import ReproductionService
 from app.services.breeding_reminder_service import BreedingReminderService
-from app.utils.clock import farm_today
+from app.utils.clock import farm_today, to_farm_date
 from app.utils.api_errors import ApiError, ErrorCode
 
 
@@ -208,9 +208,13 @@ class BreedingService:
 
     @staticmethod
     def record_heat_observation(tenant_id: int, user_id: int | None, data: dict):
+        """For a cow still in the herd (``Cow.in_herd``), observed today or earlier on the farm's calendar."""
         livestock = BreedingService._resolve_cow(tenant_id, data.get("cow_id", data.get("cowId")))
         if not livestock:
             raise ApiError(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", 404)
+        if not livestock.in_herd:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "This cow is no longer in the herd (archived, sold or dead).",
+                           400, fields={"cow_id": "not_in_herd"})
 
         observed_at_raw = data.get("observed_at", data.get("observedAt"))
         if not observed_at_raw:
@@ -221,6 +225,9 @@ class BreedingService:
             raise ApiError(ErrorCode.VALIDATION_ERROR, "observed_at must be a valid ISO date-time.", 400)
         if observed_at.tzinfo is None:
             observed_at = observed_at.replace(tzinfo=timezone.utc)
+        if to_farm_date(observed_at) > farm_today():
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "observed_at cannot be in the future.", 400,
+                           fields={"observed_at": "in_future"})
 
         intensity = str(data.get("intensity") or "MEDIUM").strip().upper()
         if intensity not in {"LOW", "MEDIUM", "HIGH"}:

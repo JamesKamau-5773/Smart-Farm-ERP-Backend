@@ -54,10 +54,11 @@ def create_app(config_class=Config):
         "http://localhost:5173",
     })
     # Headers the browser may read on cross-origin responses: the frontend's wait countdown reads
-    # Retry-After on a 429, and support reports quote X-Request-ID. X-RateLimit-* stay unexposed.
+    # Retry-After on a 429, support reports quote X-Request-ID, and downloads (report exports) take
+    # their filename from Content-Disposition. X-RateLimit-* stay unexposed.
     from app.utils.logging_setup import REQUEST_ID_HEADER
     CORS(app, supports_credentials=True, origins=sorted(cors_origins),
-         expose_headers=['Retry-After', REQUEST_ID_HEADER])
+         expose_headers=['Retry-After', REQUEST_ID_HEADER, 'Content-Disposition'])
 
     global celery
     celery = make_celery(app)

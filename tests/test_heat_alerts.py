@@ -7,6 +7,7 @@ from app.models.livestock import BreedingLog, HeatObservation
 from app.models.notification import Notification, NotificationKind
 from app.models.user import Role
 from app.services.heat_alert_service import HeatAlertService, predict_window
+from app.services.page_access import stored_page_access
 from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 from tests.factories import make_cow, make_tenant
@@ -93,6 +94,108 @@ class HeatsDueTests(HeatsDueTestCase):
             with self.subTest(days=days):
                 response = self.client.get(f'/api/v1/breeding/heats-due?days={days}', headers=self.headers)
                 self.assertEqual((response.status_code, response.get_json()['fields']), (400, {'days': 'invalid'}))
+
+
+class HeatsDueAccessTests(HeatsDueTestCase):
+    """breeding.heats_due.view: farm hands see heats due without the breeding page; every other
+    breeding route stays behind that page, and the bell stays closed to them."""
+
+    def test_farm_hand_sees_heats_due_and_nothing_else_of_breeding(self):
+        self._heat(13, tag='SOON')
+        db.session.commit()
+        hand = self.get_auth_headers(role=Role.FARM_HAND)
+        self.assertNotIn('breeding', stored_page_access(self.auth_user))
+        response = self.client.get('/api/v1/breeding/heats-due', headers=hand)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual([item['tag_number'] for item in response.get_json()['items']], ['SOON'])
+        capabilities = self.client.get('/api/auth/me', headers=hand).get_json()['capabilities']
+        self.assertIn('breeding.heats_due.view', capabilities)
+        self.assertNotIn('notifications.view', capabilities)
+        for method, path, kwargs in [('get', '/api/breeding', {}), ('post', '/api/breeding', {'json': {}}),
+                                     ('get', '/api/v1/breeding/heat-observations', {}),
+                                     ('patch', '/api/v1/breeding/insemination/1/outcome', {'json': {}}),
+                                     ('get', '/api/v1/notifications', {})]:
+            with self.subTest(f'{method.upper()} {path}'):
+                self.assertEqual(getattr(self.client, method)(path, headers=hand, **kwargs).status_code, 403)
+
+    def test_a_role_without_it_is_refused_unless_granted_the_breeding_page(self):
+        customer = self.get_auth_headers(role=Role.CUSTOMER)
+        self.assertEqual(self.client.get('/api/v1/breeding/heats-due', headers=customer).status_code, 403)
+        self.auth_user.page_access = ['breeding']
+        db.session.commit()
+        self.assertEqual(self.client.get('/api/v1/breeding/heats-due', headers=customer).status_code, 200)
+
+
+class HeatObservationByFarmHandTests(HeatsDueTestCase):
+    """breeding.heat_observation.create: a farm hand records a heat for a cow still in the herd on
+    their own farm, observed today or earlier (the farm's calendar, Africa/Nairobi)."""
+
+    def _observe(self, headers, cow_id, observed_at=None):
+        # 09:00 UTC is 12:00 in Nairobi: the same farm day.
+        observed_at = observed_at or datetime.combine(self.today, time(9), tzinfo=timezone.utc).isoformat()
+        return self.client.post('/api/v1/breeding/heat-observations', headers=headers,
+                                json={'cow_id': cow_id, 'observed_at': observed_at, 'intensity': 'HIGH'})
+
+    def test_farm_hand_records_a_heat_and_heats_due_rolls_forward(self):
+        cow = self._heat(40, tag='CYCLE')                      # window open now (day 39 to 45)
+        db.session.commit()
+        hand = self.get_auth_headers(role=Role.FARM_HAND)
+        self.assertIn('breeding.heat_observation.create',
+                      self.client.get('/api/auth/me', headers=hand).get_json()['capabilities'])
+        response = self._observe(hand, cow.id)
+        self.assertEqual(response.status_code, 201, response.get_json())
+        self.assertEqual(response.get_json()['created_by'], self.auth_user.id)
+        self.assertEqual(HeatObservation.query.filter_by(cow_id=cow.id).count(), 2)
+        due = self.client.get('/api/v1/breeding/heats-due?days=30', headers=hand).get_json()
+        self.assertEqual([(i['tag_number'], i['window_start'], i['window_end'], i['basis']) for i in due['items']], [
+            ('CYCLE', (self.today + timedelta(days=18)).isoformat(), (self.today + timedelta(days=24)).isoformat(),
+             'heat_observation')])
+
+    def test_farm_hand_only_for_a_cow_in_the_herd_on_their_farm(self):
+        foreign = make_cow(tenant=make_tenant(name='Other farm'), tag_number='FOREIGN')
+        sold = make_cow(tenant=self.tenant, tag_number='SOLD', status='Sold')
+        died = make_cow(tenant=self.tenant, tag_number='DIED', status='Died')
+        archived = make_cow(tenant=self.tenant, tag_number='GONE', is_active=False)
+        db.session.commit()
+        hand = self.get_auth_headers(role=Role.FARM_HAND)
+        self.assertEqual(self._observe(hand, foreign.id).status_code, 404)
+        for cow in (sold, died, archived):
+            with self.subTest(cow.tag_number):
+                response = self._observe(hand, cow.id)
+                self.assertEqual((response.status_code, response.get_json()['fields']), (400, {'cow_id': 'not_in_herd'}))
+        self.assertEqual(HeatObservation.query.count(), 0)
+
+    def test_the_herd_rule_holds_for_every_role(self):
+        sold = make_cow(tenant=self.tenant, tag_number='SOLD', status='Sold')
+        db.session.commit()
+        response = self._observe(self.get_auth_headers(role=Role.VET), sold.id)
+        self.assertEqual((response.status_code, response.get_json()['code'], response.get_json()['fields']),
+                         (400, 'VALIDATION_ERROR', {'cow_id': 'not_in_herd'}))
+
+    def test_observed_at_cannot_be_on_a_later_farm_day(self):
+        cow = make_cow(tenant=self.tenant, tag_number='FUTURE')
+        db.session.commit()
+        headers = self.headers                                 # the farmer signed in by setUp
+        tomorrow = datetime.combine(self.today + timedelta(days=1), time(9), tzinfo=timezone.utc).isoformat()
+        # 22:30 UTC today is 01:30 tomorrow in Nairobi: already a later farm day.
+        tonight_utc = datetime.combine(self.today, time(22, 30), tzinfo=timezone.utc).isoformat()
+        for observed_at in (tomorrow, tonight_utc):
+            with self.subTest(observed_at):
+                response = self._observe(headers, cow.id, observed_at)
+                self.assertEqual((response.status_code, response.get_json()['code'], response.get_json()['fields']),
+                                 (400, 'VALIDATION_ERROR', {'observed_at': 'in_future'}))
+        self.assertEqual(HeatObservation.query.count(), 0)
+
+    def test_a_back_dated_heat_is_recorded(self):
+        cow = make_cow(tenant=self.tenant, tag_number='BACK')
+        db.session.commit()
+        seen = self.today - timedelta(days=5)
+        response = self._observe(self.get_auth_headers(role=Role.FARM_HAND), cow.id,
+                                 datetime.combine(seen, time(9), tzinfo=timezone.utc).isoformat())
+        self.assertEqual(response.status_code, 201, response.get_json())
+        body = response.get_json()
+        self.assertEqual((body['next_window_start'], body['next_window_end']),
+                         ((seen + timedelta(days=18)).isoformat(), (seen + timedelta(days=24)).isoformat()))
 
 
 class DailyHeatAlertTests(HeatsDueTestCase):

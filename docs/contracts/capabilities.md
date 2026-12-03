@@ -11,6 +11,8 @@ hide buttons by capability, not by role.
 How an action is decided:
 
 - **Page**: the user's page access must include it (the platform admin has no farm pages).
+  "Own gate" means the action replaces the page its route's path falls under (for example heats
+  due under `/api/v1/breeding/`): the roles and grant below decide, not that page.
 - **Roles**: one of these roles, a role that inherits it (FARM_MANAGER includes FARM_HAND, FARM_SUPERVISOR; FARM_SUPERVISOR includes FARM_HAND), or a farm
   administrator (ADMIN, FARMER, FARM_ADMIN); or any role the farm owner has explicitly granted the **Grant**
   page. "Exactly" means only the listed roles count (no inheritance, farm administrators or
@@ -21,6 +23,8 @@ How an action is decided:
 
 | Action | What | Roles | Page | Grant | Condition | Writes |
 |---|---|---|---|---|---|---|
+| `breeding.heat_observation.create` | Record a heat observation for a cow still in the herd (rolls its predicted heat window forward). | FARMER, FARM_HAND, VETERINARY_DOCTOR | — (own gate) | breeding | — | yes |
+| `breeding.heats_due.view` | See the cows whose predicted heat window is open or opens soon (heat alerts), read-only. | FARMER, FARM_HAND, VETERINARY_DOCTOR | — (own gate) | breeding | — | no |
 | `farm.settings.update` | Change the farm's settings (the milking sessions it milks). | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace | yes |
 | `inventory.item.archive` | Archive an inventory item. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.data_fix` | Apply the suggested fix to an inventory item's data warning. | FARMER | inventory | inventory | — | yes |

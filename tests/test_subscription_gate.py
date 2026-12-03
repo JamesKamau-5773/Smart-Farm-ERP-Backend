@@ -53,6 +53,15 @@ class GateTestCase(ReadOnlyFarmTestCase):
         headers = self.get_auth_headers(Role.FARM_HAND)
         self.assert_read_only(self.client.post('/api/v1/tasks/999/complete', json={}, headers=headers))
 
+    def test_a_farm_hand_still_sees_heats_due(self):
+        headers = self.get_auth_headers(Role.FARM_HAND)
+        self.assertEqual(self.client.get('/api/v1/breeding/heats-due', headers=headers).status_code, 200)
+        capabilities = self.client.get('/api/auth/me', headers=headers).get_json()['capabilities']
+        self.assertIn('breeding.heats_due.view', capabilities)
+        self.assertNotIn('tasks.complete', capabilities)   # a write: absent while READ_ONLY
+        self.assertNotIn('breeding.heat_observation.create', capabilities)
+        self.assert_read_only(self.client.post('/api/v1/breeding/heat-observations', json={}, headers=headers))
+
     def test_own_profile_and_password_and_sign_out_still_work(self):
         headers = self.get_auth_headers(Role.FARMER)
         self.assertNotEqual(self.client.patch('/api/auth/me', json={}, headers=headers).status_code, 402)

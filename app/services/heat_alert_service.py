@@ -18,7 +18,6 @@ from typing import Optional
 from sqlalchemy import func, or_, select
 
 from app import db
-from app.models.enums import CowStatus
 from app.models.livestock import BreedingLog, Cow, HeatObservation
 from app.models.notification import NotificationKind
 from app.models.tenant import Tenant
@@ -107,8 +106,7 @@ class HeatAlertService:
             latest_log, latest_log.c.cow_id == Cow.id,
         ).filter(
             Cow.tenant_id == tenant_id,
-            Cow.is_active.is_(True),
-            or_(Cow.status.is_(None), Cow.status.notin_((CowStatus.SOLD.value, CowStatus.DIED.value))),
+            Cow.in_herd,
             func.lower(func.coalesce(Cow.pregnancy_status, '')).notin_(PREGNANT_STATUSES),
             or_(latest_heat.c.heat_date.isnot(None), latest_log.c.insemination_date.isnot(None)),
         ).all()

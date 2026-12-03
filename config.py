@@ -72,7 +72,9 @@ class Config:
 
     # Security & JWT
 
-    JWT_TOKEN_LOCATION = ['headers','cookies' ]
+    # Prefer explicit bearer auth when present. Cookie-only requests still use
+    # the access-token cookie and retain Flask-JWT-Extended's CSRF validation.
+    JWT_TOKEN_LOCATION = ['headers', 'cookies']
     JWT_COOKIE_SECURE = os.environ.get('JWT_COOKIE_SECURE', str(APP_ENV == 'production')) == 'True'
     JWT_COOKIE_HTTPONLY = True
     JWT_COOKIE_SAMESITE = os.environ.get('JWT_COOKIE_SAMESITE', 'Lax')
