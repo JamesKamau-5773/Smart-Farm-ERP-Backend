@@ -1,4 +1,146 @@
 {
+ "finance.receipt.view": {
+  "ADMIN": {
+   "default": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   },
+   "page_granted": {
+    "GET /api/finance/receipts/999": true,
+    "GET /api/finance/receipts/999/pdf": true
+   },
+   "page_removed": {
+    "GET /api/finance/receipts/999": false,
+    "GET /api/finance/receipts/999/pdf": false
+   }
+  }
+ },
  "inventory.item.archive": {
   "ADMIN": {
    "default": {

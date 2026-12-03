@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import os
 
-from flask import Blueprint, current_app, g, request, jsonify, send_file
+from flask import Blueprint, current_app, g, request, jsonify, make_response, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -33,7 +33,7 @@ from app.services.period_resolver import bucket_keys
 from app.services.period_totals_serializer import one_dp
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
-from app.services.access_policy import LEDGER_CORRECT, LEDGER_RECEIPT_PHOTO_ADD
+from app.services.access_policy import FINANCE_RECEIPT_VIEW, LEDGER_CORRECT, LEDGER_RECEIPT_PHOTO_ADD
 from app.utils.decorators import role_required, requires
 from app.utils.jwt_payload import parse_public_int_id
 from app.utils.api_errors import ErrorCode, error_response
@@ -810,7 +810,7 @@ def issue_transaction_receipt(transaction_id):
 
 @finance_bp.route('/receipts/<int:receipt_id>', methods=['GET'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND)
+@requires(FINANCE_RECEIPT_VIEW)
 def get_receipt(receipt_id):
     tenant_id = require_tenant_id()
     receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
@@ -821,27 +821,64 @@ def get_receipt(receipt_id):
     return jsonify(ReceiptService.serialize(receipt)), 200
 
 
+# The preview is shown in a sandboxed iframe (srcdoc) in the app: no scripts, nothing fetched, only
+# the inline style and the data: images the template carries.
+_PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox"
+
+
+def _receipt_pdf_response(receipt, copy):
+    response = send_file(io.BytesIO(copy.content), mimetype='application/pdf', as_attachment=True,
+                         download_name=receipt_renderer.download_name(receipt))
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['Content-Language'] = copy.language
+    return response
+
+
+def _receipt_html_response(html, language):
+    response = make_response(html)
+    response.mimetype = 'text/html'
+    response.headers['Content-Language'] = language
+    # Revalidated every time (a void changes it); 304 when nothing changed.
+    response.headers['Cache-Control'] = 'private, no-cache'
+    response.headers['Vary'] = 'Authorization, Cookie, Accept-Language'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Content-Security-Policy'] = _PREVIEW_CSP
+    response.add_etag()
+    return response.make_conditional(request)
+
+
 @finance_bp.route('/receipts/<int:receipt_id>/pdf', methods=['GET'])
 @jwt_required()
-@role_required(Role.FARMER, Role.FARM_HAND)
+@requires(FINANCE_RECEIPT_VIEW)
 def download_receipt_pdf(receipt_id):
-    tenant_id = require_tenant_id()
-    receipt = ReceiptService.get_for_tenant(receipt_id, tenant_id)
+    """The customer copy as a PDF. ``?purpose=share`` when the app sends it on (WhatsApp, the share
+    sheet): audited as SHARED instead of DOWNLOADED."""
+    receipt = ReceiptService.get_for_tenant(receipt_id, require_tenant_id())
     if not receipt:
         return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
     user_id = int(get_jwt_identity())
     copy = receipt_document_store.copy_for(receipt, request_language(request), user_id)
-    ReceiptService.record_access(receipt, 'DOWNLOADED', user_id, request.remote_addr, copy.audit_details())
+    action = 'SHARED' if request.args.get('purpose') == 'share' else 'DOWNLOADED'
+    ReceiptService.record_access(receipt, action, user_id, request.remote_addr, copy.audit_details())
     db.session.commit()
-    response = send_file(
-        io.BytesIO(copy.content),
-        mimetype='application/pdf',
-        as_attachment=True,
-        download_name=receipt_renderer.download_name(receipt),
-    )
-    response.headers['Cache-Control'] = 'private, no-store'
-    response.headers['Content-Language'] = copy.language
-    return response
+    return _receipt_pdf_response(receipt, copy)
+
+
+@finance_bp.route('/receipts/<int:receipt_id>/preview', methods=['GET'])
+@jwt_required()
+@requires(FINANCE_RECEIPT_VIEW)
+def preview_receipt(receipt_id):
+    """The customer copy as the HTML page its PDF is printed from (same template, same view), so the
+    app shows exactly what the customer gets."""
+    receipt = ReceiptService.get_for_tenant(receipt_id, require_tenant_id())
+    if not receipt:
+        return error_response(ErrorCode.NOT_FOUND, 'Receipt not found.', status=404)
+    language = request_language(request)
+    html = receipt_renderer.html(receipt, language)
+    ReceiptService.record_access(receipt, 'PREVIEWED', int(get_jwt_identity()), request.remote_addr,
+                                 {'language': language, 'variant': receipt.status})
+    db.session.commit()
+    return _receipt_html_response(html, language)
 
 
 @finance_bp.route('/receipts/<int:receipt_id>/void', methods=['POST'])

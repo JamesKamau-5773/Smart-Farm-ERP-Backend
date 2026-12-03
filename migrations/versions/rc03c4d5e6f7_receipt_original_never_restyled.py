@@ -1,7 +1,7 @@
 """Issued receipt PDFs can no longer be restyled: the original stays exactly as it was issued.
 
-Revision ID: y7d8e9f0a1b2
-Revises: x6c7d8e9f0a1
+Revision ID: rc03c4d5e6f7
+Revises: rc02b3c4d5e6
 Create Date: 2026-12-04
 
 The receipt trigger (prevent_receipt_mutation) allowed one more change than issue, first render and
@@ -17,8 +17,8 @@ p8a9b0c1d2e3 function, restyle exception included.
 """
 from alembic import op
 
-revision = 'y7d8e9f0a1b2'
-down_revision = 'x6c7d8e9f0a1'
+revision = 'rc03c4d5e6f7'
+down_revision = 'rc02b3c4d5e6'
 branch_labels = None
 depends_on = None
 

@@ -56,6 +56,11 @@ ACTIONS = {
     # Its own gate (not the breeding page of its path); an explicit breeding grant also opens it.
     'breeding.heats_due.view': (None, 'breeding', [('get', '/api/v1/breeding/heats-due', {})]),
     'breeding.heat_observation.create': (None, 'breeding', [('post', '/api/v1/breeding/heat-observations', {'json': {}})]),
+    # Named with the receipt template (finance.receipt.view), recorded while the routes still used
+    # role_required(FARMER, FARM_HAND). The preview route, new then, is checked against the GET
+    # route in tests/test_receipt_preview.py.
+    'finance.receipt.view': ('finance', 'finance', [('get', '/api/finance/receipts/999', {}),
+                                                    ('get', '/api/finance/receipts/999/pdf', {})]),
 }
 
 # Agreed in Phase 1b: unit helpers are gated by the feeding page (and saving by the feed page)

@@ -1,7 +1,7 @@
 """Receipt copies: every customer copy after the original, each stored and fingerprinted once.
 
-Revision ID: x6c7d8e9f0a1
-Revises: w5b6c7d8e9f0
+Revision ID: rc02b3c4d5e6
+Revises: rc01a2b3c4d5
 Create Date: 2026-12-04
 
 * New table receipt_documents: one PDF per receipt, variant (ISSUED or VOIDED), language (en, sw)
@@ -19,8 +19,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'x6c7d8e9f0a1'
-down_revision = 'w5b6c7d8e9f0'
+revision = 'rc02b3c4d5e6'
+down_revision = 'rc01a2b3c4d5'
 branch_labels = None
 depends_on = None
 

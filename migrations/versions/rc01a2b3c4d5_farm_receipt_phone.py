@@ -1,6 +1,6 @@
 """Farms: an optional phone number the owner chooses to print on customer receipts.
 
-Revision ID: w5b6c7d8e9f0
+Revision ID: rc01a2b3c4d5
 Revises: v4a5b6c7d8e9
 Create Date: 2026-12-03
 
@@ -13,7 +13,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'w5b6c7d8e9f0'
+revision = 'rc01a2b3c4d5'
 down_revision = 'v4a5b6c7d8e9'
 branch_labels = None
 depends_on = None

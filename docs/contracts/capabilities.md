@@ -26,6 +26,7 @@ How an action is decided:
 | `breeding.heat_observation.create` | Record a heat observation for a cow still in the herd (rolls its predicted heat window forward). | FARMER, FARM_HAND, VETERINARY_DOCTOR | — (own gate) | breeding | — | yes |
 | `breeding.heats_due.view` | See the cows whose predicted heat window is open or opens soon (heat alerts), read-only. | FARMER, FARM_HAND, VETERINARY_DOCTOR | — (own gate) | breeding | — | no |
 | `farm.settings.update` | Change the farm's settings (the milking sessions it milks). | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace | yes |
+| `finance.receipt.view` | See, preview and download customer receipts. | FARMER, FARM_HAND | finance | finance | — | no |
 | `inventory.item.archive` | Archive an inventory item. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.data_fix` | Apply the suggested fix to an inventory item's data warning. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.restore` | Restore an archived inventory item. | FARMER | inventory | inventory | — | yes |

@@ -267,6 +267,7 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `POST /api/finance/transactions/<transaction_id>/receipt`
 - `GET /api/finance/receipts/<receipt_id>`
 - `GET /api/finance/receipts/<receipt_id>/pdf`
+- `GET /api/finance/receipts/<receipt_id>/preview`
 - `POST /api/finance/receipts/<receipt_id>/void`
 - `GET /api/finance/receipts/<receipt_id>/audit`
 - `GET /api/finance/buyers` (also `/api/buyers`): `status=active` (default), `archived` or `all`

@@ -15,7 +15,8 @@ REQUIRED = {'milk.release', 'milk.hold.record', 'milk.test.record', 'ledger.corr
             'inventory.item.archive', 'inventory.item.restore', 'staff.onboard', 'members.invite', 'units.list',
             'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update',
             'inventory.item.data_fix', 'inventory.movement.record', 'member_dashboard.view', 'reports.financial',
-            'notifications.view', 'breeding.heats_due.view', 'breeding.heat_observation.create'}
+            'notifications.view', 'breeding.heats_due.view', 'breeding.heat_observation.create',
+            'finance.receipt.view'}
 
 
 class RegistryTestCase(unittest.TestCase):

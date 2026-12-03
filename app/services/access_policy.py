@@ -154,6 +154,9 @@ LEDGER_CORRECT = _action(
 LEDGER_RECEIPT_PHOTO_ADD = _action(
     name='ledger.receipt_photo.add', description='Attach a receipt photo to a ledger entry.',
     roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='finance')
+FINANCE_RECEIPT_VIEW = _action(
+    name='finance.receipt.view', description='See, preview and download customer receipts.',
+    roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='finance', writes=False)
 REPORTS_FINANCIAL = _action(
     name='reports.financial', description='View and download buyer statements and the farm performance report.',
     roles=frozenset({Role.FARMER}), page='reports', grant_page='finance', writes=False)
