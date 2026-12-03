@@ -42,7 +42,7 @@ How an action is decided:
 | `reports.financial` | View and download buyer statements and the farm performance report. | FARMER | reports | finance | — | no |
 | `staff.onboard` | Invite or set up a login for a staff member's employee record. | FARMER | member_admin | member_admin | — | yes |
 | `staff.password_reset` | Issue a one-time password reset link for a lower-ranked user. | any role meeting the condition | — | — | member-administration rank 70 or more (FARM_ADMIN, ADMIN, a single-farm FARMER, or the platform admin after two-factor authentication) | yes |
-| `subscription.pay` | Pay for the farm's subscription. | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace; only once subscriptions have started, never in the demo or for the platform admin | no |
+| `subscription.pay` | Pay for the farm's subscription. | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace; only once subscriptions have started and the farm's trial has started (not NOT_STARTED), never in the demo or for the platform admin | no |
 | `tasks.complete` | Mark a daily routine task as done (as the herdsman doing it). | exactly FARMER, FARM_HAND | tasks | — | — | yes |
 | `units.list` | List the farm's unit helpers (e.g. a bucket in kg). | FARMER, FARM_HAND, VETERINARY_DOCTOR | feeding | feeding | — | no |
 | `units.save` | Save a unit helper. | FARMER | feeding | feed | — | yes |

@@ -2,7 +2,7 @@
 same without it.
 
 Personal data is scrubbed before anything leaves the server: no request bodies, cookies,
-query strings or auth headers; the user is reduced to their numeric id; log breadcrumbs keep
+query strings, auth headers or secret path segments (the M-Pesa callback token); the user is reduced to their numeric id; log breadcrumbs keep
 only their level and logger name. ``send_default_pii`` stays off.
 """
 from __future__ import annotations
@@ -12,6 +12,16 @@ from typing import Optional
 from flask import Flask
 
 _SENSITIVE_HEADERS = frozenset({'authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-hub-signature-256'})
+# Paths whose last segment is a secret.
+_SECRET_PATH_PREFIXES = ('/api/subscription/mpesa/callback/',)
+
+
+def _scrub_url(url):
+    if isinstance(url, str):
+        for prefix in _SECRET_PATH_PREFIXES:
+            if prefix in url:
+                return url[:url.index(prefix) + len(prefix)] + '[scrubbed]'
+    return url
 
 
 def scrub_event(event: dict, _hint: Optional[dict] = None) -> dict:
@@ -19,6 +29,8 @@ def scrub_event(event: dict, _hint: Optional[dict] = None) -> dict:
     if isinstance(request, dict):
         for key in ('data', 'cookies', 'query_string', 'env'):
             request.pop(key, None)
+        if 'url' in request:
+            request['url'] = _scrub_url(request['url'])
         headers = request.get('headers')
         if isinstance(headers, dict):
             request['headers'] = {

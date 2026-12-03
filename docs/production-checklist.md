@@ -464,6 +464,94 @@ row changes). No new environment variable.
 5. [once] Tell the frontend: `GET /api/v1/notifications`, `PATCH /api/v1/notifications/<id>/read`,
    `PATCH /api/v1/notifications/read-all`, `GET /api/v1/breeding/heats-due` (backend-endpoint-map.md).
 
+## Phase 4 — automatic M-Pesa payments for subscriptions
+
+Four migrations, all add-only:
+
+* `w5b6c7d8e9f0`: a new column `tenants.farm_code` (`MS-0001`, …), backfilled for existing tenants
+  in id order, then NOT NULL and unique; a new sequence numbers new tenants.
+* `x6c7d8e9f0a1`: a unique index on the ledger PAYMENT reference (a receipt credits once).
+* `y7d8e9f0a1b2`: a new table `subscription_payment_requests`.
+* `z8e9f0a1b2c3`: a new table `subscription_unmatched_mpesa_payments`.
+
+New environment variables `SUBSCRIPTION_MPESA_*` (separate from the paused customer-payment
+`MPESA_*`). Every Safaricom call is mocked in the tests: **the first real calls are the sandbox run
+in step 4.**
+
+1. [once, read-only, before deploying] The PAYMENT-reference index fails if a reference was recorded
+   twice (the CLI has always refused that, so expect 0 rows):
+   ```sql
+   BEGIN READ ONLY;
+   SELECT reference, count(*) FROM subscription_ledger_entries
+   WHERE kind = 'PAYMENT' GROUP BY reference HAVING count(*) > 1;
+   ROLLBACK;
+   ```
+2. [once] Daraja (developer.safaricom.co.ke): an app with **M-Pesa Express (STK push)**. Sandbox
+   first, then go-live for the production shortcode. Keep the consumer key, consumer secret and
+   passkey only in Render's environment, never in the repo or a chat.
+3. [once] Set on the web service (and on the cron job, step 6):
+   * `SUBSCRIPTION_MPESA_ENVIRONMENT`: `sandbox`, then `production` after go-live.
+   * `SUBSCRIPTION_MPESA_CONSUMER_KEY`, `SUBSCRIPTION_MPESA_CONSUMER_SECRET`, `SUBSCRIPTION_MPESA_PASSKEY`.
+   * `SUBSCRIPTION_MPESA_SHORTCODE`: the paybill number; for a **Buy Goods till**, the store (head
+     office) number, and set `SUBSCRIPTION_MPESA_TILL_NUMBER` to the till. Till set: Buy Goods;
+     unset: paybill. Nothing else changes between the two.
+   * `SUBSCRIPTION_MPESA_CALLBACK_BASE_URL`: the API's public origin (`https://api.<domain>`), HTTPS.
+     The server sends `<base>/api/subscription/mpesa/callback/<token>` with every push.
+   * `SUBSCRIPTION_MPESA_CALLBACK_TOKEN`: a long random secret, e.g. the output of
+     `python -c "import secrets; print(secrets.token_urlsafe(32))"`. A callback with any other token
+     is a 404 and changes nothing. It is part of a URL, so it can appear in Render's HTTP request
+     log: treat access to that log as access to the token, and rotate it (change the variable and
+     redeploy) if it leaks. Payments in flight at a rotation are settled by the cron job.
+   * Missing any of these: paying answers `503 MPESA_NOT_CONFIGURED`; nothing else is affected.
+   * Optional: `SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS`, a comma-separated list of Safaricom's
+     callback IPs (from Safaricom; it changes, so keep it current). Empty (the default): off. The
+     check uses the client IP from `CLIENT_IP_HEADERS` (Cloudflare's headers in production); get that
+     wrong and every callback is refused (the cron job still settles payments, minutes later).
+4. [once] **Sandbox run**, with `SUBSCRIPTION_MPESA_ENVIRONMENT=sandbox` and Daraja's sandbox
+   credentials, on a staging deploy:
+   * Start a payment from the app with the sandbox test number; confirm the callback arrives and the
+     payment becomes `PAID`, and that `flask --app run:app subscription status --farm tenant_<id>`
+     shows the ledger PAYMENT and the new period end.
+   * Confirm Daraja accepts the hyphen in the farm code (`MS-0012`) as `AccountReference`. If it
+     does not, change `format_farm_code` in `app/models/tenant.py` only (and the frozen copy in
+     migration `w5b6c7d8e9f0`, kept equal by `tests/test_farm_code.py`), with a migration to rewrite
+     existing codes.
+   * Cancel one prompt on the phone: the payment becomes `FAILED` (`result_code` 1032).
+   * Start one and do not answer it: after the cron job's next run past 2 minutes it is settled by
+     the STK query (usually `FAILED`, 1037 or 1032; whatever Daraja answers, it must leave `PENDING`).
+5. [once] Deploy. Check the deploy log shows `w5b6c7d8e9f0`, `x6c7d8e9f0a1`, `y7d8e9f0a1b2` and `z8e9f0a1b2c3`, then
+   (read-only) that every tenant has a code:
+   `SELECT count(*) FROM tenants WHERE farm_code IS NULL;` (expect 0).
+   Downgrade, if needed: `flask --app run:app db downgrade v4a5b6c7d8e9` drops the two tables, the index,
+   the column and the sequence (payment requests, unmatched payments and farm codes are lost; ledger entries stay).
+6. [once] Render → New → **Cron Job** from the same repo and environment, schedule `*/5 * * * *`,
+   command `flask --app run:app subscription reconcile`. It queries every payment still `PENDING`
+   2 minutes after its start, settles it, marks it `EXPIRED` after 24 hours, and prints the number of
+   `AMOUNT_MISMATCH` payments and their farm codes, and of unmatched payments and their receipts
+   (no phones). `--dry-run` counts without
+   querying or changing anything.
+7. [once] Only after a real production payment of the smallest amount has gone through end to end
+   (then revoke it with `subscription revoke` and `refund-note`, or keep it as the farm's real
+   payment), set `SUBSCRIPTION_LAUNCH_DATE` (see Phase 2 and Phase 2b first).
+8. [once] Tell the frontend about [contracts/frontend-impact-phase-4.md](contracts/frontend-impact-phase-4.md).
+
+## Runbook: an M-Pesa subscription payment needs a person (Phase 4)
+
+* **AMOUNT_MISMATCH** (listed by the cron job's output and by `subscription status --farm`): the
+  payer paid a different amount than asked; no time was added. Check the receipt in the M-Pesa
+  portal, then either record it (`record-payment` with the receipt as `--reference`, if it covers
+  the quote) or refund it and note it (`refund-note`).
+* **EXPIRED** but the payer shows an M-Pesa receipt: the money arrived without a definite answer
+  within 24 hours. Record it with `record-payment` and the receipt.
+* **Unmatched M-Pesa payments** (listed by the cron job's output and by `subscription status`, as
+  counts and receipts, no phones): a success callback that matches no payment request, e.g. the push
+  timed out on the server but the payer paid anyway. Stored once per receipt (masked phone, amount,
+  transaction time); no time was added. Find the farm from the M-Pesa portal (the account
+  reference is its farm code), then `record-payment --reference <receipt>` (or refund it and
+  `refund-note --reference <receipt>`). A receipt recorded either way drops off the list.
+* A receipt recorded by hand before the callback arrives is not credited twice: the callback finds
+  the reference already in the ledger.
+
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
 Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks

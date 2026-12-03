@@ -74,6 +74,12 @@ def to_farm_date(value: datetime | None) -> date | None:
     return value.astimezone(farm_timezone()).date()
 
 
+def from_farm_wall_clock(value: datetime) -> datetime:
+    """A naive time on the farm's wall clock (e.g. M-Pesa's TransactionDate, Nairobi time) as an
+    aware UTC instant, for storing."""
+    return value.replace(tzinfo=farm_timezone()).astimezone(timezone.utc)
+
+
 def farm_timestamp_for(local_date: date, now: datetime | None = None) -> datetime:
     """An aware timestamp on ``local_date`` at the farm's current wall-clock time.
 

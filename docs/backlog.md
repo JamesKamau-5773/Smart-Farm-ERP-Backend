@@ -33,8 +33,35 @@ preferences (opting out of notification emails).
 ## Phase 0B M-Pesa rebuild
 
 Phase 0B M-Pesa rebuild (per-farm credentials, STK query verification, idempotent callbacks,
-reconciliation); Phase 4 depends on it. Paused: it is a later feature, not part of the current
-phases. Until then the callback stays unrouted (287f39c, Phase 0A).
+reconciliation) for customer payments. Paused: it is a later feature, not part of the current
+phases. Until then the customer callback stays unrouted (287f39c, Phase 0A). Phase 4 did not wait
+for it: subscription payments have their own verified flow on `app/services/daraja_client.py`,
+which Phase 0B should reuse.
+
+## Old MpesaService matches payments by phone across all farms
+
+Old MpesaService matches payments by phone across all farms; rewrite on the new Daraja client
+before Phase 0B resumes. `app/services/mpesa_service.py` (customer payments) finds the customer
+by the paying phone with no farm scope, does not verify callbacks, has no STK query, idempotency
+or reconciliation, and still builds HTTP responses. Since Phase 4 it uses `daraja_client` for the
+token and the STK password only (tests pin its behaviour). The rewrite should follow the
+subscription flow: a stored request per push, the callback matched by checkout id, confirmed by
+the server's own STK query, settled under a row lock.
+
+## Spend subscription credit
+
+Overpayments become credit (`credit_balance_kes`), but nothing spends it: every M-Pesa payment
+charges the full quote. Needs a decision on how credit is applied (lower the next STK amount, or
+extend the period when the credit covers a month) and how a partly-credited payment is recorded in
+the ledger.
+
+## Direct paybill/till payments
+
+A farm that pays from the M-Pesa menu (paybill or till, with its farm code as the account number)
+instead of the app's prompt is not matched automatically; support records it by hand with
+`flask subscription record-payment`. Automatic matching needs Daraja C2B (register validation and
+confirmation URLs, verify them like the STK callback) and a rule for an unknown or mistyped
+account number.
 
 ## Cooperative member ownership
 

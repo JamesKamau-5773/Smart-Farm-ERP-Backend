@@ -241,11 +241,21 @@ def quote(tenant: Tenant, months: int, *, day: Optional[date] = None) -> Quote:
     return Quote(tier=tier, active_cows=cows, months=months, amount_kes=prices.quote_kes(tier, months), table=table)
 
 
+def last_plan(tenant_id: int) -> Optional[str]:
+    """The plan of the farm's last payment that stands (not revoked), or None."""
+    entries = ledger(tenant_id)
+    revoked = revoked_ids(entries)
+    payment = next((entry for entry in reversed(entries)
+                    if entry.kind == LedgerKind.PAYMENT and entry.id not in revoked), None)
+    return prices.plan_for_months(payment.months) if payment else None
+
+
 # -- the session payload -------------------------------------------------------------------------
 
 PAYLOAD_FIELDS = (
-    'status', 'tier', 'active_cows', 'trial_ends_at', 'period_ends_at', 'grace_ends_at', 'read_only_since',
+    'status', 'farm_code', 'tier', 'active_cows', 'trial_ends_at', 'period_ends_at', 'grace_ends_at', 'read_only_since',
     'days_left', 'is_founding', 'price_lock_until', 'monthly_price_kes', 'yearly_price_kes', 'credit_balance_kes',
+    'last_plan',
 )
 
 
@@ -253,7 +263,8 @@ def _day_end(day: Optional[date]) -> Optional[str]:
     return iso_instant(farm_day_last_second(day)) if day else None
 
 
-def _kes(amount: Decimal):
+def json_kes(amount: Decimal):
+    """A KES amount for JSON: an int when whole."""
     return int(amount) if amount == amount.to_integral_value() else float(amount)
 
 
@@ -272,6 +283,7 @@ def describe(tenant: Optional[Tenant]) -> Optional[dict]:
     timeline = state.timeline   # None while NOT_STARTED: no dates yet
     return {
         'status': state.status,
+        'farm_code': tenant.farm_code,   # the M-Pesa account reference
         'tier': tier.name,
         'active_cows': cows,
         'trial_ends_at': _day_end(timeline.trial_last_day) if timeline else None,
@@ -281,9 +293,10 @@ def describe(tenant: Optional[Tenant]) -> Optional[dict]:
         'days_left': state.days_left,
         'is_founding': state.is_founding,
         'price_lock_until': _day_end(state.price_lock_last_day),
-        'monthly_price_kes': _kes(tier.monthly_kes),
-        'yearly_price_kes': _kes(tier.yearly_kes),
-        'credit_balance_kes': _kes(state.credit_balance_kes),
+        'monthly_price_kes': json_kes(tier.monthly_kes),
+        'yearly_price_kes': json_kes(tier.yearly_kes),
+        'credit_balance_kes': json_kes(state.credit_balance_kes),
+        'last_plan': last_plan(tenant.id),   # MONTHLY or YEARLY: the plan of the last payment
     }
 
 

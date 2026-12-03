@@ -104,6 +104,11 @@ class MonitoringTestCase(BaseTestCase):
         self.assertEqual(scrubbed['user'], {'id': 42})
         self.assertNotIn('message', scrubbed['breadcrumbs']['values'][0])
 
+    def test_the_mpesa_callback_token_is_scrubbed_from_urls(self):
+        event = {'request': {'url': 'https://api.example.test/api/subscription/mpesa/callback/secret-token'}}
+        self.assertEqual(scrub_event(event)['request']['url'],
+                         'https://api.example.test/api/subscription/mpesa/callback/[scrubbed]')
+
 
 class NoPrintTestCase(unittest.TestCase):
 
