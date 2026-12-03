@@ -112,7 +112,9 @@ class SubscriptionPaymentRequest(db.Model):
     checkout_request_id = db.Column(db.String(64), nullable=True, unique=True)
     result_code = db.Column(db.String(20), nullable=True)
     mpesa_receipt = db.Column(db.String(32), nullable=True, unique=True)
+    # What M-Pesa reported paid, and when (the transaction time, UTC; the start when settled by query).
     paid_amount_kes = db.Column(db.Numeric(12, 2), nullable=True)
+    paid_at = db.Column(db.DateTime(timezone=True), nullable=True)
     ledger_entry_id = db.Column(db.Integer, db.ForeignKey('subscription_ledger_entries.id'), nullable=True, unique=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     last_queried_at = db.Column(db.DateTime(timezone=True), nullable=True)

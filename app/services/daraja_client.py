@@ -14,12 +14,13 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 import requests
 from requests.auth import HTTPBasicAuth
 
-from app.utils.clock import farm_now, farm_timezone
+from app.utils.clock import farm_now, farm_timezone, from_farm_wall_clock
 
 BASE_URLS = {
     'production': 'https://api.safaricom.co.ke',
@@ -207,3 +208,47 @@ def stk_query(credentials: DarajaCredentials, checkout_request_id: str, *, now: 
         outcome = QueryOutcome.SUCCESS if result_code == '0' else QueryOutcome.FAILED
         return StkQueryResult(outcome, result_code, body.get('ResultDesc'))
     raise _rejection(response, body)
+
+
+@dataclass(frozen=True)
+class StkCallback:
+    """What Safaricom's STK callback says (the payer's phone is deliberately not kept)."""
+    checkout_request_id: Optional[str]
+    result_code: Optional[str]
+    amount: Optional[Decimal] = None
+    receipt: Optional[str] = None
+    transaction_at: Optional[datetime] = None   # UTC
+
+    @property
+    def succeeded(self) -> bool:
+        return self.result_code == '0'
+
+
+def transaction_time(value) -> Optional[datetime]:
+    """The callback's TransactionDate (YYYYMMDDHHMMSS, Nairobi time) as a UTC instant."""
+    try:
+        return from_farm_wall_clock(datetime.strptime(str(value), '%Y%m%d%H%M%S'))
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_stk_callback(body) -> Optional[StkCallback]:
+    """The STK callback body, or None when it is not one."""
+    root = body.get('Body') if isinstance(body, dict) else None
+    callback = root.get('stkCallback') if isinstance(root, dict) else None
+    if not isinstance(callback, dict) or not callback.get('CheckoutRequestID'):
+        return None
+    items = (callback.get('CallbackMetadata') or {}).get('Item') or []
+    values = {item.get('Name'): item.get('Value') for item in items if isinstance(item, dict)}
+    try:
+        amount = Decimal(str(values['Amount'])) if values.get('Amount') is not None else None
+    except (InvalidOperation, ValueError):
+        amount = None
+    result_code = callback.get('ResultCode')
+    return StkCallback(
+        checkout_request_id=str(callback['CheckoutRequestID']),
+        result_code=str(result_code) if result_code is not None else None,
+        amount=amount,
+        receipt=str(values['MpesaReceiptNumber']) if values.get('MpesaReceiptNumber') else None,
+        transaction_at=transaction_time(values.get('TransactionDate')),
+    )

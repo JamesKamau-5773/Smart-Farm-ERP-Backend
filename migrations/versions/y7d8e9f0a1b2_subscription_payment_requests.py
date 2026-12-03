@@ -43,6 +43,7 @@ def upgrade():
         sa.Column('result_code', sa.String(20), nullable=True),
         sa.Column('mpesa_receipt', sa.String(32), nullable=True),
         sa.Column('paid_amount_kes', sa.Numeric(12, 2), nullable=True),
+        sa.Column('paid_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('ledger_entry_id', sa.Integer(), sa.ForeignKey('subscription_ledger_entries.id'), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
         sa.Column('last_queried_at', sa.DateTime(timezone=True), nullable=True),

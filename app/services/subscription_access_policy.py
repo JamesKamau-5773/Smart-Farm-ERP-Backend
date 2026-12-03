@@ -50,6 +50,8 @@ WRITE_ALLOWED_ENDPOINTS = {
     'notifications.mark_all_notifications_read': "the user's own notification read state",
     # No farm session: the WhatsApp bot refuses writes itself (whatsapp_command_router).
     'whatsapp.receive_webhook': 'no session; the bot refuses farm writes itself',
+    # No farm session: Safaricom's callback only settles a payment the farm started.
+    'subscription.mpesa_callback': "no session; Safaricom's answer to a payment the farm started",
 }
 
 # endpoint -> why: paying is what ends READ_ONLY, so a READ_ONLY farm may pay; a NOT_STARTED farm

@@ -129,3 +129,21 @@ def test_stk_query_unknown_answer_is_a_rejection(app):
     with _token(), patch('requests.post', return_value=_response(400, {'errorCode': '400.002.02', 'errorMessage': 'x'})):
         with pytest.raises(DarajaRejected):
             daraja.stk_query(PAYBILL, 'ws_CO_1', now=NOW)
+
+
+def test_transaction_date_is_nairobi_time_stored_in_utc(app):
+    assert daraja.transaction_time(20261203101530) == datetime(2026, 12, 3, 7, 15, 30, tzinfo=timezone.utc)
+    assert daraja.transaction_time('not a date') is None
+
+
+def test_parse_stk_callback_keeps_no_phone(app):
+    body = {'Body': {'stkCallback': {'CheckoutRequestID': 'ws_CO_1', 'ResultCode': 0, 'CallbackMetadata': {'Item': [
+        {'Name': 'Amount', 'Value': 1500.0}, {'Name': 'MpesaReceiptNumber', 'Value': 'TLC1ABCD2E'},
+        {'Name': 'TransactionDate', 'Value': 20261203101530}, {'Name': 'PhoneNumber', 'Value': 254712345678}]}}}}
+    callback = daraja.parse_stk_callback(body)
+    assert (callback.checkout_request_id, callback.result_code, callback.amount, callback.receipt) == (
+        'ws_CO_1', '0', 1500, 'TLC1ABCD2E')
+    assert callback.succeeded
+    assert '712345678' not in repr(callback)
+    assert daraja.parse_stk_callback({'Body': {}}) is None
+    assert daraja.parse_stk_callback(None) is None

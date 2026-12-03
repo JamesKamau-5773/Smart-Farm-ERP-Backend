@@ -126,7 +126,8 @@ def settle_paid(request_id: int, *, paid_at: datetime, receipt: Optional[str] = 
         if paid_amount is not None and Decimal(paid_amount) != Decimal(request.amount_kes):
             _flag_mismatch(request, paid_amount=Decimal(paid_amount), receipt=receipt)
         else:
-            request.paid_amount_kes = request.amount_kes
+            request.paid_amount_kes = Decimal(request.amount_kes)
+            request.paid_at = paid_at
             _credit(request, receipt=receipt, paid_at=paid_at)
             log.info('subscription payment settled', extra={
                 'event': 'subscription.payment_settled', 'payment_id': request.id, 'status': request.status})
@@ -152,8 +153,9 @@ def expire(request_id: int) -> SubscriptionPaymentRequest:
 
 def query(request: SubscriptionPaymentRequest, *, now: Optional[datetime] = None) -> SubscriptionPaymentRequest:
     """One STK query on a PENDING request, then settle on a definite answer. Daraja unreachable or
-    still processing: it stays PENDING (EXPIRED once 24 hours old). Payments settled here count
-    from the request's start."""
+    still processing: it stays PENDING (EXPIRED once 24 hours old). A confirmed payment counts from
+    the M-Pesa transaction time a success callback reported, otherwise from the request's start,
+    and is checked against the amount that callback reported."""
     now = now or utc_now()
     if request.status != PaymentStatus.PENDING:
         return request
@@ -169,7 +171,8 @@ def query(request: SubscriptionPaymentRequest, *, now: Optional[datetime] = None
             'event': 'subscription.payment_query_failed', 'payment_id': request.id, 'error': type(error).__name__})
         result = None
     if result is not None and result.outcome == QueryOutcome.SUCCESS:
-        return settle_paid(request.id, paid_at=request.created_at)
+        return settle_paid(request.id, paid_at=request.paid_at or request.created_at,
+                           receipt=request.mpesa_receipt, paid_amount=request.paid_amount_kes)
     if result is not None and result.outcome == QueryOutcome.FAILED:
         return settle_failed(request.id, result.result_code)
     if _age(request, now) >= EXPIRE_AFTER:
@@ -187,3 +190,28 @@ def refresh(request: SubscriptionPaymentRequest, *, throttle: bool = True,
     if throttle and request.last_queried_at is not None and now - request.last_queried_at < QUERY_INTERVAL:
         return request
     return query(request, now=now)
+
+
+def handle_callback(callback: daraja_client.StkCallback) -> None:
+    """Safaricom's callback for a push: a hint. Only a PENDING request with that checkout id is
+    considered, and only the server's own STK query settles it; anything else changes nothing."""
+    request = SubscriptionPaymentRequest.query.filter_by(checkout_request_id=callback.checkout_request_id).first()
+    if request is None or request.status != PaymentStatus.PENDING:
+        log.info('subscription payment callback ignored', extra={
+            'event': 'subscription.callback_ignored', 'payment_id': request.id if request else None,
+            'reason': 'not_pending' if request else 'unmatched'})
+        return
+    if callback.succeeded:
+        _note_success(request.id, callback)
+    query(request)
+
+
+def _note_success(request_id: int, callback: daraja_client.StkCallback) -> None:
+    """Keeps what a success callback reported (receipt, amount, transaction time) on the PENDING
+    request, so whichever query confirms it (now or later) settles with them."""
+    request = _locked(request_id)
+    if request.status == PaymentStatus.PENDING and request.mpesa_receipt is None:
+        request.mpesa_receipt = callback.receipt
+        request.paid_amount_kes = callback.amount
+        request.paid_at = callback.transaction_at
+    db.session.commit()
