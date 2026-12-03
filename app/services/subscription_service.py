@@ -244,7 +244,7 @@ def quote(tenant: Tenant, months: int, *, day: Optional[date] = None) -> Quote:
 # -- the session payload -------------------------------------------------------------------------
 
 PAYLOAD_FIELDS = (
-    'status', 'tier', 'active_cows', 'trial_ends_at', 'period_ends_at', 'grace_ends_at', 'read_only_since',
+    'status', 'farm_code', 'tier', 'active_cows', 'trial_ends_at', 'period_ends_at', 'grace_ends_at', 'read_only_since',
     'days_left', 'is_founding', 'price_lock_until', 'monthly_price_kes', 'yearly_price_kes', 'credit_balance_kes',
 )
 
@@ -272,6 +272,7 @@ def describe(tenant: Optional[Tenant]) -> Optional[dict]:
     timeline = state.timeline   # None while NOT_STARTED: no dates yet
     return {
         'status': state.status,
+        'farm_code': tenant.farm_code,   # the M-Pesa account reference
         'tier': tier.name,
         'active_cows': cows,
         'trial_ends_at': _day_end(timeline.trial_last_day) if timeline else None,

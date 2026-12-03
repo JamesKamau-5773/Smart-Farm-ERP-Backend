@@ -51,6 +51,7 @@ class SubscriptionPayloadTestCase(BaseTestCase):
         self.assertEqual(login['subscription'], me['subscription'])
         self.assertEqual(me['subscription'], {
             'status': 'TRIAL',
+            'farm_code': self.tenant.farm_code,
             'tier': 'MEDIUM',
             'active_cows': 11,
             'trial_ends_at': '2027-03-01T20:59:59Z',
