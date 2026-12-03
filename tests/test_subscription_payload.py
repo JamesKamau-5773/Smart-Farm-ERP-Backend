@@ -64,6 +64,7 @@ class SubscriptionPayloadTestCase(BaseTestCase):
             'monthly_price_kes': 2500,
             'yearly_price_kes': 25000,
             'credit_balance_kes': 0,
+            'last_plan': None,
         })
 
     def test_read_only_and_after_a_payment(self):
@@ -84,6 +85,7 @@ class SubscriptionPayloadTestCase(BaseTestCase):
         self.assertEqual(active['status'], 'ACTIVE')
         self.assertIsNone(active['read_only_since'])
         self.assertEqual(active['credit_balance_kes'], 500)
+        self.assertEqual(active['last_plan'], 'YEARLY')
         self.assertIsNotNone(active['price_lock_until'])  # the first farm is a founding farm
 
     def test_the_platform_admin_is_exempt(self):

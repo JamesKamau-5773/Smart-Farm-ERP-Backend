@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from app.services.subscription_status import Status
+
 READ_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 # endpoint -> why a READ_ONLY farm may still call it. Exact names only: a new route is gated
@@ -50,9 +52,29 @@ WRITE_ALLOWED_ENDPOINTS = {
     'whatsapp.receive_webhook': 'no session; the bot refuses farm writes itself',
 }
 
+# endpoint -> why: paying is what ends READ_ONLY, so a READ_ONLY farm may pay; a NOT_STARTED farm
+# may not (its trial has not started; nothing is due). Kept apart from the allowlist above.
+PAY_ENDPOINTS = {
+    'subscription.start_payment': 'paying is what ends READ_ONLY',
+}
 
-def write_refused(method: str, endpoint: Optional[str]) -> bool:
-    """Whether a READ_ONLY farm's session is refused this request."""
+# The statuses in which a farm may pay: the one rule, also behind the subscription.pay capability.
+PAYABLE_STATUSES = frozenset({Status.TRIAL, Status.ACTIVE, Status.GRACE, Status.READ_ONLY})
+
+
+def may_pay(status: Optional[str]) -> bool:
+    return status in PAYABLE_STATUSES
+
+
+def is_gated(method: str, endpoint: Optional[str]) -> bool:
+    """Whether the farm's subscription status matters for this request at all."""
     if (method or '').upper() in READ_METHODS or not endpoint:   # no endpoint: a 404/405 follows
         return False
     return endpoint not in WRITE_ALLOWED_ENDPOINTS
+
+
+def write_refused(method: str, endpoint: Optional[str], status: Optional[str]) -> bool:
+    """Whether a session whose farm is in ``status`` is refused this request."""
+    if not is_gated(method, endpoint) or status is None or status in Status.WRITABLE:
+        return False
+    return not (endpoint in PAY_ENDPOINTS and may_pay(status))

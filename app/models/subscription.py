@@ -73,3 +73,60 @@ class SubscriptionLedgerEntry(db.Model):
 @event.listens_for(SubscriptionLedgerEntry, 'before_delete')
 def prevent_ledger_mutation(mapper, connection, target):
     raise ValueError('Subscription ledger entries are append-only; record a new entry instead.')
+
+
+class PaymentStatus:
+    PENDING = 'PENDING'                  # pushed to the phone; no definite answer yet
+    PAID = 'PAID'                        # confirmed and recorded in the ledger
+    FAILED = 'FAILED'                    # cancelled, timed out on the phone, refused by Daraja...
+    EXPIRED = 'EXPIRED'                  # no definite answer within 24 hours
+    AMOUNT_MISMATCH = 'AMOUNT_MISMATCH'  # paid, but not the amount asked: settled by hand
+
+    ALL = (PENDING, PAID, FAILED, EXPIRED, AMOUNT_MISMATCH)
+
+
+class SubscriptionPaymentRequest(db.Model):
+    """One M-Pesa STK push for a farm's subscription, from start to a definite answer.
+
+    What is charged (amount, tier, active animals, price table) is frozen when it starts. The phone
+    is kept only masked and as a keyed hash. At most one PENDING request per farm.
+    """
+    __tablename__ = 'subscription_payment_requests'
+
+    id = db.Column(db.Integer, primary_key=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id'), nullable=False, index=True)
+    # Who started it: the audit actor of the ledger entry it becomes.
+    requested_by_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    plan = db.Column(db.String(10), nullable=False)
+    months = db.Column(db.Integer, nullable=False)
+    amount_kes = db.Column(db.Numeric(12, 2), nullable=False)
+    tier = db.Column(db.String(10), nullable=False)
+    active_cows = db.Column(db.Integer, nullable=False)
+    price_table_date = db.Column(db.Date, nullable=False)
+    phone_masked = db.Column(db.String(20), nullable=False)
+    phone_hash = db.Column(db.String(64), nullable=False)
+    account_reference = db.Column(db.String(12), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default=PaymentStatus.PENDING)
+    # Daraja's ids; the checkout id is set once Daraja accepts the push.
+    merchant_request_id = db.Column(db.String(64), nullable=True)
+    checkout_request_id = db.Column(db.String(64), nullable=True, unique=True)
+    result_code = db.Column(db.String(20), nullable=True)
+    mpesa_receipt = db.Column(db.String(32), nullable=True, unique=True)
+    paid_amount_kes = db.Column(db.Numeric(12, 2), nullable=True)
+    ledger_entry_id = db.Column(db.Integer, db.ForeignKey('subscription_ledger_entries.id'), nullable=True, unique=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    last_queried_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        db.CheckConstraint(
+            "status IN ('PENDING', 'PAID', 'FAILED', 'EXPIRED', 'AMOUNT_MISMATCH')",
+            name='ck_subscription_payment_requests_status',
+        ),
+        db.CheckConstraint("plan IN ('MONTHLY', 'YEARLY')", name='ck_subscription_payment_requests_plan'),
+        db.CheckConstraint('months > 0 AND amount_kes > 0', name='ck_subscription_payment_requests_amount'),
+        # One payment in flight per farm.
+        db.Index('uq_subscription_payment_requests_one_pending', 'tenant_id', unique=True,
+                 postgresql_where=db.text("status = 'PENDING'")),
+        db.Index('ix_subscription_payment_requests_status_created', 'status', 'created_at'),
+    )

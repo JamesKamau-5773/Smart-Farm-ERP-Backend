@@ -10,7 +10,8 @@ from app.models.idempotency import IdempotencyRecord
 from app.models.subscription import LedgerKind, SubscriptionLedgerEntry
 from app.models.user import Role
 from app.services import access_policy
-from app.services.subscription_access_policy import WRITE_ALLOWED_ENDPOINTS, write_refused
+from app.services.subscription_access_policy import PAY_ENDPOINTS, WRITE_ALLOWED_ENDPOINTS, write_refused
+from app.services.subscription_status import Status
 from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 
@@ -126,7 +127,13 @@ class RatchetTestCase(ReadOnlyFarmTestCase):
             for method in sorted(set(rule.methods) & set(WRITE_METHODS)):
                 write_endpoints.add(rule.endpoint)
                 if rule.endpoint in WRITE_ALLOWED_ENDPOINTS:
-                    self.assertFalse(write_refused(method, rule.endpoint))
+                    self.assertFalse(write_refused(method, rule.endpoint, Status.READ_ONLY))
+                    self.assertFalse(write_refused(method, rule.endpoint, Status.NOT_STARTED))
+                    continue
+                if rule.endpoint in PAY_ENDPOINTS:
+                    # Paying ends READ_ONLY; a NOT_STARTED farm has nothing to pay for yet.
+                    self.assertFalse(write_refused(method, rule.endpoint, Status.READ_ONLY))
+                    self.assertTrue(write_refused(method, rule.endpoint, Status.NOT_STARTED))
                     continue
                 response = self.client.open(self._path(rule), method=method, json={}, headers=headers)
                 if response.status_code != 402:
@@ -134,7 +141,8 @@ class RatchetTestCase(ReadOnlyFarmTestCase):
         self.assertEqual(unguarded, [], 'Gate these routes or add them, with a reason, to WRITE_ALLOWED_ENDPOINTS')
         self.assertGreater(len(write_endpoints), 100)
 
-        stale = set(WRITE_ALLOWED_ENDPOINTS) - write_endpoints
+        stale = (set(WRITE_ALLOWED_ENDPOINTS) | set(PAY_ENDPOINTS)) - write_endpoints
         self.assertEqual(stale, set(), 'Allowlisted endpoints that no longer exist (or take no writes)')
-        for endpoint, reason in WRITE_ALLOWED_ENDPOINTS.items():
+        self.assertEqual(set(WRITE_ALLOWED_ENDPOINTS) & set(PAY_ENDPOINTS), set())
+        for endpoint, reason in {**WRITE_ALLOWED_ENDPOINTS, **PAY_ENDPOINTS}.items():
             self.assertTrue(reason.strip(), endpoint)

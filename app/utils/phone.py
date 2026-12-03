@@ -64,6 +64,17 @@ def try_to_e164(value: Optional[str], region: str = DEFAULT_REGION) -> Optional[
         return None
 
 
+def is_kenyan_mobile(e164: Optional[str]) -> bool:
+    """A Kenyan mobile number (any network: the format only, no operator prefix list)."""
+    try:
+        parsed = phonenumbers.parse(e164 or '', None)
+    except phonenumbers.NumberParseException:
+        return False
+    return (phonenumbers.region_code_for_number(parsed) == 'KE'
+            and phonenumbers.number_type(parsed) in (phonenumbers.PhoneNumberType.MOBILE,
+                                                     phonenumbers.PhoneNumberType.FIXED_LINE_OR_MOBILE))
+
+
 def to_wa_id(e164: str) -> str:
     """WhatsApp's digits-only form of an E.164 number."""
     return _digits(e164)

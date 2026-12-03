@@ -199,14 +199,14 @@ MEMBER_DASHBOARD_VIEW = _action(
     condition_text='any farm member with at least one page (not CUSTOMER by default, never the platform admin)')
 def _billed_farm_admin(user, session_jti=None) -> bool:
     """A FARMER only on a single farm, and only once subscriptions have started for a farm that is
-    billed (never the demo or the platform)."""
+    billed (never the demo or the platform) and whose trial has started (not NOT_STARTED)."""
     from app.services import subscription_service
-    from app.services.subscription_status import Status
+    from app.services.subscription_access_policy import may_pay
 
     if not _single_farm_owner_or_admin(user, session_jti):
         return False
     state = subscription_service.state_for(getattr(user, 'tenant', None))
-    return state is not None and state.status != Status.EXEMPT
+    return state is not None and may_pay(state.status)
 
 
 SUBSCRIPTION_PAY = _action(
@@ -214,8 +214,8 @@ SUBSCRIPTION_PAY = _action(
     roles=frozenset({Role.FARMER, Role.FARM_ADMIN, Role.ADMIN}), inherit=False, condition=_billed_farm_admin,
     # Paying is what ends READ_ONLY, so the read-only rules never remove it.
     writes=False,
-    condition_text='a FARMER only on a single-farm workspace; only once subscriptions have started, never '
-                   'in the demo or for the platform admin')
+    condition_text='a FARMER only on a single-farm workspace; only once subscriptions have started and the '
+                   "farm's trial has started (not NOT_STARTED), never in the demo or for the platform admin")
 STAFF_PASSWORD_RESET = _action(
     name='staff.password_reset', description='Issue a one-time password reset link for a lower-ranked user.',
     inherit=False, condition=_member_admin_rank,

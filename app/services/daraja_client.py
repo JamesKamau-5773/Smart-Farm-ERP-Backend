@@ -31,8 +31,10 @@ TIMEOUT = (5, 20)
 PAYBILL = 'CustomerPayBillOnline'
 BUY_GOODS = 'CustomerBuyGoodsOnline'
 
-# STK query: Daraja's answer while the customer has not finished (HTTP 500 with this code).
+# STK query: Daraja's answers while the customer has not finished (an HTTP 500 with this error
+# code, or this ResultCode).
 STILL_PROCESSING = '500.001.1001'
+STILL_PROCESSING_RESULT_CODES = frozenset({'4999'})
 # STK push: Daraja's answer when the phone number is not one it can prompt (e.g. not Safaricom).
 INVALID_PHONE = '400.002.02'
 
@@ -200,6 +202,8 @@ def stk_query(credentials: DarajaCredentials, checkout_request_id: str, *, now: 
     result_code = body.get('ResultCode')
     if response.status_code == 200 and result_code is not None:
         result_code = str(result_code)
+        if result_code in STILL_PROCESSING_RESULT_CODES:
+            return StkQueryResult(QueryOutcome.PENDING, result_code, body.get('ResultDesc'))
         outcome = QueryOutcome.SUCCESS if result_code == '0' else QueryOutcome.FAILED
         return StkQueryResult(outcome, result_code, body.get('ResultDesc'))
     raise _rejection(response, body)

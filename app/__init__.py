@@ -146,6 +146,7 @@ def create_app(config_class=Config):
     from app.api.auth_google import auth_google_bp
     from app.api.auth_demo import auth_demo_bp
     from app.api.auth_mfa import auth_mfa_bp
+    from app.api.subscription import subscription_bp
     from app.api.auth_recovery import auth_recovery_bp
     from app.api.auth_verification import auth_verification_bp
     from app.api.operations import operations_bp, operations_alias_bp
@@ -184,6 +185,7 @@ def create_app(config_class=Config):
     app.register_blueprint(auth_google_bp, url_prefix='/api/auth')
     app.register_blueprint(auth_demo_bp, url_prefix='/api/auth')
     app.register_blueprint(auth_mfa_bp, url_prefix='/api/auth')
+    app.register_blueprint(subscription_bp, url_prefix='/api/subscription')
     app.register_blueprint(clinical_bp, url_prefix='/api/clinical')
     app.register_blueprint(operations_bp, url_prefix='/api/operations')
     app.register_blueprint(operations_alias_bp)
