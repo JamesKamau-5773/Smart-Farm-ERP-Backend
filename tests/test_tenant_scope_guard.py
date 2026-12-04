@@ -26,7 +26,6 @@ QUERY_FUNCTIONS = ('select', 'update', 'delete')
 ALLOWLIST: dict[str, str] = {
     # Filtered by the id of a row that was already read tenant-scoped.
     'app/api/finance.py::_serialize_transaction': "buyer of a transaction read through the tenant's ledger query",
-    'app/api/operations.py::verify_production_yield': 're-reads the milk log just loaded by id and tenant_id',
     'app/repositories/hr_repo.py::PayrollRepository.staff_has_payroll': 'staff_id of an employee loaded tenant-scoped',
     'app/repositories/ledger_repo.py::TransactionAttachmentRepository.count_for_transaction':
         'transaction_id of a transaction loaded tenant-scoped',
