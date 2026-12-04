@@ -6,6 +6,7 @@ from app.models.finance import AnimalCostAllocation, Buyer, SalesLedger, Transac
 from app.models.livestock import Cow, LactationCycle
 from app.models.supply import MilkLog
 from app.models.user import Role
+from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 from tests.farm_moments import FARM_DAY, NAIROBI_0130, NAIROBI_1200, at_farm_moment
 
@@ -15,7 +16,7 @@ class AnimalEconomicsAPITestCase(BaseTestCase):
         super().setUp()
         self.auth_headers = self.get_auth_headers(role=Role.FARMER)
         self.user_id = self.create_user(username='milk_recorder', password='password', role=Role.FARM_HAND).id
-        self.cow = Cow(tenant_id=self.tenant.id, tag_number='HF-001', name='Aster', date_of_birth=date.today() - timedelta(days=900))
+        self.cow = Cow(tenant_id=self.tenant.id, tag_number='HF-001', name='Aster', date_of_birth=farm_today() - timedelta(days=900))
         db.session.add(self.cow)
         db.session.flush()
 
@@ -39,7 +40,7 @@ class AnimalEconomicsAPITestCase(BaseTestCase):
         self.assertEqual(Transaction.query.count(), 1)
 
     def test_ledger_expense_allows_multiple_cows(self):
-        second_cow = Cow(tenant_id=self.tenant.id, tag_number='HF-002', name='Basil', date_of_birth=date.today() - timedelta(days=800))
+        second_cow = Cow(tenant_id=self.tenant.id, tag_number='HF-002', name='Basil', date_of_birth=farm_today() - timedelta(days=800))
         db.session.add(second_cow)
         db.session.commit()
 
@@ -61,7 +62,7 @@ class AnimalEconomicsAPITestCase(BaseTestCase):
         self.assertEqual(Transaction.query.count(), 1)
 
     def test_report_separates_rearing_cost_and_allocates_milk_revenue(self):
-        first_calving = date.today() - timedelta(days=10)
+        first_calving = farm_today() - timedelta(days=10)
         buyer = Buyer(tenant_id=self.tenant.id, name='Dairy Buyer')
         db.session.add(buyer)
         db.session.add(LactationCycle(cow_id=self.cow.id, cycle_number=1, actual_calving_date=first_calving))

@@ -1,12 +1,13 @@
 """BR-019: milk list status filter, status counts, complete rows and session values.
 BR-016: the phone-number statement route is disabled."""
 import json
-from datetime import date, datetime, timezone
+from datetime import date
 
 from app import db
 from app.models.livestock import Cow
 from app.models.supply import MilkLog
 from app.models.user import Role
+from app.utils.clock import utc_now
 from tests.base import BaseTestCase
 
 
@@ -23,7 +24,7 @@ class MilkListStatusTestCase(BaseTestCase):
             return MilkLog(tenant_id=self.tenant.id, cow_id=self.cow.id, amount_liters=amount,
                            session=session, recorded_by=self.farmer.id, **flags)
 
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         db.session.add_all([
             log(10, 'Morning', is_saleable=True, anomaly_flag=False),                       # RECORDED
             log(11, 'Evening', is_saleable=True, anomaly_flag=False,

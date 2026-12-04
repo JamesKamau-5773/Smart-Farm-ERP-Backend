@@ -1,11 +1,10 @@
 import json
-from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import patch
 
 from app import db
 from app.models.finance import SalesLedger
-from app.utils.clock import farm_today
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 from tests.factories import make_buyer, make_customer, make_delivery, make_milk_log
 
@@ -20,7 +19,7 @@ class DashboardAPITestCase(BaseTestCase):
     def _setup_dashboard_data(self):
         """A consistent set of data for dashboard tests, all on the farm's current day."""
         today = farm_today()
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         buyer = make_buyer(tenant=self.tenant)
         customer = make_customer(tenant=self.tenant)
 

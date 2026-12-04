@@ -7,7 +7,7 @@ from app.models.finance import Buyer, Customer, Delivery, PaymentStatus, SalesLe
 from app.models.user import Role
 from app.services.buyer_service import BuyerService
 from app.services.payment_service import PaymentService
-from app.utils.clock import to_farm_date
+from app.utils.clock import farm_today, to_farm_date
 from tests.base import BaseTestCase
 from tests.farm_moments import NAIROBI_0130, NAIROBI_1200, at_farm_moment
 
@@ -56,7 +56,7 @@ class CustomerPaymentServiceTestCase(BaseTestCase):
         delivery = Delivery(
             tenant_id=self.tenant.id,
             customer_id=self.customer.id,
-            date=db.func.current_date(),
+            date=farm_today(),
             liters_delivered=Decimal('10.00'),
             personal_consumption_liters=Decimal('0.00'),
             billable_liters=Decimal('10.00'),
@@ -133,7 +133,7 @@ class CustomerPaymentServiceTestCase(BaseTestCase):
         db.session.add(SalesLedger(
             tenant_id=self.tenant.id,
             buyer_id=buyer.id,
-            date=db.func.current_date(),
+            date=farm_today(),
             liters_sold=Decimal('10.00'),
             total_cost=Decimal('550.00'),
             payment_status=PaymentStatus.UNPAID,

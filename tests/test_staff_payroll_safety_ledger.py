@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import io
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from app import db
@@ -12,7 +12,7 @@ from app.models.livestock import Cow, MedicalRecord
 from app.models.user import Role, User
 from app.services.kenya_statutory_deductions import KenyaStatutoryDeductions
 from app.services.payroll_line_calculator import PayLineInput, PayrollLineCalculator
-from app.utils.clock import to_farm_date
+from app.utils.clock import farm_today, to_farm_date, utc_now
 from app.utils.user_display import display_name
 from tests.base import BaseTestCase
 from tests.farm_moments import NAIROBI_0130, NAIROBI_1200, at_farm_moment
@@ -186,7 +186,7 @@ class StaffPayrollTestCase(BaseTestCase):
         staff_id = self._staff()
         bad_reason = self.client.post(f'/api/hr/staff/{staff_id}/offboard', json={'reason': 'BORED'}, headers=self.headers)
         self.assertEqual(bad_reason.get_json()['code'], 'VALIDATION_ERROR')
-        future = (date.today() + timedelta(days=30)).isoformat()
+        future = (farm_today() + timedelta(days=30)).isoformat()
         later = self.client.post(f'/api/hr/staff/{staff_id}/offboard', json={'reason': 'RESIGNED', 'end_date': future}, headers=self.headers)
         self.assertEqual(later.status_code, 400)
 
@@ -218,7 +218,7 @@ class MilkSafetyTestCase(BaseTestCase):
     def _treat(self, days_ago, withdrawal_days, diagnosis):
         db.session.add(MedicalRecord(
             tenant_id=self.tenant_id, cow_id=self.cow.id, vet_id=self.vet.id, diagnosis=diagnosis,
-            visit_date=datetime.now(timezone.utc) - timedelta(days=days_ago), withdrawal_days_recommended=withdrawal_days,
+            visit_date=utc_now() - timedelta(days=days_ago), withdrawal_days_recommended=withdrawal_days,
         ))
         db.session.commit()
 
@@ -230,7 +230,7 @@ class MilkSafetyTestCase(BaseTestCase):
         self._treat(days_ago=1, withdrawal_days=0, diagnosis='Hoof trim')
         [item] = self._board()
         ends_at = datetime.fromisoformat(item['withdrawal_ends_at'])
-        self.assertAlmostEqual((ends_at - datetime.now(timezone.utc)).total_seconds() / 86400, 8, delta=0.01)
+        self.assertAlmostEqual((ends_at - utc_now()).total_seconds() / 86400, 8, delta=0.01)
         self.assertEqual((item['reason'], item['vet_name'], item['withdrawal_active'], item['can_release']),
                          ('Mastitis', 'Dr. Achieng', True, False))
 
@@ -245,7 +245,7 @@ class MilkSafetyTestCase(BaseTestCase):
     def test_hold_from_the_board_and_failed_test_places_hold(self):
         self.cow.is_hardlocked = False
         db.session.commit()
-        until = (datetime.now(timezone.utc) + timedelta(hours=36)).isoformat()
+        until = (utc_now() + timedelta(hours=36)).isoformat()
         held = self.client.post('/api/safety/holds', json={'cow_id': self.cow.id, 'reason': 'Blood in milk', 'until': until},
                                 headers=self.headers)
         self.assertEqual(held.status_code, 201, held.get_json())

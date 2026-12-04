@@ -1,7 +1,7 @@
 """POST /api/subscription/mpesa/callback/<token>: Safaricom's answer, confirmed by the server's own
 STK query before anything is credited (every Daraja call mocked)."""
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal
 
 from app import db
@@ -11,10 +11,11 @@ from app.models.subscription import (
 )
 from app.services import subscription_service, subscription_settlement
 from app.services.daraja_client import DarajaUnavailable, QueryOutcome
+from app.utils.clock import utc_now
 from tests.payment_helpers import CALLBACK_TOKEN, PaymentTestCase, mock_push, mock_query, query_result
 
 # A minute ago, to the second. Daraja's TransactionDate is Nairobi time (UTC+3, no DST); stored in UTC.
-TRANSACTION_AT = (datetime.now(timezone.utc) - timedelta(minutes=1)).replace(microsecond=0)
+TRANSACTION_AT = (utc_now() - timedelta(minutes=1)).replace(microsecond=0)
 TRANSACTION_DATE = int((TRANSACTION_AT + timedelta(hours=3)).strftime('%Y%m%d%H%M%S'))
 ACK = {'ResultCode': 0, 'ResultDesc': 'Accepted'}
 SETTINGS = {'milking_sessions': ['Morning', 'Evening']}

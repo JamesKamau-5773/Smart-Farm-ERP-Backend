@@ -8,6 +8,7 @@ from app.models.livestock import Cow
 from app.models.supply import BatchIngredient, FeedBatch, FeedRecipe, FeedBatchConsumptionEvent, FeedFormula, FormulaIngredient, Ingredient, InventoryItem, InventoryTransaction, MilkLog, RecipeIngredient
 from app.models.user import Role
 from app.services.feed_mixer_policy_service import FeedMixerPolicyService
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 from tests.farm_moments import FARM_DAY, NAIROBI_0130, NAIROBI_1200, at_farm_moment
 
@@ -821,10 +822,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('50.000'),
             total_cost=Decimal('2500.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today(),
+            mixed_on=farm_today(),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.flush()
@@ -832,7 +833,7 @@ class NutritionRouteTestCase(BaseTestCase):
             tenant_id=self.tenant.id,
             batch_id=batch.id,
             consumed_weight=Decimal('12.500'),
-            consumed_on=date.today(),
+            consumed_on=farm_today(),
             created_by=self.farmer.id,
         ))
         db.session.commit()
@@ -854,10 +855,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('50.000'),
             total_cost=Decimal('2500.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today(),
+            mixed_on=farm_today(),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.commit()
@@ -881,10 +882,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('50.000'),
             total_cost=Decimal('2500.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today() - timedelta(days=9),
+            mixed_on=farm_today() - timedelta(days=9),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.flush()
@@ -892,7 +893,7 @@ class NutritionRouteTestCase(BaseTestCase):
             tenant_id=self.tenant.id,
             batch_id=batch.id,
             consumed_weight=Decimal('10.000'),
-            consumed_on=date.today(),
+            consumed_on=farm_today(),
             created_by=self.farmer.id,
         ))
         db.session.commit()
@@ -914,10 +915,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('50.000'),
             total_cost=Decimal('2500.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today(),
+            mixed_on=farm_today(),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.commit()
@@ -1064,7 +1065,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertEqual(row['roiLitersPerKes'], 0.4)
 
     def test_group_feeding_plan_includes_calves_dry_and_lactating(self):
-        today = date.today()
+        today = farm_today()
 
         lactating = Cow(
             tenant_id=self.tenant.id,
@@ -1132,7 +1133,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertEqual(payload['totals']['total_active_animals'], 5)
 
     def test_feeding_group_profile_override_changes_group_plan(self):
-        today = date.today()
+        today = farm_today()
         dry = Cow(
             tenant_id=self.tenant.id,
             tag_number='GROUP-DRY-OVERRIDE-001',
@@ -1176,7 +1177,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertEqual(dry_row['daily_group_protein_kg'], 2.43)
 
     def test_group_plan_scales_assigned_recipe_and_only_converts_calibrated_measures(self):
-        today = date.today()
+        today = farm_today()
         dry_cows = [
             Cow(
                 tenant_id=self.tenant.id,
@@ -1349,7 +1350,7 @@ class NutritionRouteTestCase(BaseTestCase):
         self.assertIn('only supports recipe_type', payload['error'])
 
     def test_suggested_mix_by_group_uses_profile_target_and_group_recipe_type(self):
-        today = date.today()
+        today = farm_today()
         calf = Cow(
             tenant_id=self.tenant.id,
             tag_number='CALF-GROUP-SUGGEST-001',
@@ -1395,10 +1396,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('50.000'),
             total_cost=Decimal('2500.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today(),
+            mixed_on=farm_today(),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.commit()
@@ -1429,10 +1430,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('50.000'),
             total_cost=Decimal('2500.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today(),
+            mixed_on=farm_today(),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.commit()
@@ -1467,10 +1468,10 @@ class NutritionRouteTestCase(BaseTestCase):
             total_weight=Decimal('80.000'),
             total_cost=Decimal('4000.00'),
             cost_per_kg=Decimal('50.00'),
-            mixed_on=date.today(),
+            mixed_on=farm_today(),
             created_by=self.farmer.id,
             status='ACTIVE',
-            posted_at=datetime.now(),
+            posted_at=utc_now(),
         )
         db.session.add(batch)
         db.session.commit()
@@ -1488,7 +1489,7 @@ class NutritionRouteTestCase(BaseTestCase):
 
     def test_group_planner_uses_authoritative_status_not_model_property(self):
         """Regression: planner must match herd-status service classification."""
-        today = date.today()
+        today = farm_today()
 
         # Intentionally omit last_calving_date to mimic incomplete lifecycle
         # fields; explicit status should still classify these correctly.

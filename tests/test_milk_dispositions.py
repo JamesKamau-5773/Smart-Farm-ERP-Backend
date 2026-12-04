@@ -1,11 +1,12 @@
 import json
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 
 from app import db
 from app.models.livestock import Cow, CowStatus
 from app.models.supply import MilkDisposition, MilkLog
 from app.models.user import Role
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 
 
@@ -21,7 +22,7 @@ class MilkDispositionTestCase(BaseTestCase):
         self.calf = Cow(tenant_id=self.tenant.id,
             tag_number='CALF-001',
             name='Young One',
-            date_of_birth=date.today(),
+            date_of_birth=farm_today(),
             status=CowStatus.CALF,
         )
         db.session.add_all([self.producer, self.calf])
@@ -31,7 +32,7 @@ class MilkDispositionTestCase(BaseTestCase):
             cow_id=self.producer.id,
             amount_liters=Decimal('10.00'),
             session='Morning',
-            timestamp=datetime.now(timezone.utc),
+            timestamp=utc_now(),
             recorded_by=self.farmer.id,
             is_saleable=True,
             anomaly_flag=False,
@@ -50,7 +51,7 @@ class MilkDispositionTestCase(BaseTestCase):
                 'type': 'CALF_FEED',
                 'calf_id': self.calf.id,
                 'liters': 3,
-                'date': date.today().isoformat(),
+                'date': farm_today().isoformat(),
                 'notes': 'Morning bottle',
             }),
             content_type='application/json',
@@ -64,7 +65,7 @@ class MilkDispositionTestCase(BaseTestCase):
         self.assertEqual(MilkDisposition.query.count(), 1)
 
         list_response = self.client.get(
-            f'/api/production/milk-dispositions?date={date.today().isoformat()}'
+            f'/api/production/milk-dispositions?date={farm_today().isoformat()}'
         )
         self.assertEqual(list_response.status_code, 200)
         self.assertEqual(json.loads(list_response.data.decode())['count'], 1)
