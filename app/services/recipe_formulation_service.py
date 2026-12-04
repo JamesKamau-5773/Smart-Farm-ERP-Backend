@@ -11,6 +11,7 @@ from app.models.supply import InventoryItem, FeedRecipe, RecipeIngredient
 from app.services.feed_mixer_policy_service import FeedMixerPolicyService
 from app.services.feeding_group_recipe_policy_service import FeedingGroupRecipePolicyService
 from app.repositories.cow_repo import CowRepository
+from app.utils.context import tenant_scope
 
 
 class FormulationInfeasibleError(ValueError):
@@ -135,7 +136,8 @@ class RecipeFormulationService:
     def calculate_batch_protein_content(
         batch_size_kg: float,
         ingredients_with_percentages: list[dict],  # [{"ingredient_id": int, "percentage": float}, ...]
-        tenant_id: int | None = None,
+        *,
+        tenant_id: int,
     ) -> dict:
         """
         Calculate total and average protein in a batch given ingredient percentages.
@@ -167,10 +169,7 @@ class RecipeFormulationService:
             weight_kg = (percentage / 100.0) * batch_size_kg
 
             # Fetch ingredient nutrition
-            ingredient_query = InventoryItem.query.filter_by(id=ingredient_id)
-            if tenant_id is not None:
-                ingredient_query = ingredient_query.filter_by(tenant_id=tenant_id)
-            ingredient = ingredient_query.first()
+            ingredient = InventoryItem.query.filter_by(id=ingredient_id, tenant_id=tenant_scope(tenant_id)).first()
             if not ingredient:
                 raise ValueError(f"Ingredient {ingredient_id} not found for this tenant.")
 
