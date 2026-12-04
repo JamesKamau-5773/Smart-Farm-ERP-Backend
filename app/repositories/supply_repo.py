@@ -1,13 +1,15 @@
 from __future__ import annotations
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 from datetime import datetime, timezone, timedelta
 
 from app import db
-from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
+from app.utils.clock import farm_day_bounds, farm_timestamp_for, to_farm_date, utc_now
+from app.utils.context import tenant_scope
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog, MilkDropAlert
 from app.services.inventory_costing_service import InventoryCostingService
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 
 
@@ -183,7 +185,38 @@ class InventoryRepository:
         return item, transaction, is_low_stock
 
 
+@dataclass(frozen=True)
+class MilkStatusCounts:
+    """How many of a farm day's milk records are in each verification status."""
+    total: int
+    verified: int
+    flagged: int
+    isolated: int
+    recorded: int
+
+
 class MilkRepository:
+    @staticmethod
+    def status_counts_for_day(day, *, tenant_id: int) -> MilkStatusCounts:
+        """The farm's milk records on that farm-local day, counted by verification status."""
+        start_of_day, next_day = farm_day_bounds(day)
+
+        def count_of(status):
+            return func.sum(case((MilkLog.status == status, 1), else_=0))
+
+        row = db.session.query(
+            func.count(MilkLog.id),
+            count_of(MilkLog.STATUS_VERIFIED),
+            count_of(MilkLog.STATUS_FLAGGED),
+            count_of(MilkLog.STATUS_ISOLATED),
+            count_of(MilkLog.STATUS_RECORDED),
+        ).filter(
+            MilkLog.tenant_id == tenant_scope(tenant_id),
+            MilkLog.timestamp >= start_of_day,
+            MilkLog.timestamp < next_day,
+        ).first()
+        return MilkStatusCounts(*(int(value or 0) for value in row))
+
     @staticmethod
     def get_cow_average_yield(cow_id: int, days: int, tenant_id: int, as_of=None, session: str | None = None) -> float:
         """The cow's average litres per record over the N days before ``as_of`` (default: now).
