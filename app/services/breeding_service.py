@@ -237,7 +237,7 @@ class BreedingService:
             raise ApiError(ErrorCode.VALIDATION_ERROR, "signs must be a list of non-empty strings.", 400)
         signs = list(dict.fromkeys(sign.strip() for sign in signs))
 
-        window_start, window_end = ReproductionService.get_next_heat_window(observed_at.date())
+        window_start, window_end = ReproductionService.get_next_heat_window(to_farm_date(observed_at))
         observation = HeatObservation(
             tenant_id=tenant_id,
             cow_id=livestock.id,
@@ -505,7 +505,7 @@ class BreedingService:
                 event_type='breeding_status_update',
                 title='Insemination unsuccessful',
                 description='Superseded by a later insemination.',
-                event_date=datetime.combine(superseded_log.insemination_date, datetime.min.time(), tzinfo=timezone.utc),
+                event_date=superseded_log.insemination_date,
                 event_data={
                     'breeding_log_id': superseded_log.id,
                     'status': 'Failed',

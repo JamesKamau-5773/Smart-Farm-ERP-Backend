@@ -10,6 +10,7 @@ from app.services.breeding_accounting_service import BreedingAccountingService
 from app.repositories.cow_repo import CowRepository
 from app.repositories.breeding_repo import BreedingLogRepository
 from app.services.reproduction_service import ReproductionService
+from app.services.animal_timeline_service import AnimalTimelineService
 from app.models.supply import MilkLog, MilkSession
 from app.models.supply import MilkDropAlert
 from app.models.finance import Transaction, TransactionCategory, TransactionType
@@ -17,7 +18,7 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 import time
 from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
@@ -1053,14 +1054,13 @@ def animal_events(animal_id):
         # so this fallback route matches the dedicated /calving endpoint's response contract.
         return jsonify(res_payload), status_code
 
-    event_date = utc_now()
-    if event_date_raw:
-        try:
-            event_date = datetime.fromisoformat(str(event_date_raw))
-            if event_date.tzinfo is None:
-                event_date = event_date.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
+    try:
+        raw = str(event_date_raw) if event_date_raw else None
+        # A bare YYYY-MM-DD is a farm day, not UTC midnight.
+        parsed = (date.fromisoformat(raw) if len(raw) == 10 else datetime.fromisoformat(raw)) if raw else None
+    except ValueError:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
+    event_date = AnimalTimelineService.event_timestamp(parsed)
 
     event = AnimalTimelineEvent(
         tenant_id=tenant_id,

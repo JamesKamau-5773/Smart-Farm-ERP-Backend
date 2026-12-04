@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
 from flask import jsonify
@@ -276,7 +276,7 @@ class BreedingAccountingService:
                 event_type='breeding_status_update',
                 title='Insemination unsuccessful',
                 description='Superseded by a later insemination.',
-                event_date=datetime.combine(superseded_log.insemination_date, datetime.min.time(), tzinfo=timezone.utc),
+                event_date=superseded_log.insemination_date,
                 event_data={
                     'breeding_log_id': superseded_log.id,
                     'status': 'Failed',
