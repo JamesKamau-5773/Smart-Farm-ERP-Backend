@@ -7,11 +7,11 @@ a row is shown only when it has a value.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 
 from app.models.finance import Receipt, ReceiptStatus
 from app.services.receipt_labels import labels, payment_method
-from app.utils.clock import farm_timezone
+from app.utils.clock import to_farm_time
 from app.utils.phone import to_display
 
 # Descriptions the app writes itself when the farmer typed none. Receipts issued before the
@@ -28,9 +28,7 @@ def farm_time(value) -> datetime | None:
             value = datetime.fromisoformat(value)
         except ValueError:
             return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(farm_timezone())
+    return to_farm_time(value)
 
 
 def _date(value: datetime, words: dict) -> str:

@@ -585,10 +585,27 @@ user now lands on that farm day (Africa/Nairobi) whatever the hour; before, one 
    ```sql
    SHOW timezone;
    ```
-   Record the result here: `____` (date checked: `____`). If it is not `Africa/Nairobi` (Neon's
-   default is UTC), fields that print a stored timestamp, such as a transaction's `date`, show the
-   UTC day for entries made between 00:00 and 03:00 Nairobi: see "Farm-time audit" in
-   [backlog.md](backlog.md). Don't change the database setting to hide it.
+   Record the result here: `____` (date checked: `____`). Neon's default is UTC. Since the
+   farm-time audit, no farm day depends on it: every day comes from `app/utils/clock.py`, and the
+   test suite runs with its database session in UTC to keep it so. Record it anyway, and don't
+   change the database or role setting: nothing needs it, and it would hide a regression.
+
+## Farm days independent of the database session's time zone (farm-time audit)
+
+No migration and no new environment variable; the production engine is unchanged.
+
+* The app's engine does not set the session's time zone in any environment. Only `TestConfig`
+  does (`-c timezone=UTC` in `SQLALCHEMY_ENGINE_OPTIONS`, `config.py`), so tests behave like Neon.
+  Production was left alone on purpose: Neon's pooled endpoint may refuse startup `options`, and
+  a `SET TIME ZONE` on connect can leak between clients through the pooler. Local development
+  servers still open sessions in the local database's default (Africa/Nairobi); the code no
+  longer depends on it.
+* API change: a ledger transaction's `date` is now the farm day (`YYYY-MM-DD`); `timestamp` is
+  unchanged. The web frontend needs no change: see
+  [contracts/frontend-impact-farm-time.md](contracts/frontend-impact-farm-time.md).
+* Records already stored are not changed. Days that were stored as UTC midnight (calving,
+  insemination and timeline events) are 03:00 Nairobi on the same date, so they read back as the
+  same farm day (`tests/test_animal_events_farm_day.py`).
 
 ## Billing count: only animals on the herd register (BR-046)
 

@@ -10,6 +10,7 @@ from app.models.user import Role
 from app.services.mfa_service import MfaService
 from app.services.totp_service import TotpService
 from app.utils import secret_cipher
+from app.utils.clock import utc_now
 from tests.base import BaseTestCase
 
 
@@ -159,7 +160,7 @@ class PlatformMfaTestCase(BaseTestCase):
         from app.models.user import User
         user = db.session.get(User, admin)
         self.assertTrue(MfaService.session_verified(user, jti))
-        later = datetime.now(timezone.utc) + timedelta(minutes=31)
+        later = utc_now() + timedelta(minutes=31)
         self.assertFalse(MfaService.session_verified(user, jti, now=later))
 
     # -- after 2FA --------------------------------------------------------------------------

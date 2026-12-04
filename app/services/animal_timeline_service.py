@@ -6,7 +6,7 @@ from flask import current_app
 
 from app import db
 from app.models.livestock import AnimalTimelineEvent
-from app.utils.clock import utc_now
+from app.utils.clock import farm_timestamp_for, utc_now
 
 
 class AnimalTimelineService:
@@ -17,6 +17,17 @@ class AnimalTimelineService:
     animal_events, so every write path that creates a clinical or breeding
     record must also mirror a row here or the passport silently goes stale.
     """
+
+    @staticmethod
+    def event_timestamp(value=None) -> datetime:
+        """When an event happened, as stored. A calendar day is that farm day at the farm's
+        current wall-clock time (clock.farm_timestamp_for); a date-time without a zone is read
+        as UTC; none means now."""
+        if value is None:
+            return utc_now()
+        if not isinstance(value, datetime):
+            return farm_timestamp_for(value)
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
     @staticmethod
     def record_event(
@@ -39,13 +50,7 @@ class AnimalTimelineService:
             except (TypeError, ValueError):
                 created_by = None
 
-        resolved_date = event_date
-        if resolved_date is not None and not isinstance(resolved_date, datetime):
-            resolved_date = datetime.combine(resolved_date, datetime.min.time())
-        if resolved_date is not None and resolved_date.tzinfo is None:
-            resolved_date = resolved_date.replace(tzinfo=timezone.utc)
-        if resolved_date is None:
-            resolved_date = utc_now()
+        resolved_date = AnimalTimelineService.event_timestamp(event_date)
 
         try:
             event = AnimalTimelineEvent(
@@ -100,7 +105,7 @@ class AnimalTimelineService:
             event.cow_id = cow_id
             event.title = title
             event.description = description
-            event.event_date = datetime.combine(event_date, datetime.min.time(), tzinfo=timezone.utc)
+            event.event_date = AnimalTimelineService.event_timestamp(event_date)
             event.event_data = event_data
             db.session.commit()
             return event

@@ -7,6 +7,7 @@ from decimal import Decimal
 from app import db
 from app.models.finance import Buyer, SalesLedger, PaymentStatus, Transaction, PaymentAllocation
 from app.services.buyer_service import BuyerService, DuplicateBuyerError
+from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 
 
@@ -73,7 +74,7 @@ class TestBuyerService(BaseTestCase):
         invoice = SalesLedger(
             tenant_id=self.tenant.id,
             buyer_id=buyer.id,
-            date=date.today(),
+            date=farm_today(),
             liters_sold=20,
             total_cost=Decimal("1000.00"),
             payment_status=PaymentStatus.UNPAID
@@ -115,7 +116,7 @@ class TestBuyerService(BaseTestCase):
             tenant_id=self.tenant.id, name="Partial Payer", agreed_rate_per_liter=50
         )
         invoice = SalesLedger(
-            tenant_id=self.tenant.id, buyer_id=buyer.id, date=date.today(),
+            tenant_id=self.tenant.id, buyer_id=buyer.id, date=farm_today(),
             liters_sold=20, total_cost=Decimal("1000.00"), payment_status=PaymentStatus.UNPAID
         )
         db.session.add(invoice)

@@ -1,5 +1,4 @@
 import json
-from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -7,7 +6,7 @@ from app import db
 from app.models.finance import SalesLedger
 from app.models.supply import MilkLog
 from app.models.user import Role
-from app.utils.clock import farm_today
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 from tests.factories import (
     login_headers, make_buyer, make_cow, make_customer, make_delivery, make_farm, make_milk_log, make_tenant,
@@ -24,7 +23,7 @@ class DashboardAPITestCase(BaseTestCase):
     def _setup_dashboard_data(self):
         """A consistent set of data for dashboard tests, all on the farm's current day."""
         today = farm_today()
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         buyer = make_buyer(tenant=self.tenant)
         customer = make_customer(tenant=self.tenant)
 
@@ -120,7 +119,7 @@ class DashboardAlertCountTenantScopeTestCase(BaseTestCase):
         self.create_user(username='owner_b', password='password', role=Role.FARMER, tenant=self.tenant_b)
         self.headers_b = login_headers(self.client, username='owner_b', password='password')
 
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         self._logs(self.tenant, 'A', [MilkLog.STATUS_FLAGGED, MilkLog.STATUS_FLAGGED, MilkLog.STATUS_VERIFIED], now)
         self._logs(self.tenant_b, 'B', [MilkLog.STATUS_FLAGGED], now)
         db.session.commit()

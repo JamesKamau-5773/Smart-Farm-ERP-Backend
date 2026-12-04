@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from decimal import Decimal
 
 from app import db
@@ -7,6 +7,7 @@ from app.models.livestock import Cow, CowStatus
 from app.models.supply import MilkDisposition, MilkDispositionType, MilkLog
 from app.models.user import Role
 from app.repositories.milk_disposition_repo import MilkDispositionRepository
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 from tests.factories import make_tenant, make_user
 
@@ -23,7 +24,7 @@ class MilkDispositionTestCase(BaseTestCase):
         self.calf = Cow(tenant_id=self.tenant.id,
             tag_number='CALF-001',
             name='Young One',
-            date_of_birth=date.today(),
+            date_of_birth=farm_today(),
             status=CowStatus.CALF,
         )
         db.session.add_all([self.producer, self.calf])
@@ -33,7 +34,7 @@ class MilkDispositionTestCase(BaseTestCase):
             cow_id=self.producer.id,
             amount_liters=Decimal('10.00'),
             session='Morning',
-            timestamp=datetime.now(timezone.utc),
+            timestamp=utc_now(),
             recorded_by=self.farmer.id,
             is_saleable=True,
             anomaly_flag=False,
@@ -52,7 +53,7 @@ class MilkDispositionTestCase(BaseTestCase):
                 'type': 'CALF_FEED',
                 'calf_id': self.calf.id,
                 'liters': 3,
-                'date': date.today().isoformat(),
+                'date': farm_today().isoformat(),
                 'notes': 'Morning bottle',
             }),
             content_type='application/json',
@@ -66,7 +67,7 @@ class MilkDispositionTestCase(BaseTestCase):
         self.assertEqual(MilkDisposition.query.count(), 1)
 
         list_response = self.client.get(
-            f'/api/production/milk-dispositions?date={date.today().isoformat()}'
+            f'/api/production/milk-dispositions?date={farm_today().isoformat()}'
         )
         self.assertEqual(list_response.status_code, 200)
         self.assertEqual(json.loads(list_response.data.decode())['count'], 1)
@@ -111,7 +112,7 @@ class MilkDispositionTestCase(BaseTestCase):
 
     # BR-049: limit (newest first) and a date range; count and total_liters cover every match.
     def _feedings(self, *dated_liters):
-        today = date.today()
+        today = farm_today()
         created = [MilkDispositionRepository.create(
             tenant_id=self.tenant.id, disposition_type=MilkDispositionType.CALF_FEED,
             disposition_date=today - timedelta(days=days_ago), liters=Decimal(str(liters)), calf_id=self.calf.id,
@@ -133,7 +134,7 @@ class MilkDispositionTestCase(BaseTestCase):
 
     def test_date_range_is_inclusive_and_totals_follow_it(self):
         self._feedings((5, 1), (3, 2), (2, 3), (1, 4), (0, 5))
-        today = date.today()
+        today = farm_today()
         status, body = self._list(date_from=(today - timedelta(days=3)).isoformat(),
                                   date_to=(today - timedelta(days=1)).isoformat(), limit=1)
         self.assertEqual(status, 200)
@@ -147,11 +148,11 @@ class MilkDispositionTestCase(BaseTestCase):
 
     def test_feedings_of_another_farm_are_never_counted(self):
         other = make_tenant(name='Other farm')
-        other_calf = Cow(tenant_id=other.id, tag_number='CALF-X', date_of_birth=date.today(), status=CowStatus.CALF)
+        other_calf = Cow(tenant_id=other.id, tag_number='CALF-X', date_of_birth=farm_today(), status=CowStatus.CALF)
         db.session.add(other_calf)
         db.session.flush()
         MilkDispositionRepository.create(tenant_id=other.id, disposition_type=MilkDispositionType.CALF_FEED,
-                                         disposition_date=date.today(),
+                                         disposition_date=farm_today(),
                                          liters=Decimal('7'), calf_id=other_calf.id, notes=None,
                                          recorded_by=make_user(tenant=other, username='other_farmer').id)
         self._feedings((0, 1))

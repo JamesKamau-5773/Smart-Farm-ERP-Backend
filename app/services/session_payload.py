@@ -17,6 +17,7 @@ from app.services import subscription_service
 from app.services.account_state_service import AccountStateService
 from app.services.farm_context import farm_context
 from app.services.page_access import page_rules, role_page_defaults, stored_page_access
+from app.utils.clock import to_farm_date
 from app.utils.jwt_payload import (
     cooperative_name, normalize_tenant_type, public_cooperative_id, public_farm_id, public_tenant_id,
 )
@@ -48,7 +49,7 @@ def session_fields(user, *, tenant, active_farm, farms, auth_method: str, jti: O
         'role': user.role,
         # For the profile page: how to show the role, since when, and the staff record if linked.
         'role_label': ROLE_LABELS.get(user.role, 'Team member'),
-        'member_since': user.created_at.date().isoformat() if user.created_at else None,
+        'member_since': to_farm_date(user.created_at).isoformat() if user.created_at else None,
         'staff_profile': _staff_profile(user),
         'is_active': user.is_active,
         'requires_password_reset': bool(user.requires_password_reset),

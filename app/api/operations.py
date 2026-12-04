@@ -10,6 +10,7 @@ from app.services.breeding_accounting_service import BreedingAccountingService
 from app.repositories.cow_repo import CowRepository
 from app.repositories.breeding_repo import BreedingLogRepository
 from app.services.reproduction_service import ReproductionService
+from app.services.animal_timeline_service import AnimalTimelineService
 from app.models.supply import MilkLog, MilkSession
 from app.models.supply import MilkDropAlert
 from app.models.finance import Transaction, TransactionCategory, TransactionType
@@ -17,7 +18,7 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import datetime, time as dt_time, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 import time
 from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
@@ -207,7 +208,7 @@ def _compute_daily_average_and_peak(log_rows):
     for row in log_rows:
         if row.timestamp is None:
             continue
-        day_key = row.timestamp.date().isoformat()
+        day_key = to_farm_date(row.timestamp)
         daily_totals[day_key] = daily_totals.get(day_key, 0.0) + float(row.amount_liters or 0)
 
     if not daily_totals:
@@ -220,12 +221,13 @@ def _compute_daily_average_and_peak(log_rows):
 def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
     today = today or farm_today()
     seven_day_start = today - timedelta(days=7)
+    window_start, window_end = farm_day_bounds(seven_day_start)[0], farm_day_bounds(today)[1]
     rows = (
         MilkLog.query.filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.cow_id == cow_id,
-            MilkLog.timestamp >= datetime.combine(seven_day_start - timedelta(days=1), dt_time.min, tzinfo=timezone.utc),
-            MilkLog.timestamp < datetime.combine(today + timedelta(days=1), dt_time.min, tzinfo=timezone.utc),
+            MilkLog.timestamp >= window_start,
+            MilkLog.timestamp < window_end,
         )
         .all()
     )
@@ -234,7 +236,7 @@ def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
     for row in rows:
         if row.timestamp is None:
             continue
-        log_date = row.timestamp.date()
+        log_date = to_farm_date(row.timestamp)
         daily_totals[log_date] = daily_totals.get(log_date, 0.0) + float(row.amount_liters or 0)
 
     yesterday = today - timedelta(days=1)
@@ -1054,14 +1056,13 @@ def animal_events(animal_id):
         # so this fallback route matches the dedicated /calving endpoint's response contract.
         return jsonify(res_payload), status_code
 
-    event_date = utc_now()
-    if event_date_raw:
-        try:
-            event_date = datetime.fromisoformat(str(event_date_raw))
-            if event_date.tzinfo is None:
-                event_date = event_date.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
+    try:
+        raw = str(event_date_raw) if event_date_raw else None
+        # A bare YYYY-MM-DD is a farm day, not UTC midnight.
+        parsed = (date.fromisoformat(raw) if len(raw) == 10 else datetime.fromisoformat(raw)) if raw else None
+    except ValueError:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
+    event_date = AnimalTimelineService.event_timestamp(parsed)
 
     event = AnimalTimelineEvent(
         tenant_id=tenant_id,

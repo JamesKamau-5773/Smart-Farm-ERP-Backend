@@ -207,30 +207,29 @@ same setting.
 `finance.receipt.void`, `finance.receipt.audit`) the way `finance.receipt.view` was: record the
 access matrix first, then switch.
 
-## Farm-time audit
+## Farm-time follow-ups
 
-Rule: farm days come from `app/utils/clock.py` only; storage is UTC. Two dated-entry bugs that broke
-it (a customer payment or salary advance dated between 00:00 and 03:00 Nairobi landed on the next
-farm day) were fixed with `clock.farm_timestamp_for`. These places still take a day from UTC, or
-from whatever time zone the database session uses, and need the same review:
+Rule: farm days come from `app/utils/clock.py` only; storage is UTC. The farm-time audit fixed
+every place that took a day from UTC or from the database session's time zone, and the tests now
+run with the session in UTC (as on Neon) and refuse direct clock calls in app code and tests
+(`tests/test_clock.py`). Left over:
 
-* `.date()` on a stored timestamp (the day of the DB session's time zone, not the farm's):
-  `app/api/operations.py:208`, `app/api/operations.py:235`,
-  `app/services/animal_cost_allocation_service.py:66`.
-* A timestamp rendered in the DB session's time zone, read by clients as a date:
-  `app/api/finance.py:113` (`date`: the transaction's `timestamp.isoformat()`; the frontend reads its
-  first 10 characters).
-* Farm days turned into UTC-midnight windows (padded by a day, so mostly harmless; still not the
-  farm's day): `app/api/operations.py:225-226`, `app/repositories/supply_repo.py:219-220`,
-  `app/repositories/supply_repo.py:301-302`, `app/services/nutrition_service.py:78-82`.
-* Farm days stored as UTC midnight: `app/services/breeding_service.py:508`,
-  `app/services/breeding_accounting_service.py:279`, `app/services/calving_service.py:178`,
-  `app/services/calving_service.py:190`, `app/services/animal_timeline_service.py:103`.
-
-Why the tests miss these: the local test database's session time zone is `Africa/Nairobi`, so a
-stored timestamp comes back on the farm's clock and `.date()` happens to give the farm day.
-Production (Neon) may use UTC (see the checklist's `SHOW timezone;` step), where the same code gives
-the UTC day. The audit should run the suite with the DB session in UTC (e.g. `-c timezone=UTC` in
-the test engine's connection options), freeze tests at 01:30 Nairobi, and replace each `.date()` on
-a stored timestamp with `clock.to_farm_date` (and each picked day with `clock.farm_timestamp_for` or
-`clock.farm_day_bounds`).
+* A date-time with a time of day but no zone is read as UTC: `app/services/breeding_service.py:227`
+  (`observed_at`), `app/services/calving_service.py:174`, `:185` (`calving_date`),
+  `app/services/animal_timeline_service.py:30` (`event_date`, via the `/events` route,
+  `app/api/operations.py:1060`), and the milk history's `start_date`/`end_date`
+  (`app/api/operations.py:183`, `:195`). If clients mean farm wall-clock time, those should go
+  through `clock.from_farm_wall_clock`; that changes how the API reads its input, so it needs a
+  contract decision first. The web frontend (`development`) never sends one: heat observations
+  send a zoned ISO time (`src/components/forms/breeding/LogHeatObservationForm.jsx:41`), general
+  timeline events a zoned UTC-midnight time (`src/lib/animalActionLog.js:87`, read back as the
+  right farm day), calving and AI service a bare date (`src/lib/animalActionLog.js:98`,
+  `src/components/forms/breeding/LogAIServiceForm.jsx:120`). Other API clients are unknown.
+* General timeline events from the web frontend arrive as UTC midnight of the picked day
+  (`src/lib/animalActionLog.js:87`). They read back as the right farm day; sending the bare
+  `YYYY-MM-DD` instead would store them at the farm's wall-clock time like other picked days.
+* The two expression indexes on the farm date (`app/models/finance.py:290`,
+  `app/models/supply.py:612`) name `'Africa/Nairobi'` themselves; they match
+  `clock.local_date_sql` only while `FARM_TIMEZONE` is `Africa/Nairobi`.
+* `LivestockService.process_calving_event` (`app/services/livestock_service.py:107`) has no
+  callers; its calving day uses `clock.to_farm_date`, but nothing exercises it.
