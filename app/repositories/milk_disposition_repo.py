@@ -25,13 +25,32 @@ class MilkDispositionRepository:
         return disposition
 
     @staticmethod
-    def list_for_tenant(*, tenant_id, disposition_date=None, calf_id=None):
+    def list_for_tenant(*, limit=None, **filters):
+        """The feedings the filters match, newest first (by date, then as recorded); at most ``limit``."""
+        query = MilkDispositionRepository._matching(**filters).order_by(
+            MilkDisposition.disposition_date.desc(), MilkDisposition.id.desc())
+        return (query.limit(limit) if limit else query).all()
+
+    @staticmethod
+    def totals_for_tenant(**filters):
+        """``(count, liters)`` over every feeding the filters match, whatever a list's ``limit``."""
+        count, liters = MilkDispositionRepository._matching(**filters).with_entities(
+            func.count(MilkDisposition.id), func.coalesce(func.sum(MilkDisposition.liters), 0)).one()
+        return count, Decimal(str(liters))
+
+    @staticmethod
+    def _matching(*, tenant_id, disposition_date=None, date_from=None, date_to=None, calf_id=None):
+        """The one filtered query the list and its totals share. Dates are farm-local days."""
         query = MilkDisposition.query.filter_by(tenant_id=tenant_id)
         if disposition_date is not None:
             query = query.filter(MilkDisposition.disposition_date == disposition_date)
+        if date_from is not None:
+            query = query.filter(MilkDisposition.disposition_date >= date_from)
+        if date_to is not None:
+            query = query.filter(MilkDisposition.disposition_date <= date_to)
         if calf_id is not None:
             query = query.filter(MilkDisposition.calf_id == calf_id)
-        return query.order_by(MilkDisposition.disposition_date.desc(), MilkDisposition.id.desc()).all()
+        return query
 
     @staticmethod
     def lock_saleable_production(*, tenant_id, disposition_date):
