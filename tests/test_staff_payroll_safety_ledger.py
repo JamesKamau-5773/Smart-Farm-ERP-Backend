@@ -5,8 +5,6 @@ import io
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-import time_machine
-
 from app import db
 from app.models.finance import Transaction, TransactionAttachment, TransactionStatus
 from app.models.hr import Employee, EmployeeLoanMovement
@@ -17,6 +15,7 @@ from app.services.payroll_line_calculator import PayLineInput, PayrollLineCalcul
 from app.utils.clock import to_farm_date
 from app.utils.user_display import display_name
 from tests.base import BaseTestCase
+from tests.farm_moments import NAIROBI_0130, NAIROBI_1200, at_farm_moment
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
 
@@ -369,16 +368,11 @@ class LedgerCorrectionAndAttachmentTestCase(BaseTestCase):
         self.assertEqual(db.session.get(Transaction, entry['id']).status, TransactionStatus.POSTED.value)
 
 
-# 01:30 Nairobi is 22:30 UTC the day before: the hours when the UTC and farm dates differ.
-NAIROBI_0130 = datetime(2026, 12, 3, 22, 30, tzinfo=timezone.utc)
-NAIROBI_1200 = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
-
-
 class AdvanceFarmDateTestCase(BaseTestCase):
     """A dated salary advance is expensed on that farm day (Africa/Nairobi), whatever the hour."""
 
     def _assert_expensed_on_farm_day(self, now):
-        with time_machine.travel(now, tick=False):
+        with at_farm_moment(now):
             headers = self.get_auth_headers()   # signed in on the frozen clock
             staff = self.client.post('/api/hr/staff', headers=headers, json={
                 'full_name': 'Jane Worker', 'hire_date': '2025-01-01', 'base_salary': 30000})

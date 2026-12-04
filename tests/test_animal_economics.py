@@ -7,6 +7,7 @@ from app.models.livestock import Cow, LactationCycle
 from app.models.supply import MilkLog
 from app.models.user import Role
 from tests.base import BaseTestCase
+from tests.farm_moments import FARM_DAY, NAIROBI_0130, NAIROBI_1200, at_farm_moment
 
 
 class AnimalEconomicsAPITestCase(BaseTestCase):
@@ -99,3 +100,31 @@ class AnimalEconomicsAPITestCase(BaseTestCase):
         self.assertEqual(payload['lifetime_milk_contribution']['amount_kes'], 1800.0)
         self.assertEqual(payload['lifetime_net_contribution_kes'], 1000.0)
         self.assertEqual(payload['data_quality']['attribution_quality'], 'ALLOCATED')
+
+
+class LedgerEntryFarmDayTestCase(BaseTestCase):
+    """An entry recorded now is on today's farm day: its 'date' and its animal cost allocation."""
+
+    def _assert_on_farm_day(self, now):
+        cow = Cow(tenant_id=self.tenant.id, tag_number='HF-NIGHT', name='Night', date_of_birth=date(2024, 1, 1))
+        db.session.add(cow)
+        db.session.commit()
+        with at_farm_moment(now):
+            headers = self.get_auth_headers(role=Role.FARMER)   # signed in on the frozen clock
+            response = self.client.post('/api/finance/ledger', headers=headers, json={
+                'transaction_type': 'Expense', 'category': 'Vet Fees', 'amount': 500, 'paid_to': 'Farm Vet',
+                'item_name': 'Deworming', 'quantity': 1, 'animal_id': cow.id, 'animal_cost_type': 'VETERINARY',
+            })
+            rows = self.client.get('/api/finance/ledger', headers=headers).get_json()['items']
+        self.assertEqual(response.status_code, 201, response.get_json())
+        self.assertEqual(AnimalCostAllocation.query.one().occurred_on, FARM_DAY)
+        stored = Transaction.query.one().timestamp
+        self.assertEqual(stored, now)
+        self.assertEqual([row['date'] for row in rows], [FARM_DAY.isoformat()])
+        self.assertEqual([datetime.fromisoformat(row['timestamp']) for row in rows], [now])
+
+    def test_after_midnight_nairobi(self):
+        self._assert_on_farm_day(NAIROBI_0130)
+
+    def test_at_noon_nairobi(self):
+        self._assert_on_farm_day(NAIROBI_1200)

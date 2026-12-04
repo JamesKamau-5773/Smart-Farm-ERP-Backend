@@ -111,7 +111,8 @@ def _serialize_transaction(transaction_tuple) -> dict:
     amount_lock_reason = LedgerCorrectionPolicy.amount_lock_reason(transaction)
     return {
         'id': transaction.id,
-        'date': transaction_date.isoformat() if transaction_date else None,
+        # The farm day (YYYY-MM-DD) the entry belongs to; 'timestamp' is the instant.
+        'date': to_farm_date(transaction_date).isoformat() if transaction_date else None,
         'timestamp': transaction_date.isoformat() if transaction_date else None,
         'item_name': transaction.item_name,
         'quantity': float(transaction.quantity) if transaction.quantity is not None else None,
