@@ -26,6 +26,22 @@ _SEVERITY = (MilkLog.STATUS_ISOLATED, MilkLog.STATUS_FLAGGED, MilkLog.STATUS_REC
 _ONE_DP = Decimal('0.1')
 
 
+def day_status(statuses) -> str:
+    """A cow-day's status: its most serious session's."""
+    return next(status for status in _SEVERITY if status in statuses)
+
+
+def cow_day_status(tenant_id: int, cow_id: int, day: date) -> str | None:
+    """The status ``/production/yield/daily`` sends for this cow on this farm day (BR-047); None
+    when the day has no milking."""
+    statuses = {
+        status for (status,) in db.session.query(milk_status_sql()).filter(
+            MilkLog.tenant_id == tenant_id, MilkLog.cow_id == cow_id, milk_local_date() == day,
+        )
+    }
+    return day_status(statuses) if statuses else None
+
+
 def litres(value) -> str | None:
     """A litre figure as a 1-dp decimal string (BR-034), or None."""
     return None if value is None else str(Decimal(str(value)).quantize(_ONE_DP))
@@ -142,7 +158,7 @@ def _row(key, entries, context, average, farm_sessions, serialize_log) -> dict:
         'vs_avg_litres': litres(total - average) if average is not None else None,
         # The milk-drop rule's own verdict: true when it flagged any of the day's milkings.
         'significant_drop': any_drop,
-        'status': next(status for status in _SEVERITY if status in statuses),
+        'status': day_status(statuses),
         'milker_names': milkers,
     }
 

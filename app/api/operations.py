@@ -35,7 +35,7 @@ from app.models.farm import Farm
 from app.services.milk_row_context import milk_row_context
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
-from app.services.milk_lists import daily_page, list_summary
+from app.services.milk_lists import cow_day_status, daily_page, list_summary
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
@@ -160,6 +160,7 @@ def _serialize_milk_session(log, cow_tag=None, cow_name=None, context=None):
         'is_saleable': log.is_saleable,
         'anomaly_detected': log.anomaly_flag,
         'verified_by': log.verified_by,
+        'verified_by_name': context.get('verified_by_name'),
         'verified_at': log.verified_at.isoformat() if log.verified_at else None,
         # Farm-local calendar buckets, so clients group without date maths.
         'bucket': bucket_keys(to_farm_date(log.timestamp)),
@@ -1288,28 +1289,20 @@ def verify_production_yield(log_id):
     if not log:
         return error_response(ErrorCode.NOT_FOUND, 'Production record not found.', status=404)
 
-    if _milk_log_status(log) == MilkLog.STATUS_VERIFIED:
-        return jsonify(_serialize_milk_session(log)), 200
+    if _milk_log_status(log) != MilkLog.STATUS_VERIFIED:
+        log.verified_by = int(get_jwt_identity())
+        log.verified_at = utc_now()
+        log.status = MilkLog.STATUS_VERIFIED
+        db.session.commit()
+    return jsonify(_verified_record(log, tenant_id)), 200
 
-    log.verified_by = int(get_jwt_identity())
-    log.verified_at = utc_now()
-    log.status = MilkLog.STATUS_VERIFIED
-    db.session.commit()
 
-    # Re-fetch with related data for serialization to provide a rich response
-    result = db.session.query(
-        MilkLog,
-        Cow.tag_number,
-        Cow.name,
-    ).select_from(MilkLog).join(
-        Cow, Cow.id == MilkLog.cow_id
-    ).filter(MilkLog.id == log.id).first()
-
-    if result:
-        log_res, cow_tag, cow_name = result
-        return jsonify(_serialize_milk_session(log_res, cow_tag=cow_tag, cow_name=cow_name)), 200
-
-    return jsonify(_serialize_milk_session(log)), 200
+def _verified_record(log, tenant_id):
+    """The verify answer: the record, and its cow-day's status after the verify (BR-047)."""
+    cow = Cow.query.filter_by(id=log.cow_id, tenant_id=tenant_id).first()
+    body = _serialize_milk_session(log, cow_tag=cow.tag_number if cow else None, cow_name=cow.name if cow else None)
+    body['day_status'] = cow_day_status(tenant_id, log.cow_id, to_farm_date(log.timestamp))
+    return body
 
 
 @operations_bp.route('/api/production/summary', methods=['GET'])
