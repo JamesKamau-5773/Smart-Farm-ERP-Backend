@@ -1,10 +1,10 @@
 from __future__ import annotations
 from decimal import Decimal
 from typing import Optional
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 
 from app import db
-from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
+from app.utils.clock import farm_day_bounds, farm_timestamp_for, utc_now
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog, MilkDropAlert
 from app.services.inventory_costing_service import InventoryCostingService
 from sqlalchemy import func
@@ -216,16 +216,14 @@ class MilkRepository:
         The day is the farm-local date of the stored timestamp, exactly as responses
         report it, so it matches the date the farmer saw when the entry was saved.
         """
-        window_start = datetime.combine(milking_date - timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
-        window_end = datetime.combine(milking_date + timedelta(days=2), datetime.min.time(), tzinfo=timezone.utc)
-        candidates = MilkLog.query.filter(
+        day_start, day_end = farm_day_bounds(milking_date)
+        return MilkLog.query.filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.cow_id == cow_id,
             func.lower(func.trim(MilkLog.session)) == str(session).strip().lower(),
-            MilkLog.timestamp >= window_start,
-            MilkLog.timestamp < window_end,
-        ).all()
-        return next((log for log in candidates if log.timestamp and to_farm_date(log.timestamp) == milking_date), None)
+            MilkLog.timestamp >= day_start,
+            MilkLog.timestamp < day_end,
+        ).first()
 
     @staticmethod
     def create_log(
@@ -293,12 +291,12 @@ class MilkRepository:
     @staticmethod
     def has_other_flagged_log(log: MilkLog, milking_date) -> bool:
         """Whether another of this cow's records on that farm-local day is still flagged as a drop."""
-        candidates = MilkLog.query.filter(
+        day_start, day_end = farm_day_bounds(milking_date)
+        return MilkLog.query.filter(
             MilkLog.tenant_id == log.tenant_id,
             MilkLog.cow_id == log.cow_id,
             MilkLog.id != log.id,
             MilkLog.anomaly_flag.is_(True),
-            MilkLog.timestamp >= datetime.combine(milking_date - timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc),
-            MilkLog.timestamp < datetime.combine(milking_date + timedelta(days=2), datetime.min.time(), tzinfo=timezone.utc),
-        ).all()
-        return any(to_farm_date(other.timestamp) == milking_date for other in candidates)
+            MilkLog.timestamp >= day_start,
+            MilkLog.timestamp < day_end,
+        ).first() is not None

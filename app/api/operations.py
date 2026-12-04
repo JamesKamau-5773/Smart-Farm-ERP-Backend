@@ -17,7 +17,7 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import datetime, time as dt_time, timezone, timedelta
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import time
 from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
@@ -205,7 +205,7 @@ def _compute_daily_average_and_peak(log_rows):
     for row in log_rows:
         if row.timestamp is None:
             continue
-        day_key = row.timestamp.date().isoformat()
+        day_key = to_farm_date(row.timestamp)
         daily_totals[day_key] = daily_totals.get(day_key, 0.0) + float(row.amount_liters or 0)
 
     if not daily_totals:
@@ -218,12 +218,13 @@ def _compute_daily_average_and_peak(log_rows):
 def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
     today = today or farm_today()
     seven_day_start = today - timedelta(days=7)
+    window_start, window_end = farm_day_bounds(seven_day_start)[0], farm_day_bounds(today)[1]
     rows = (
         MilkLog.query.filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.cow_id == cow_id,
-            MilkLog.timestamp >= datetime.combine(seven_day_start - timedelta(days=1), dt_time.min, tzinfo=timezone.utc),
-            MilkLog.timestamp < datetime.combine(today + timedelta(days=1), dt_time.min, tzinfo=timezone.utc),
+            MilkLog.timestamp >= window_start,
+            MilkLog.timestamp < window_end,
         )
         .all()
     )
@@ -232,7 +233,7 @@ def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
     for row in rows:
         if row.timestamp is None:
             continue
-        log_date = row.timestamp.date()
+        log_date = to_farm_date(row.timestamp)
         daily_totals[log_date] = daily_totals.get(log_date, 0.0) + float(row.amount_liters or 0)
 
     yesterday = today - timedelta(days=1)
