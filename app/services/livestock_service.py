@@ -11,7 +11,7 @@ from app.models.enums import CowStatus
 
 # Note: The above imports are assumed to exist. For this example, we will mock them.
 from unittest.mock import MagicMock
-from app.utils.clock import farm_today
+from app.utils.clock import farm_today, to_farm_date
 Livestock = MagicMock()
 LivestockRepository = MagicMock()
 class UnprocessableEntityError(ValueError): pass
@@ -116,7 +116,7 @@ class LivestockService:
         from app import db
         from app.models.livestock import LactationCycle, BreedingLog
 
-        calving_date = event.event_date.date()
+        calving_date = to_farm_date(event.event_date)
 
         # 1. Update the cow's master record
         cow.status = CowStatus.LACTATING

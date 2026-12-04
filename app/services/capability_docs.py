@@ -22,6 +22,8 @@ hide buttons by capability, not by role.
 How an action is decided:
 
 - **Page**: the user's page access must include it (the platform admin has no farm pages).
+  "Own gate" means the action replaces the page its route's path falls under (for example heats
+  due under `/api/v1/breeding/`): the roles and grant below decide, not that page.
 - **Roles**: one of these roles, a role that inherits it ({inheritance}), or a farm
   administrator ({admins}); or any role the farm owner has explicitly granted the **Grant**
   page. "Exactly" means only the listed roles count (no inheritance, farm administrators or
@@ -39,12 +41,17 @@ def _roles(action: Action) -> str:
     return f'exactly {roles}' if not action.inherit else roles
 
 
+def _page(action: Action) -> str:
+    page = action.page or '—'
+    return page if action.path_page_gate else f'{page} (own gate)'
+
+
 def render() -> str:
     inheritance = '; '.join(f'{role} includes {", ".join(sorted(roles - {role}))}'
                             for role, roles in sorted(ROLE_INHERITANCE.items()))
     header = _HEADER.format(inheritance=inheritance, admins=', '.join(sorted(FARM_ADMIN_ROLES)))
     rows = [
-        (f'`{a.name}`', a.description, _roles(a), a.page or '—',
+        (f'`{a.name}`', a.description, _roles(a), _page(a),
          (a.grant or '—') if a.inherit else '—', a.condition_text or '—', 'yes' if a.writes else 'no')
         for a in sorted(actions(), key=lambda a: a.name)
     ]

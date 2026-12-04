@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 from decimal import Decimal
 from tests.base import BaseTestCase
+from tests.factories import make_tenant
 from app.services.recipe_formulation_service import RecipeFormulationService, FormulationInfeasibleError
 from app.models.supply import InventoryItem, FeedRecipe, RecipeIngredient
 from app import db
@@ -91,7 +92,8 @@ class TestRecipeFormulationService(BaseTestCase):
                 {"ingredient_id": self.maize_germ.id, "percentage": 50},
                 {"ingredient_id": self.wheat_bran.id, "percentage": 30},
                 {"ingredient_id": self.sunflower_cake.id, "percentage": 20},
-            ]
+            ],
+            tenant_id=self.tenant_id,
         )
 
         assert result["batch_size_kg"] == 500
@@ -118,7 +120,8 @@ class TestRecipeFormulationService(BaseTestCase):
             batch_size_kg=500,
             ingredients_with_percentages=[
                 {"ingredient_id": self.sunflower_cake.id, "percentage": 100},  # 200 g/kg protein
-            ]
+            ],
+            tenant_id=self.tenant_id,
         )
 
         assert result["average_protein_percent"] == 20.0  # (200 / 1000) * 100
@@ -129,7 +132,8 @@ class TestRecipeFormulationService(BaseTestCase):
             batch_size_kg=500,
             ingredients_with_percentages=[
                 {"ingredient_id": self.wheat_bran.id, "percentage": 100},  # 80 g/kg protein
-            ]
+            ],
+            tenant_id=self.tenant_id,
         )
 
         assert result["average_protein_percent"] == 8.0  # (80 / 1000) * 100
@@ -277,7 +281,8 @@ class TestRecipeFormulationService(BaseTestCase):
                 {"ingredient_id": self.maize_germ.id, "percentage": 50},
                 {"ingredient_id": self.wheat_bran.id, "percentage": 30},
                 {"ingredient_id": self.sunflower_cake.id, "percentage": 20},
-            ]
+            ],
+            tenant_id=self.tenant_id,
         )
         assert current["average_protein_percent"] == 12.4
 
@@ -344,7 +349,8 @@ class TestRecipeFormulationEdgeCases(BaseTestCase):
             batch_size_kg=0,
             ingredients_with_percentages=[
                 {"ingredient_id": self.ingredient.id, "percentage": 100},
-            ]
+            ],
+            tenant_id=self.tenant_id,
         )
 
         # Should handle gracefully
@@ -356,7 +362,8 @@ class TestRecipeFormulationEdgeCases(BaseTestCase):
             batch_size_kg=100,
             ingredients_with_percentages=[
                 {"ingredient_id": self.ingredient.id, "percentage": 100},
-            ]
+            ],
+            tenant_id=self.tenant_id,
         )
 
         # Should equal ingredient's protein content
@@ -409,3 +416,37 @@ class TestRecipeFormulationEdgeCases(BaseTestCase):
         assert saved_recipe is not None
         saved_ingredients = RecipeIngredient.query.filter_by(recipe_id=saved_recipe.id).all()
         assert {row.inventory_item_id for row in saved_ingredients} == {self.ingredient.id, ingredient.id}
+
+
+class TestBatchProteinTenantScope(BaseTestCase):
+    """An ingredient of another farm is never read into this farm's batch."""
+
+    def _ingredient(self, tenant_id, protein):
+        item = InventoryItem(
+            tenant_id=tenant_id, name=f"Cake {tenant_id}", category="Bulk Feed", unit="kg",
+            current_qty=Decimal("100"), minimum_threshold=Decimal("0"),
+            protein_grams_per_kg=Decimal(protein), cost_per_kg=Decimal("30.00"),
+        )
+        db.session.add(item)
+        db.session.commit()
+        return item
+
+    def test_each_farm_reads_only_its_own_ingredients(self):
+        other_tenant = make_tenant(name="Second Farm")
+        db.session.commit()
+        own = self._ingredient(self.tenant_id, "200")
+        other = self._ingredient(other_tenant.id, "400")
+
+        result = RecipeFormulationService.calculate_batch_protein_content(
+            batch_size_kg=100,
+            ingredients_with_percentages=[{"ingredient_id": own.id, "percentage": 100}],
+            tenant_id=self.tenant_id,
+        )
+        assert result["total_protein_grams"] == pytest.approx(20000)
+
+        with pytest.raises(ValueError):
+            RecipeFormulationService.calculate_batch_protein_content(
+                batch_size_kg=100,
+                ingredients_with_percentages=[{"ingredient_id": other.id, "percentage": 100}],
+                tenant_id=self.tenant_id,
+            )

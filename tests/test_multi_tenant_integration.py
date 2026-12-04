@@ -7,6 +7,7 @@ from app.models.finance import Transaction, TransactionCategory, TransactionType
 from app.models.livestock import DailyTaskLog, Cow
 from app.models.supply import MilkLog
 from app.models.user import Role
+from app.utils.clock import utc_now
 
 
 def _login(client, username, password='password'):
@@ -22,7 +23,7 @@ def _login(client, username, password='password'):
 def _expense_today(tenant, user, amount, category=TransactionCategory.FEED_PURCHASE):
     db.session.add(Transaction(
         tenant_id=tenant.id, transaction_type=TransactionType.EXPENSE, category=category,
-        amount=amount, recorded_by=user.id, timestamp=datetime.now(timezone.utc),
+        amount=amount, recorded_by=user.id, timestamp=utc_now(),
     ))
 
 
@@ -62,13 +63,13 @@ def test_production_summary_uses_jwt_scope_without_tenant_query(client, tenant_f
         amount_liters=9.0,
         session='Morning',
         recorded_by=user.id,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=utc_now(),
         is_saleable=True,
     ))
     # profit_per_liter is the day's net margin per saleable litre, so it needs revenue to be positive.
     db.session.add(Transaction(
         tenant_id=tenant.id, transaction_type=TransactionType.REVENUE, category=TransactionCategory.MILK_SALE,
-        amount=900, recorded_by=user.id, timestamp=datetime.now(timezone.utc),
+        amount=900, recorded_by=user.id, timestamp=utc_now(),
     ))
     db.session.commit()
 

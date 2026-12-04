@@ -1,6 +1,6 @@
 """BR-019 item 3: milker apart from who recorded it. BR-025: change against the cow's average."""
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 from app import db
 from app.models.hr import Employee
@@ -8,6 +8,7 @@ from app.models.livestock import Cow
 from app.models.supply import MilkDropAlert, MilkLog
 from app.models.tenant import Tenant
 from app.models.user import Role
+from app.utils.clock import utc_now
 from tests.base import BaseTestCase
 
 
@@ -86,7 +87,7 @@ class MilkersListTestCase(BaseTestCase):
         self.on_leave = Employee(tenant_id=self.tenant.id, full_name='Achieng', role='Milker', hire_date=hired,
                                  base_salary=9000, status='ON_LEAVE')
         self.left = Employee(tenant_id=self.tenant.id, full_name='Barasa', hire_date=hired, base_salary=1,
-                             is_active=False, status='INACTIVE', offboarded_at=datetime.now(timezone.utc))
+                             is_active=False, status='INACTIVE', offboarded_at=utc_now())
         other = Tenant(name='Other farm')
         db.session.add_all([self.cow, self.me, self.on_leave, self.left, other])
         db.session.flush()
@@ -138,7 +139,7 @@ class _MilkAverageBase(BaseTestCase):
         db.session.add(MilkLog(
             tenant_id=self.tenant.id, cow_id=self.cow.id, amount_liters=amount, session=session,
             recorded_by=self.farmer.id, is_saleable=True, anomaly_flag=False,
-            timestamp=datetime.now(timezone.utc) - timedelta(days=days_ago),
+            timestamp=utc_now() - timedelta(days=days_ago),
         ))
         db.session.commit()
 

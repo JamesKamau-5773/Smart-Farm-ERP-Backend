@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from app.models.finance import AnimalCostAllocation, AnimalCostType, Transaction, TransactionType
 from app.repositories.animal_cost_allocation_repo import AnimalCostAllocationRepository
+from app.utils.clock import to_farm_date
 
 
 class AnimalCostAllocationService:
@@ -63,7 +64,7 @@ class AnimalCostAllocationService:
                 transaction_id=transaction.id,
                 cost_type=parsed_cost_type,
                 amount=amount,
-                occurred_on=transaction.timestamp.date(),
+                occurred_on=to_farm_date(transaction.timestamp),
                 attribution_method='DIRECT',
             )
             self.repository.add(allocation)

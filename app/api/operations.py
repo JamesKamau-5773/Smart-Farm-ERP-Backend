@@ -9,6 +9,8 @@ from app.services.genetic_projection_service import GeneticProjectionService
 from app.services.breeding_accounting_service import BreedingAccountingService
 from app.repositories.cow_repo import CowRepository
 from app.repositories.breeding_repo import BreedingLogRepository
+from app.services.reproduction_service import ReproductionService
+from app.services.animal_timeline_service import AnimalTimelineService
 from app.models.supply import MilkLog, MilkSession
 from app.models.supply import MilkDropAlert
 from app.models.finance import Transaction, TransactionCategory, TransactionType
@@ -16,7 +18,7 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import datetime, time as dt_time, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 import time
 from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
@@ -27,6 +29,7 @@ from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticT
 from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
 from app.services.cow_status_service import CowStatusService
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
+from app.repositories.supply_repo import MilkRepository
 from app.api.period_totals import production_period_summary
 from app.repositories.production_query import apply_production_filters
 from app.models.hr import Employee
@@ -34,7 +37,7 @@ from app.models.farm import Farm
 from app.services.milk_row_context import milk_row_context
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
-from app.services.milk_lists import daily_page, list_summary
+from app.services.milk_lists import cow_day_status, daily_page, list_summary
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
@@ -159,6 +162,7 @@ def _serialize_milk_session(log, cow_tag=None, cow_name=None, context=None):
         'is_saleable': log.is_saleable,
         'anomaly_detected': log.anomaly_flag,
         'verified_by': log.verified_by,
+        'verified_by_name': context.get('verified_by_name'),
         'verified_at': log.verified_at.isoformat() if log.verified_at else None,
         # Farm-local calendar buckets, so clients group without date maths.
         'bucket': bucket_keys(to_farm_date(log.timestamp)),
@@ -204,7 +208,7 @@ def _compute_daily_average_and_peak(log_rows):
     for row in log_rows:
         if row.timestamp is None:
             continue
-        day_key = row.timestamp.date().isoformat()
+        day_key = to_farm_date(row.timestamp)
         daily_totals[day_key] = daily_totals.get(day_key, 0.0) + float(row.amount_liters or 0)
 
     if not daily_totals:
@@ -217,12 +221,13 @@ def _compute_daily_average_and_peak(log_rows):
 def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
     today = today or farm_today()
     seven_day_start = today - timedelta(days=7)
+    window_start, window_end = farm_day_bounds(seven_day_start)[0], farm_day_bounds(today)[1]
     rows = (
         MilkLog.query.filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.cow_id == cow_id,
-            MilkLog.timestamp >= datetime.combine(seven_day_start - timedelta(days=1), dt_time.min, tzinfo=timezone.utc),
-            MilkLog.timestamp < datetime.combine(today + timedelta(days=1), dt_time.min, tzinfo=timezone.utc),
+            MilkLog.timestamp >= window_start,
+            MilkLog.timestamp < window_end,
         )
         .all()
     )
@@ -231,7 +236,7 @@ def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
     for row in rows:
         if row.timestamp is None:
             continue
-        log_date = row.timestamp.date()
+        log_date = to_farm_date(row.timestamp)
         daily_totals[log_date] = daily_totals.get(log_date, 0.0) + float(row.amount_liters or 0)
 
     yesterday = today - timedelta(days=1)
@@ -1051,14 +1056,13 @@ def animal_events(animal_id):
         # so this fallback route matches the dedicated /calving endpoint's response contract.
         return jsonify(res_payload), status_code
 
-    event_date = utc_now()
-    if event_date_raw:
-        try:
-            event_date = datetime.fromisoformat(str(event_date_raw))
-            if event_date.tzinfo is None:
-                event_date = event_date.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
+    try:
+        raw = str(event_date_raw) if event_date_raw else None
+        # A bare YYYY-MM-DD is a farm day, not UTC midnight.
+        parsed = (date.fromisoformat(raw) if len(raw) == 10 else datetime.fromisoformat(raw)) if raw else None
+    except ValueError:
+        return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
+    event_date = AnimalTimelineService.event_timestamp(parsed)
 
     event = AnimalTimelineEvent(
         tenant_id=tenant_id,
@@ -1109,14 +1113,19 @@ def log_animal_calving(animal_id):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def production_yield_daily():
     """One row per cow per farm day (BR-034): same filters, paging, summary and access as the
-    milk list; each session keeps its record's id and fields."""
+    milk list; each session keeps its record's id and fields, or only the slim entry's with
+    ``view=slim`` (BR-048)."""
+    view = (request.args.get('view') or 'full').strip().lower()
+    if view not in ('full', 'slim'):
+        return error_response(ErrorCode.VALIDATION_ERROR, 'view must be full or slim.', status=400,
+                              extra={'fields': {'view': 'invalid'}})
     scope = FarmScope.from_request()
     filters = ProductionFilters.from_args(request.args)
     farm = Farm.query.filter_by(id=scope.farm_id, tenant_id=scope.tenant_id).first() if scope.farm_id else None
     page, per_page = page_params()
     rows, pages = daily_page(scope, filters, page=page, per_page=per_page,
                              farm_sessions=farm.sessions if farm else list(MilkSession.FARM_DEFAULT),
-                             serialize_log=_serialize_milk_session)
+                             serialize_log=_serialize_milk_session, slim=view == 'slim')
     meta = {'page': pages.page, 'per_page': pages.per_page, 'total': pages.total, 'pages': pages.pages,
             'farm_today': farm_today().isoformat()}
     return jsonify({'items': rows, 'meta': meta, 'summary': list_summary(scope, filters)}), 200
@@ -1287,28 +1296,20 @@ def verify_production_yield(log_id):
     if not log:
         return error_response(ErrorCode.NOT_FOUND, 'Production record not found.', status=404)
 
-    if _milk_log_status(log) == MilkLog.STATUS_VERIFIED:
-        return jsonify(_serialize_milk_session(log)), 200
+    if _milk_log_status(log) != MilkLog.STATUS_VERIFIED:
+        log.verified_by = int(get_jwt_identity())
+        log.verified_at = utc_now()
+        log.status = MilkLog.STATUS_VERIFIED
+        db.session.commit()
+    return jsonify(_verified_record(log, tenant_id)), 200
 
-    log.verified_by = int(get_jwt_identity())
-    log.verified_at = utc_now()
-    log.status = MilkLog.STATUS_VERIFIED
-    db.session.commit()
 
-    # Re-fetch with related data for serialization to provide a rich response
-    result = db.session.query(
-        MilkLog,
-        Cow.tag_number,
-        Cow.name,
-    ).select_from(MilkLog).join(
-        Cow, Cow.id == MilkLog.cow_id
-    ).filter(MilkLog.id == log.id).first()
-
-    if result:
-        log_res, cow_tag, cow_name = result
-        return jsonify(_serialize_milk_session(log_res, cow_tag=cow_tag, cow_name=cow_name)), 200
-
-    return jsonify(_serialize_milk_session(log)), 200
+def _verified_record(log, tenant_id):
+    """The verify answer: the record, and its cow-day's status after the verify (BR-047)."""
+    cow = Cow.query.filter_by(id=log.cow_id, tenant_id=tenant_id).first()
+    body = _serialize_milk_session(log, cow_tag=cow.tag_number if cow else None, cow_name=cow.name if cow else None)
+    body['day_status'] = cow_day_status(tenant_id, log.cow_id, to_farm_date(log.timestamp))
+    return body
 
 
 @operations_bp.route('/api/production/summary', methods=['GET'])
@@ -1341,20 +1342,12 @@ def production_summary_alias():
     total_liters = milk_inventory['produced_liters']
     saleable_liters = milk_inventory['medically_saleable_liters']
 
-    # Aggregated status counts
-    status_counts = base_milk_log_query.with_entities(
-        func.count(MilkLog.id),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_VERIFIED, 1), else_=0)),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_FLAGGED, 1), else_=0)),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_ISOLATED, 1), else_=0)),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_RECORDED, 1), else_=0))
-    ).first()
-
-    total_records = status_counts[0] or 0
-    verified_count = status_counts[1] or 0
-    flagged_count = status_counts[2] or 0
-    isolated_count = status_counts[3] or 0
-    recorded_count = status_counts[4] or 0
+    status_counts = MilkRepository.status_counts_for_day(today, tenant_id=tenant_id)
+    total_records = status_counts.total
+    verified_count = status_counts.verified
+    flagged_count = status_counts.flagged
+    isolated_count = status_counts.isolated
+    recorded_count = status_counts.recorded
 
     # Determine overall verification status
     status = 'No Data'
@@ -1552,6 +1545,7 @@ def breeding_alias_list():
         query = query.filter(BreedingLog.status == status.title())
     query = query.order_by(BreedingLog.id.desc())
     paginated = _paginate_query(query)
+    today = farm_today()
     rows = [
         {
             'id': row.id,
@@ -1574,10 +1568,16 @@ def breeding_alias_list():
             'certificate_image_url': row.certificate_image_url,
             'heat_observation_id': row.heat_observation.id if row.heat_observation else None,
             'status': row.status,
+            **ReproductionService.insemination_timing(row.insemination_date, row.status, today),
         }
         for row in paginated.items
     ]
-    return jsonify({'items': rows, 'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages}}), 200
+    return jsonify({
+        'items': rows,
+        'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages},
+        # Herd-wide, whatever the page or status filter.
+        'summary': BreedingLogRepository.check_due_counts(tenant_id, today),
+    }), 200
 
 
 @operations_bp.route('/api/breeding', methods=['POST'])

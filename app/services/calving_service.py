@@ -14,7 +14,7 @@ from app.repositories.breeding_repo import BreedingLogRepository
 from app.repositories.cow_repo import CowRepository
 from app.services.genetic_projection_service import GeneticProjectionService
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_body
-from app.utils.clock import farm_today, utc_now
+from app.utils.clock import farm_timestamp_for, farm_today, to_farm_date, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -168,15 +168,14 @@ class CalvingService:
     def _parse_calving_date(raw_date: Any) -> Tuple[Optional[date], Optional[datetime], Optional[str]]:
         if not raw_date:
             now_dt = utc_now()
-            return now_dt.date(), now_dt, None
+            return to_farm_date(now_dt), now_dt, None
 
         if isinstance(raw_date, datetime):
             dt = raw_date if raw_date.tzinfo is not None else raw_date.replace(tzinfo=timezone.utc)
-            return dt.date(), dt, None
+            return to_farm_date(dt), dt, None
 
         if isinstance(raw_date, date):
-            dt = datetime.combine(raw_date, datetime.min.time(), tzinfo=timezone.utc)
-            return raw_date, dt, None
+            return raw_date, farm_timestamp_for(raw_date), None
 
         raw_str = str(raw_date).strip()
         try:
@@ -184,10 +183,10 @@ class CalvingService:
                 dt = datetime.fromisoformat(raw_str.replace("Z", "+00:00"))
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
-                d = dt.date()
+                d = to_farm_date(dt)
             else:
                 d = datetime.strptime(raw_str, "%Y-%m-%d").date()
-                dt = datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
+                dt = farm_timestamp_for(d)
 
             if d > farm_today():
                 return None, None, "Calving date cannot be in the future."

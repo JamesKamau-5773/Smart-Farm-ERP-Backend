@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from flask import current_app, jsonify
@@ -21,7 +21,7 @@ from app.models.supply import (
     MilkLog,
 )
 from app.services.feeding_group_recipe_policy_service import FeedingGroupRecipePolicyService
-from app.utils.clock import farm_today, utc_now
+from app.utils.clock import farm_day_bounds, farm_today, utc_now
 from app.utils.api_errors import ErrorCode, error_response
 
 
@@ -74,16 +74,11 @@ class NutritionService:
 
     @staticmethod
     def _lag_window_for_batch(batch: FeedBatch):
+        """The farm days whose milk a batch is credited with, and the same days as a half-open
+        UTC interval [start_dt, end_dt) for timestamp filters."""
         start_date = batch.mixed_on + timedelta(days=3)
-        start_dt = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
-
-        if batch.depleted_on is not None:
-            end_date = batch.depleted_on + timedelta(days=3)
-            end_dt = datetime.combine(end_date, datetime.max.time(), tzinfo=timezone.utc)
-        else:
-            end_dt = utc_now()
-            end_date = end_dt.date()
-
+        end_date = batch.depleted_on + timedelta(days=3) if batch.depleted_on is not None else farm_today()
+        start_dt, end_dt = farm_day_bounds(start_date)[0], farm_day_bounds(end_date)[1]
         return start_date, end_date, start_dt, end_dt
 
     @staticmethod
@@ -615,7 +610,7 @@ class NutritionService:
             milk_query = db.session.query(func.coalesce(func.sum(MilkLog.amount_liters), 0)).filter(
                     MilkLog.tenant_id == tenant_id,
                     MilkLog.timestamp >= start_dt,
-                    MilkLog.timestamp <= end_dt,
+                    MilkLog.timestamp < end_dt,
                 )
             if saleable_only:
                 milk_query = milk_query.filter(MilkLog.is_saleable.is_(True))
@@ -742,7 +737,7 @@ class NutritionService:
                 .filter(
                     MilkLog.tenant_id == tenant_id,
                     MilkLog.timestamp >= start_dt,
-                    MilkLog.timestamp <= end_dt,
+                    MilkLog.timestamp < end_dt,
                 )
                 .scalar()
             )
@@ -861,7 +856,7 @@ class NutritionService:
             milk_query = db.session.query(func.coalesce(func.sum(MilkLog.amount_liters), 0)).filter(
                 MilkLog.tenant_id == tenant_id,
                 MilkLog.timestamp >= start_dt,
-                MilkLog.timestamp <= end_dt,
+                MilkLog.timestamp < end_dt,
             )
             if saleable_only:
                 milk_query = milk_query.filter(MilkLog.is_saleable.is_(True))

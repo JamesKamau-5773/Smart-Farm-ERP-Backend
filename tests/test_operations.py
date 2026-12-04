@@ -9,6 +9,7 @@ from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticT
 from app.models.livestock import Cow, BreedingLog, SemenInventory, MedicalRecord, LactationCycle
 from app.models.supply import MilkDropAlert, MilkLog
 from app import db
+from app.utils.clock import farm_today, utc_now
 from flask_jwt_extended import create_access_token
 
 class OperationsTestCase(BaseTestCase):
@@ -276,7 +277,7 @@ class OperationsTestCase(BaseTestCase):
             self.assertAlmostEqual(payload['summary']['peak_yield'], 20.0)
 
     def test_animal_summary_includes_recent_daily_yield_metrics(self):
-        today = date.today()
+        today = farm_today()
         db.session.add_all([
             MilkLog(
                 tenant_id=self.tenant.id,
@@ -319,7 +320,7 @@ class OperationsTestCase(BaseTestCase):
         db.session.add(LactationCycle(
             cow_id=self.cow.id,
             cycle_number=1,
-            actual_calving_date=date.today() - timedelta(days=42),
+            actual_calving_date=farm_today() - timedelta(days=42),
             is_active=True,
         ))
         db.session.commit()
@@ -636,7 +637,7 @@ class OperationsTestCase(BaseTestCase):
             amount_liters=20.0,
             # The drop rule compares a session with the same session, so the history is an evening.
             session='Evening',
-            timestamp=datetime.now(timezone.utc) - timedelta(days=1),
+            timestamp=utc_now() - timedelta(days=1),
             recorded_by=self.farmer.id,
             status=MilkLog.STATUS_RECORDED,
             is_saleable=True,
@@ -891,12 +892,12 @@ class CowStatusFromLactationTestCase(BaseTestCase):
 
     def test_cow_whose_drying_date_has_passed_is_dry(self):
         from app.services.cow_status_service import CowStatusService
-        self._add_cycle(is_active=True, drying_date=date.today() - timedelta(days=1))
+        self._add_cycle(is_active=True, drying_date=farm_today() - timedelta(days=1))
         self.assertEqual(CowStatusService.compute_current_status(self.cow), 'Dry')
 
     def test_planned_future_drying_date_keeps_her_lactating(self):
         from app.services.cow_status_service import CowStatusService
-        self._add_cycle(is_active=True, drying_date=date.today() + timedelta(days=30))
+        self._add_cycle(is_active=True, drying_date=farm_today() + timedelta(days=30))
         self.assertEqual(CowStatusService.compute_current_status(self.cow), 'Lactating')
 
     def test_closed_cycle_is_dry(self):

@@ -157,7 +157,10 @@ class ErrorCode:
     SUBSCRIPTION_READ_ONLY = _register('SUBSCRIPTION_READ_ONLY', 402, 'The trial or paid period and its grace have ended: the farm can sign in, view and export, and change only its own profile and password (`details`: `status`, `read_only_since`). Every role, staff included.', 'Subscription')
     SUBSCRIPTION_NOT_STARTED = _register('SUBSCRIPTION_NOT_STARTED', 403, "The farm's trial has not started: it starts when the owner verifies their phone. Until then the farm can sign in and view, and change only its own profile, password and phone (`details`: `status`). Every role, staff included; never the demo.", 'Subscription')
     SUBSCRIPTION_GRACE = _register('SUBSCRIPTION_GRACE', None, 'Informational: the period has ended and the farm is in its grace period (not an error status).', 'Subscription', reserved=True)
-    MPESA_NOT_CONFIGURED = _register('MPESA_NOT_CONFIGURED', 503, 'M-Pesa payments are not configured on this server.', 'Subscription', reserved=True)
+    MPESA_NOT_CONFIGURED = _register('MPESA_NOT_CONFIGURED', 503, 'M-Pesa payments are not configured on this server.', 'Subscription')
+    SUBSCRIPTION_PAYMENT_PENDING = _register('SUBSCRIPTION_PAYMENT_PENDING', 409, "A payment for this farm is already waiting for the payer's answer on their phone (`details`: `payment_id`). Wait for it, or retry after it ends.", 'Subscription')
+    MPESA_REQUEST_FAILED = _register('MPESA_REQUEST_FAILED', 502, 'M-Pesa did not accept the payment request, or could not be reached. Nothing was charged; try again.', 'Subscription')
+    MPESA_PHONE_REJECTED = _register('MPESA_PHONE_REJECTED', 422, 'M-Pesa cannot send a payment prompt to this number (for example, it is not a Safaricom line). Nothing was charged; use another M-Pesa number (`fields`: `phone`).', 'Subscription')
 
 
 STATUS_DEFAULT_CODES = {

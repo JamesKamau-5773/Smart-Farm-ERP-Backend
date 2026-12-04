@@ -67,6 +67,14 @@ Where implemented, filtering supports `q` and route-specific keys such as `statu
   with `violations`; `403 PASSWORD_RESET_REQUIRED` while a forced reset is pending (use
   `POST /api/auth/change-password`); 429 after 5 attempts in 10 minutes. Demo sessions get `DEMO_READ_ONLY`.
 
+## Subscription
+
+Paying the farm's subscription by M-Pesa STK push (Phase 4). Contract: [docs/contracts/frontend-impact-phase-4.md](docs/contracts/frontend-impact-phase-4.md).
+
+- `POST /api/subscription/payments` (`subscription.pay`; `Idempotency-Key` required; body `{plan: MONTHLY|YEARLY, phone?}`; `202 {payment}`)
+- `GET /api/subscription/payments/<id>` (`subscription.pay`; the farm's own payments only)
+- `POST /api/subscription/mpesa/callback/<token>` (Safaricom only: no session; a wrong token is `404`)
+
 ## HR
 
 - `POST /api/hr/staff`
@@ -168,11 +176,16 @@ The browser payload `{ id, name, breed, dob, hasCalved }` is accepted because `i
 - `POST /api/production/yield`
 - `GET /api/production/yield/<log_id>`
 - `DELETE /api/production/yield/<log_id>`
-- `GET /api/production/yield/daily` (one row per cow per farm day; same filters, paging and summary as the list)
+- `PATCH /api/production/yield/<log_id>/verify` (the record, plus `day_status`: its cow-day's status after the verify, BR-047; see `docs/contracts/production-log.md`)
+- `GET /api/production/yield/daily` (one row per cow per farm day; same filters, paging and summary as the list; `view=slim` sends the slim session entry, BR-048)
 - `GET /api/farm/settings`, `PATCH /api/farm/settings` (`milking_sessions`; changing them needs `farm.settings.update`)
 - `GET /api/production/summary` (with `period=week|month|year`: period totals, see `docs/contracts/period-totals.md`)
 - `GET /api/production/group-totals`
-- `GET /api/breeding`
+- `GET /api/v1/breeding/heats-due?days=7` (1 to 30): cows whose predicted heat window is open or opens within `days` days: `{as_of, days, count, items: [{cow_id, name, tag_number, window_start, window_end, days_until_start (negative when open), is_open, basis}]}`, soonest first. Predicted from the latest heat observation or insemination (`app/services/heat_alert_service.py`); confirmed pregnant, sold, dead and inactive cows are left out. Access: action `breeding.heats_due.view` (owner, farm admins, managers, supervisors, farm hands, vets, and any role granted the breeding page). It is its own gate: like `POST /api/v1/breeding/heat-observations` and unlike every other `/api/v1/breeding/*` route it does not need the breeding page, so farm hands can see heat alerts (they still get no notifications). Allowed on a READ_ONLY farm (a read).
+- `POST /api/v1/breeding/heat-observations` `{cow_id (id, tag or name), observed_at (ISO date-time; no time zone means UTC), intensity? (LOW, MEDIUM default, HIGH), signs? [strings], notes?}` → 201 `{id, cow_id, observed_at, intensity, signs, notes, next_window_start, next_window_end, breeding_log_id (always null here), created_by}`. Predicts the next heat window (day 18 to 24) and adds a `heat_observation` event to the cow's timeline; nothing else changes. `created_by` is the signed-in user. A cow of another farm is 404. Only for a cow still in the herd, for every role: an archived, sold or dead cow is 400 `VALIDATION_ERROR` with `fields.cow_id = not_in_herd`. `observed_at` on a later farm day than today (Africa/Nairobi calendar) is 400 `VALIDATION_ERROR` with `fields.observed_at = in_future`; back-dated observations are accepted. Access: action `breeding.heat_observation.create` (same roles as `breeding.heats_due.view`), its own gate (no breeding page needed). Refused on a READ_ONLY farm like every write. `GET /api/v1/breeding/heat-observations?cow_id=` stays behind the breeding page.
+- `GET /api/v1/notifications?page=&per_page=`: the farm's notifications for the signed-in user, unread first then newest: `{items: [{id, kind, message, cow_id, breeding_log_id, related_date, created_at, read, read_at}], unread_count, language, meta}`. `kind` is `RETURN_TO_HEAT_CHECK`, `PREGNANCY_CHECK_DUE`, `HEAT_WINDOW_OPENS_TOMORROW` or `HEAT_WINDOW_OPENS_TODAY`; `message` is in the user's language (English until users have a stored language). Read state is per user.
+- `PATCH /api/v1/notifications/<id>/read` (the item plus `unread_count`; 404 for another farm's) and `PATCH /api/v1/notifications/read-all` (`{marked_read, unread_count}`). Access for all three: action `notifications.view` (owner, farm admins, staff with the breeding page). Allowed on a READ_ONLY farm (the user's own read state).
+- `GET /api/breeding` (also `/api/operations/breeding-logs`): each item has `days_post_ai` (null only without an AI date), `return_to_heat_check_date`, `return_to_heat_check_due` (no outcome recorded, day 21 to 44) and `pregnancy_check_due` (no outcome recorded, day 45 on); `summary` has the herd-wide `return_to_heat_check_due_count` and `pregnancy_check_due_count`. The days are `ReproductionService.RETURN_TO_HEAT_CHECK_DAYS` and `PREGNANCY_CHECK_DAYS`; `pregnancy_check_date` is AI + 45 days. Insemination create, update, status and outcome responses carry the same per-record fields.
 - `POST /api/breeding`
 - `PATCH /api/breeding/<log_id>`
 - `GET /api/lab/entries`
@@ -255,6 +268,7 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `POST /api/finance/transactions/<transaction_id>/receipt`
 - `GET /api/finance/receipts/<receipt_id>`
 - `GET /api/finance/receipts/<receipt_id>/pdf`
+- `GET /api/finance/receipts/<receipt_id>/preview`
 - `POST /api/finance/receipts/<receipt_id>/void`
 - `GET /api/finance/receipts/<receipt_id>/audit`
 - `GET /api/finance/buyers` (also `/api/buyers`): `status=active` (default), `archived` or `all`
@@ -262,7 +276,11 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `GET /api/finance/buyers/<buyer_id>` (also `/api/buyers/<buyer_id>`): the same object as one item of the buyer list; archived buyers too; `404 NOT_FOUND` otherwise
 - `PATCH /api/finance/buyers/<buyer_id>`: `name`, `contact` (or `phone_number`), `whatsapp`, `buyer_type` (or `type`), `agreed_rate_per_liter` (or `rate_per_liter`), `is_active`; `balance`, `current_balance` and `payment_status` are refused (`400`); a name already used is `409 CONFLICT`
 - `POST /api/finance/buyers/<buyer_id>/payments`
-- Not available: buyer invoices and statements (see docs/backlog.md).
+- Not available: buyer invoices (see docs/backlog.md).
+- `GET /api/reports/milk-inventory?start_date=&end_date=&group_by=day|week|month`: `group_by` (default `day`; weeks are ISO weeks from Monday) adds `groups` (`key`, `label`, `start_date`, `end_date` clipped to the range, `total_produced`, `total_sold`, `total_unsold`, newest first) and echoes `group_by`; `summary` holds the grand totals and `daily_records` is unchanged. Another `group_by` is `400 VALIDATION_ERROR` (`fields.group_by`).
+- `GET /api/reports/buyer-statement?buyer_id=&start_date=&end_date=&format=`: one buyer's statement: opening balance, every sale and payment in date order with a running balance, period totals, closing balance (default period: this month). The balance stored today is the anchor, so the statement always closes on what the Buyers page shows.
+- `GET /api/reports/farm-performance?start_date=&end_date=&format=`: herd, production, finance (cash basis, costs by category), unit economics (as `GET /api/reports/dairy-unit-economics`) and a month-by-month table for a bank or SACCO. Default: the last 12 calendar months; at most 24 months (`400 VALIDATION_ERROR`, `fields.start_date = range_too_long`).
+- Both reports: `format` is `json` (default; a format-neutral report of sections, figures and tables with units), `pdf`, `xlsx` (one sheet per section, numeric cells), `docx` or `csv` (statement lines / month-by-month table). An unknown format is `400 VALIDATION_ERROR` with `fields.format` and `allowed_formats`. Files are `statement_<buyer>_<start>_<end>.<ext>` and `farm_performance_<start>_<end>.<ext>`, sent with `Cache-Control: no-store`. Access: action `reports.financial` (farm owner and admins, or staff granted the finance page; the reports page gate also applies). The demo can view JSON but not download files (`DEMO_FEATURE_UNAVAILABLE`).
 - `GET /statements/<token>`: disabled (BR-016). Always `404 { "code": "STATEMENT_LINK_INVALID" }` until opaque statement links exist.
 - M-Pesa: there is no STK push route, and the STK callback (/mpesa/callback) is not routed until callbacks are verified (Phase 0B).
 
@@ -431,8 +449,9 @@ Yield list (`GET /api/production/yield`):
   closes its day's `OPEN` alert, unless another record that day is still a drop. Alerts already
   `INVESTIGATING` are left alone. The `PATCH` response carries `significant_drop`.
 
-Calf feedings (`GET /api/production/milk-dispositions?date=&calf_id=`): `items`, `count` and
-`total_liters` (sum of `liters` for the same filters, 1 dp).
+Calf feedings (`GET /api/production/milk-dispositions?date=&date_from=&date_to=&calf_id=&limit=`):
+`items` (newest first; at most `limit`, 1 to 200), `count` and `total_liters` (sum of `liters`, 1 dp),
+both over every feeding the filters match whatever `limit` (BR-049; see `docs/contracts/production-log.md`).
 
 Yield detail response (`GET /api/production/yield/<log_id>`) includes:
 

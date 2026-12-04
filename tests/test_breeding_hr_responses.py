@@ -179,12 +179,17 @@ class BreedingResponsesTestCase(_Case):
             ('unknown log outcome', ('patch', '/api/v1/breeding/insemination/999/outcome', {'json': {'status': 'Pregnant'}}),
              err(404, 'NOT_FOUND', 'Breeding log not found for this tenant.')),
         ])
+        # The breeding timing fields (days_post_ai, the due flags) are added to these responses.
+        timing = {'return_to_heat_check_due': False, 'pregnancy_check_due': False}
         response = self.client.patch(f"/api/v1/breeding/insemination/{log['id']}/outcome", json={'status': 'Pregnant'}, headers=self.headers)
-        self.assertEqual((response.status_code, response.get_json()),
-                         (200, {'message': 'Insemination marked as Pregnant', 'id': log['id'], 'status': 'Pregnant'}))
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual({'message': 'Insemination marked as Pregnant', 'id': log['id'], 'status': 'Pregnant', **timing}.items(),
+                             response.get_json().items())
+        self.assertIsInstance(response.get_json()['days_post_ai'], int)
         response = self.client.put(f"/api/operations/breeding-logs/{log['id']}/status", json={'status': 'Failed'}, headers=self.headers)
-        self.assertEqual((response.status_code, response.get_json()),
-                         (200, {'message': 'Breeding status updated.', 'id': log['id'], 'status': 'Failed'}))
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual({'message': 'Breeding status updated.', 'id': log['id'], 'status': 'Failed', **timing}.items(),
+                             response.get_json().items())
 
     def test_outcome_for_a_log_whose_cow_is_not_in_the_herd(self):
         stray = make_cow(tenant=make_tenant(name='Other Farm'), tag_number='STRAY')

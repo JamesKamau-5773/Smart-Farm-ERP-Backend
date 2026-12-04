@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
 from flask import jsonify
@@ -20,6 +20,7 @@ from app.repositories.breeding_repo import BreedingLogRepository, HeatObservatio
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.audit_service import record_audit
 from app.services.breeding_service import BreedingService
+from app.services.breeding_reminder_service import BreedingReminderService
 from app.services.reproduction_service import ReproductionService
 from app.utils.clock import utc_now
 
@@ -267,6 +268,7 @@ class BreedingAccountingService:
                 ip_address=ip_address,
             )
         db.session.commit()
+        BreedingReminderService.schedule(log)
         for superseded_log in superseded_logs:
             AnimalTimelineService.record_event(
                 tenant_id=tenant_id,
@@ -274,7 +276,7 @@ class BreedingAccountingService:
                 event_type='breeding_status_update',
                 title='Insemination unsuccessful',
                 description='Superseded by a later insemination.',
-                event_date=datetime.combine(superseded_log.insemination_date, datetime.min.time(), tzinfo=timezone.utc),
+                event_date=superseded_log.insemination_date,
                 event_data={
                     'breeding_log_id': superseded_log.id,
                     'status': 'Failed',

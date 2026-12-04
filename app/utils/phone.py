@@ -64,6 +64,17 @@ def try_to_e164(value: Optional[str], region: str = DEFAULT_REGION) -> Optional[
         return None
 
 
+def is_kenyan_mobile(e164: Optional[str]) -> bool:
+    """A Kenyan mobile number (any network: the format only, no operator prefix list)."""
+    try:
+        parsed = phonenumbers.parse(e164 or '', None)
+    except phonenumbers.NumberParseException:
+        return False
+    return (phonenumbers.region_code_for_number(parsed) == 'KE'
+            and phonenumbers.number_type(parsed) in (phonenumbers.PhoneNumberType.MOBILE,
+                                                     phonenumbers.PhoneNumberType.FIXED_LINE_OR_MOBILE))
+
+
 def to_wa_id(e164: str) -> str:
     """WhatsApp's digits-only form of an E.164 number."""
     return _digits(e164)
@@ -83,3 +94,17 @@ def phone_username(e164: str) -> str:
     """Default username for phone-based accounts (digits only, so it satisfies
     the claim-account username rules)."""
     return to_wa_id(e164)
+
+
+def to_display(e164: Optional[str], region: str = DEFAULT_REGION) -> Optional[str]:
+    """How people write the number at home: ``+254712345678`` -> ``0712 345678`` in Kenya; numbers
+    from other countries keep their international form."""
+    if not e164:
+        return None
+    try:
+        parsed = phonenumbers.parse(e164, region)
+    except phonenumbers.NumberParseException:
+        return e164
+    home = phonenumbers.region_code_for_number(parsed) == region
+    return phonenumbers.format_number(
+        parsed, phonenumbers.PhoneNumberFormat.NATIONAL if home else phonenumbers.PhoneNumberFormat.INTERNATIONAL)

@@ -7,8 +7,8 @@ from sqlalchemy import func
 from app import db
 from app.services.finance_service import FinanceService
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog
-from app.models.livestock import Cow
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
+from app.repositories.supply_repo import MilkRepository
 from app.utils.clock import farm_day_bounds, farm_today
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
@@ -86,10 +86,8 @@ def get_production_summary():
     avg_per_cow = round(float(total_liters) / int(cows_milked), 1) if cows_milked else 0.0
     profit_per_liter = float(net_margin) / float(saleable_liters) if float(saleable_liters) > 0 else 0.0
 
-    alert_count = db.session.query(func.count(Cow.id)).filter(
-        Cow.is_active.is_(True),
-        Cow.status.in_(['Calf', 'Heifer', 'Lactating', 'Dry']),
-    ).scalar() or 0
+    # Same figure as /api/production/summary: today's milk records flagged for review.
+    alert_count = MilkRepository.status_counts_for_day(today, tenant_id=tenant_id).flagged
 
     return jsonify({
         'date': today.isoformat(),

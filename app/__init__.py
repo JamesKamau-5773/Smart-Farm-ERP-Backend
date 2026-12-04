@@ -54,10 +54,11 @@ def create_app(config_class=Config):
         "http://localhost:5173",
     })
     # Headers the browser may read on cross-origin responses: the frontend's wait countdown reads
-    # Retry-After on a 429, and support reports quote X-Request-ID. X-RateLimit-* stay unexposed.
+    # Retry-After on a 429, support reports quote X-Request-ID, and downloads (report exports) take
+    # their filename from Content-Disposition. X-RateLimit-* stay unexposed.
     from app.utils.logging_setup import REQUEST_ID_HEADER
     CORS(app, supports_credentials=True, origins=sorted(cors_origins),
-         expose_headers=['Retry-After', REQUEST_ID_HEADER])
+         expose_headers=['Retry-After', REQUEST_ID_HEADER, 'Content-Disposition'])
 
     global celery
     celery = make_celery(app)
@@ -122,6 +123,7 @@ def create_app(config_class=Config):
     from app.models.mfa import MfaSession, UserMfaCredential, UserMfaRecoveryCode
     from app.models.job_run import JobRun
     from app.models.subscription import SubscriptionLedgerEntry
+    from app.models.notification import Notification
 
     from app.services.session_service import SessionService
 
@@ -145,10 +147,12 @@ def create_app(config_class=Config):
     from app.api.auth_google import auth_google_bp
     from app.api.auth_demo import auth_demo_bp
     from app.api.auth_mfa import auth_mfa_bp
+    from app.api.subscription import subscription_bp
     from app.api.auth_recovery import auth_recovery_bp
     from app.api.auth_verification import auth_verification_bp
     from app.api.operations import operations_bp, operations_alias_bp
     from app.api.breeding import breeding_bp
+    from app.api.notifications import notifications_bp
     from app.api.export import export_bp
     from app.api.inventory import inventory_bp
     from app.api.finance import finance_bp
@@ -182,10 +186,12 @@ def create_app(config_class=Config):
     app.register_blueprint(auth_google_bp, url_prefix='/api/auth')
     app.register_blueprint(auth_demo_bp, url_prefix='/api/auth')
     app.register_blueprint(auth_mfa_bp, url_prefix='/api/auth')
+    app.register_blueprint(subscription_bp, url_prefix='/api/subscription')
     app.register_blueprint(clinical_bp, url_prefix='/api/clinical')
     app.register_blueprint(operations_bp, url_prefix='/api/operations')
     app.register_blueprint(operations_alias_bp)
     app.register_blueprint(breeding_bp, url_prefix='/api/v1/breeding')
+    app.register_blueprint(notifications_bp, url_prefix='/api/v1/notifications')
     app.register_blueprint(export_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(finance_bp, url_prefix='/api/finance')

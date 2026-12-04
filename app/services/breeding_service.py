@@ -21,8 +21,8 @@ from app import db
 from app.models.livestock import CowStatus, HeatObservation
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.reproduction_service import ReproductionService
-from app.tasks.breeding_tasks import schedule_pregnancy_check_reminder
-from app.utils.clock import farm_today
+from app.services.breeding_reminder_service import BreedingReminderService
+from app.utils.clock import farm_today, to_farm_date
 from app.utils.api_errors import ApiError, ErrorCode
 
 
@@ -188,6 +188,7 @@ class BreedingService:
             "certificate_image_url": log.certificate_image_url,
             "heat_observation_id": log.heat_observation.id if log.heat_observation else None,
             "status": log.status,
+            **ReproductionService.insemination_timing(log.insemination_date, log.status),
         }
 
     @staticmethod
@@ -207,9 +208,13 @@ class BreedingService:
 
     @staticmethod
     def record_heat_observation(tenant_id: int, user_id: int | None, data: dict):
+        """For a cow still in the herd (``Cow.in_herd``), observed today or earlier on the farm's calendar."""
         livestock = BreedingService._resolve_cow(tenant_id, data.get("cow_id", data.get("cowId")))
         if not livestock:
             raise ApiError(ErrorCode.NOT_FOUND, "Cow not found for this tenant.", 404)
+        if not livestock.in_herd:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "This cow is no longer in the herd (archived, sold or dead).",
+                           400, fields={"cow_id": "not_in_herd"})
 
         observed_at_raw = data.get("observed_at", data.get("observedAt"))
         if not observed_at_raw:
@@ -220,6 +225,9 @@ class BreedingService:
             raise ApiError(ErrorCode.VALIDATION_ERROR, "observed_at must be a valid ISO date-time.", 400)
         if observed_at.tzinfo is None:
             observed_at = observed_at.replace(tzinfo=timezone.utc)
+        if to_farm_date(observed_at) > farm_today():
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "observed_at cannot be in the future.", 400,
+                           fields={"observed_at": "in_future"})
 
         intensity = str(data.get("intensity") or "MEDIUM").strip().upper()
         if intensity not in {"LOW", "MEDIUM", "HIGH"}:
@@ -229,7 +237,7 @@ class BreedingService:
             raise ApiError(ErrorCode.VALIDATION_ERROR, "signs must be a list of non-empty strings.", 400)
         signs = list(dict.fromkeys(sign.strip() for sign in signs))
 
-        window_start, window_end = ReproductionService.get_next_heat_window(observed_at.date())
+        window_start, window_end = ReproductionService.get_next_heat_window(to_farm_date(observed_at))
         observation = HeatObservation(
             tenant_id=tenant_id,
             cow_id=livestock.id,
@@ -497,7 +505,7 @@ class BreedingService:
                 event_type='breeding_status_update',
                 title='Insemination unsuccessful',
                 description='Superseded by a later insemination.',
-                event_date=datetime.combine(superseded_log.insemination_date, datetime.min.time(), tzinfo=timezone.utc),
+                event_date=superseded_log.insemination_date,
                 event_data={
                     'breeding_log_id': superseded_log.id,
                     'status': 'Failed',
@@ -525,12 +533,7 @@ class BreedingService:
         response = BreedingService._build_insemination_payload(log, milestones)
         response["stock_level_remaining"] = stock_level_remaining
 
-        schedule_pregnancy_check_reminder(
-            tenant_id=tenant_id,
-            cow_id=livestock.id,
-            breeding_log_id=log.id,
-            insemination_date=insemination_date,
-        )
+        BreedingReminderService.schedule(log)
 
         return response
 
@@ -626,6 +629,7 @@ class BreedingService:
         log.external_sire_code = external_sire_code
         log.provided_by = provided_by
         log.sire_pta_scores = sire_pta_scores
+        date_moved = log.insemination_date != insemination_date
         log.insemination_date = insemination_date
         log.expected_calving_date = ReproductionService.calculate_milestones(insemination_date)["expected_calving_date"]
         log.insemination_time = BreedingService._extract_insemination_time(data)
@@ -637,6 +641,9 @@ class BreedingService:
         log.is_repeat_service = bool(data.get("is_repeat_service", data.get("isRepeatService", False)))
 
         BreedingLogRepository.save()
+        if date_moved:
+            # Reminders queued for the old date find nothing due and write nothing.
+            BreedingReminderService.schedule(log)
 
         milestones = ReproductionService.calculate_milestones(insemination_date)
         sire_label = semen.bull_name if semen else external_sire_code or "Unknown sire"
@@ -686,7 +693,8 @@ class BreedingService:
             event_data={'breeding_log_id': log.id, 'status': status},
         )
 
-        return {"message": "Breeding status updated.", "id": log.id, "status": log.status}
+        return {"message": "Breeding status updated.", "id": log.id, "status": log.status,
+                **ReproductionService.insemination_timing(log.insemination_date, log.status)}
 
     @staticmethod
     def _sync_cow_status_with_outcome(livestock, log) -> None:
@@ -732,7 +740,8 @@ class BreedingService:
             event_data={'breeding_log_id': log.id, 'status': status},
         )
 
-        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status}
+        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status,
+                **ReproductionService.insemination_timing(log.insemination_date, log.status)}
 
     @staticmethod
     def bull_performance_summary(tenant_id: int):

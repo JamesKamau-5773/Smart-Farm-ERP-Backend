@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ report.title }} – {{ report.farm.name }}</title>
+  <style>
+    @page {
+      size: A4; margin: 16mm 14mm 18mm;
+      @bottom-left { content: "{{ report.footer }}"; color: #697386; font-family: "DejaVu Sans", sans-serif; font-size: 7px; }
+      @bottom-right { content: "Page " counter(page) " of " counter(pages); color: #697386; font-family: "DejaVu Sans", sans-serif; font-size: 7px; }
+    }
+    * { box-sizing: border-box; }
+    body { color: #172033; font-family: "DejaVu Sans", sans-serif; font-size: 9px; line-height: 1.45; margin: 0; }
+    .header { border-bottom: 2px solid #087cb9; display: flex; justify-content: space-between; gap: 18px; padding-bottom: 12px; }
+    .logo img { height: 22px; }
+    .document-type { color: #087cb9; font-size: 8px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; }
+    .farm { font-size: 17px; font-weight: 700; line-height: 1.2; margin-top: 6px; }
+    .location { color: #697386; font-size: 9px; margin-top: 2px; }
+    .metadata { border-bottom: 1px solid #e4e7ec; display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 10px 0; }
+    .label { color: #697386; font-size: 7px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
+    .metadata-value { font-size: 9.5px; font-weight: 700; margin-top: 2px; }
+    .section { margin-top: 16px; }
+    .section-title { border-bottom: 1px solid #e4e7ec; color: #087cb9; font-size: 8px; font-weight: 700; letter-spacing: .8px;
+                     margin: 0 0 8px; padding-bottom: 4px; text-transform: uppercase; page-break-after: avoid; }
+    .figures { display: flex; flex-wrap: wrap; gap: 8px; }
+    .figure { border: 1px solid #e4e7ec; border-radius: 3px; padding: 7px 9px; width: 31.5%; page-break-inside: avoid; }
+    .figure-value { font-size: 12px; font-weight: 700; margin-top: 3px; }
+    .figure-note { color: #697386; font-size: 7px; margin-top: 3px; }
+    .table-title { font-size: 8.5px; font-weight: 700; margin: 10px 0 4px; }
+    table { border-collapse: collapse; width: 100%; }
+    th { background: #f3f5f8; border-bottom: 1px solid #cfd5de; color: #3b4558; font-size: 7.5px; font-weight: 700; padding: 5px 6px; text-align: left; }
+    td { border-bottom: 1px solid #edf0f3; padding: 4px 6px; vertical-align: top; }
+    tr { page-break-inside: avoid; }
+    .num { text-align: right; white-space: nowrap; }
+    tr.totals td { background: #f3f5f8; border-top: 1px solid #cfd5de; font-weight: 700; }
+    .note { color: #697386; font-size: 7.5px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div>
+      <div class="document-type">{{ report.title }}</div>
+      <div class="farm">{{ report.farm.name }}</div>
+      {% if report.farm.location %}<div class="location">{{ report.farm.location }}</div>{% endif %}
+    </div>
+    {% if logo_src %}<div class="logo"><img src="{{ logo_src }}" alt="Maziwa Smart"></div>{% endif %}
+  </header>
+
+  <div class="metadata">
+    {% for label, value in report.details %}
+    <div><div class="label">{{ label }}</div><div class="metadata-value">{{ value }}</div></div>
+    {% endfor %}
+  </div>
+
+  {% for section in report.sections %}
+  <section class="section">
+    <h2 class="section-title">{{ section.title }}</h2>
+    {% if section.figures %}
+    <div class="figures">
+      {% for figure in section.figures %}
+      <div class="figure">
+        <div class="label">{{ figure.label }}</div>
+        <div class="figure-value">{{ figure.value }}</div>
+        {% if figure.note %}<div class="figure-note">{{ figure.note }}</div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% for table in section.tables %}
+    {% if section.tables|length > 1 or table.title != section.title %}<div class="table-title">{{ table.title }}</div>{% endif %}
+    <table>
+      <thead><tr>{% for column in table.columns %}<th{% if column.numeric %} class="num"{% endif %}>{{ column.label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in table.rows %}
+        <tr>{% for cell in row %}<td{% if table.columns[loop.index0].numeric %} class="num"{% endif %}>{{ cell }}</td>{% endfor %}</tr>
+        {% endfor %}
+        {% if table.totals %}
+        <tr class="totals">{% for cell in table.totals %}<td{% if table.columns[loop.index0].numeric %} class="num"{% endif %}>{{ cell }}</td>{% endfor %}</tr>
+        {% endif %}
+      </tbody>
+    </table>
+    {% if table.note %}<div class="note">{{ table.note }}</div>{% endif %}
+    {% endfor %}
+    {% for note in section.notes %}<div class="note">{{ note }}</div>{% endfor %}
+  </section>
+  {% endfor %}
+</body>
+</html>

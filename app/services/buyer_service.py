@@ -502,13 +502,16 @@ class BuyerService:
         )
         db.session.flush()  # Flush to get the new transaction ID (tx.id)
         from app.services.receipt_service import ReceiptService
-        ReceiptService.issue(tx, issued_by=recorded_by)
-
-        applied = BuyerService.apply_payment_to_sales(tenant_id, buyer_id, tx, payment_amount, note=note)
-        current_balance = previous_balance - applied['applied']
-
-        # The single, atomic commit for the entire operation.
-        db.session.commit()
+        try:
+            applied = BuyerService.apply_payment_to_sales(tenant_id, buyer_id, tx, payment_amount, note=note)
+            current_balance = previous_balance - applied['applied']
+            # Issued once the payment is applied, so the receipt carries the balance it leaves.
+            ReceiptService.issue(tx, issued_by=recorded_by, balance_after=current_balance, note=note)
+            # The single, atomic commit for the entire operation: payment, allocations and receipt.
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
 
         return {
             "buyer": buyer,

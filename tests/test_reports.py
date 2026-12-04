@@ -1,11 +1,12 @@
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 
 from app import db
 from app.models.farm import Farm
 from app.models.finance import Buyer, CostClass, Customer, Delivery, SalesLedger, Transaction, TransactionCategory, TransactionStatus, TransactionType
 from app.models.supply import MilkLog
 from app.models.user import Role
+from app.utils.clock import farm_today
 from tests.base import BaseTestCase
 from tests.factories import make_buyer, make_cow, make_customer, make_delivery, make_milk_log
 
@@ -19,7 +20,7 @@ class ReportsAPITestCase(BaseTestCase):
 
     def _create_test_data(self):
         """Helper to create a known set of data for testing."""
-        today = date.today()
+        today = farm_today()
         yesterday = today - timedelta(days=1)
         two_days_ago = today - timedelta(days=2)
 
@@ -65,14 +66,14 @@ class ReportsAPITestCase(BaseTestCase):
 
         # Check today's record (first in the sorted list)
         today_record = daily_records[0]
-        self.assertEqual(today_record['date'], date.today().isoformat())
+        self.assertEqual(today_record['date'], farm_today().isoformat())
         self.assertAlmostEqual(today_record['total_produced'], 150)
         self.assertAlmostEqual(today_record['total_sold'], 0)
         self.assertAlmostEqual(today_record['total_unsold'], 150)
 
         # Check yesterday's record
         yesterday_record = daily_records[1]
-        self.assertEqual(yesterday_record['date'], (date.today() - timedelta(days=1)).isoformat())
+        self.assertEqual(yesterday_record['date'], (farm_today() - timedelta(days=1)).isoformat())
         self.assertAlmostEqual(yesterday_record['total_produced'], 120)
         self.assertAlmostEqual(yesterday_record['total_sold'], 70)  # 40 + 30
         self.assertAlmostEqual(yesterday_record['total_unsold'], 50)
@@ -81,8 +82,8 @@ class ReportsAPITestCase(BaseTestCase):
         """Test the milk inventory report with custom start and end dates."""
         self._create_test_data()
 
-        yesterday = date.today() - timedelta(days=1)
-        two_days_ago = date.today() - timedelta(days=2)
+        yesterday = farm_today() - timedelta(days=1)
+        two_days_ago = farm_today() - timedelta(days=2)
 
         response = self.client.get(
             f'/api/reports/milk-inventory?start_date={two_days_ago.isoformat()}&end_date={yesterday.isoformat()}',
@@ -129,7 +130,7 @@ class ReportsAPITestCase(BaseTestCase):
         self.assertEqual(response.status_code, 403)  # Forbidden
 
     def _create_dairy_unit_economics_test_data(self):
-        today = date.today()
+        today = farm_today()
         db.session.add(Customer(
             tenant_id=self.tenant.id,
             name='Household A',

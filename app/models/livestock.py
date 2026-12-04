@@ -1,5 +1,5 @@
 from flask import current_app
-from sqlalchemy import event
+from sqlalchemy import and_, event, or_
 from sqlalchemy.ext.hybrid import hybrid_property
 
 from app import db
@@ -98,6 +98,20 @@ class Cow(db.Model):
             'tenant_id', 'tag_number', unique=True, postgresql_where=db.text('is_active IS TRUE')
         ),
     )
+
+    @hybrid_property
+    def in_herd(self):
+        """Still on the farm: active (not archived) and neither sold nor dead."""
+        from app.models.enums import CowStatus
+
+        return self.is_active is True and self.status not in (CowStatus.SOLD.value, CowStatus.DIED.value)
+
+    @in_herd.expression
+    def in_herd(cls):
+        from app.models.enums import CowStatus
+
+        return and_(cls.is_active.is_(True),
+                    or_(cls.status.is_(None), cls.status.notin_((CowStatus.SOLD.value, CowStatus.DIED.value))))
 
     @hybrid_property
     def age_in_months(self):

@@ -1,4 +1,4 @@
-"""The M-Pesa STK callback is not routed until callbacks are verified (Phase 0B)."""
+"""The customer-payment M-Pesa STK callback is not routed until callbacks are verified (Phase 0B)."""
 from app import db
 from app.models.finance import Customer, Transaction
 from tests.base import BaseTestCase
@@ -35,5 +35,11 @@ class MpesaCallbackDisabledTestCase(BaseTestCase):
         self.assertEqual(Transaction.query.count(), 0)
 
     def test_no_route_reaches_the_callback_handler(self):
+        from app.api import webhooks
+
+        self.assertNotIn(webhooks.mpesa_callback, self.app.view_functions.values())
+        # The only M-Pesa route is the subscription callback (Phase 4): token-protected and
+        # confirmed by the server's own STK query before anything is credited.
         endpoints = {rule.endpoint for rule in self.app.url_map.iter_rules()}
-        self.assertFalse([endpoint for endpoint in endpoints if 'mpesa' in endpoint.lower()])
+        self.assertEqual({endpoint for endpoint in endpoints if 'mpesa' in endpoint.lower()},
+                         {'subscription.mpesa_callback'})

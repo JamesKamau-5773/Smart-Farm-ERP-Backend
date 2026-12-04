@@ -1,98 +1,56 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ receipt.language }}">
 <head>
   <meta charset="utf-8">
-  {#- The same layout as the app's receipt preview (frontend ReceiptPreview.jsx): brand and number,
-      the amount it confirms, the two parties, then the payment details. Brand colours only:
-      brand #0A5F96, ink #0F172A. -#}
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {#- The customer receipt: the stored PDF and the in-app preview are this one page, rendered from
+      the same view (services/receipt_view.py). Nothing here decides what to show: every row it
+      gets has a value. 100 mm wide, one page as tall as the content (services/pdf_renderer.py).
+      Brand colours only: brand #0A5F96, ink #0F172A. -#}
   <style>
-    @page { size: A5; margin: 11mm 12mm; }
+    @page { size: 100mm 297mm; margin: 0; }
     * { box-sizing: border-box; }
-    body { color: #0f172a; font-family: "DejaVu Sans", sans-serif; font-size: 9px; line-height: 1.45; margin: 0; }
-    .sheet { border: 1px solid #e2e8f0; border-top: 4px solid #0a5f96; border-radius: 8px; overflow: hidden; }
-    .label { color: #64748b; font-size: 6.5px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; }
-
-    .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 10px; }
-    .logo { width: 40mm; height: auto; }
-    .number { text-align: right; }
-    .number-value { font-size: 10px; font-weight: 700; margin-top: 2px; }
-
-    .amount { background: #f8fafc; border-radius: 6px; margin: 0 14px; padding: 11px 12px; }
-    .amount-top { display: flex; justify-content: space-between; align-items: flex-start; }
-    .status { border: 1px solid #bbf7d0; background: #f0fdf4; color: #15803d; border-radius: 99px; font-size: 7px; font-weight: 700; padding: 2px 7px; }
-    .status-voided { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
-    .amount-value { font-size: 20px; font-weight: 700; letter-spacing: -.2px; margin-top: 3px; }
-    .amount-voided { color: #64748b; text-decoration: line-through; }
-    .amount-meta { color: #64748b; font-size: 8px; margin-top: 2px; }
-    .void-note { color: #b91c1c; font-size: 8px; margin-top: 5px; }
-
-    .parties { display: flex; gap: 14px; padding: 12px 14px; }
-    .party { flex: 1; }
-    .party-right { text-align: right; }
-    .party-name { font-size: 9.5px; font-weight: 700; margin-top: 2px; }
-    .party-meta { color: #64748b; font-size: 8px; }
-
-    .details { border-top: 1px dashed #cbd5e1; padding: 10px 14px 6px; }
-    .details-title { color: #0a5f96; }
-    .row { display: flex; justify-content: space-between; gap: 14px; border-bottom: 1px solid #f1f5f9; padding: 5px 0; }
-    .row:last-child { border-bottom: 0; }
-    .row-label { color: #64748b; }
-    .row-value { font-weight: 700; text-align: right; overflow-wrap: anywhere; }
-
-    .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; color: #64748b; font-size: 6.5px; padding: 8px 14px; }
-    .fingerprint { color: #0f172a; overflow-wrap: anywhere; margin-top: 2px; }
-    .colophon { color: #94a3b8; font-size: 6.5px; margin-top: 7px; text-align: center; }
+    html { background: #ffffff; }
+    body { color: #0f172a; font-family: "DejaVu Sans", sans-serif; font-size: 9pt; line-height: 1.4;
+           margin: 0 auto; max-width: 100mm; padding: 6mm 6mm 5mm; }
+    .farm { font-size: 13pt; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+    .phone { color: #334155; font-size: 8.5pt; margin-top: 1mm; text-align: center; }
+    .title { border-bottom: 1px solid #0a5f96; color: #0a5f96; font-size: 8pt; font-weight: 700;
+             letter-spacing: .6pt; margin-top: 3mm; padding-bottom: 1.5mm; text-align: center; text-transform: uppercase; }
+    .void { border: 2px solid #b91c1c; color: #b91c1c; margin-top: 3mm; padding: 2mm; text-align: center; }
+    .void-label { font-size: 16pt; font-weight: 700; letter-spacing: 2pt; }
+    .void-date { font-size: 8.5pt; margin-top: .5mm; }
+    .total { margin-top: 3.5mm; text-align: center; }
+    .total-label { color: #64748b; font-size: 7.5pt; font-weight: 700; letter-spacing: .5pt; text-transform: uppercase; }
+    .total-value { font-size: 18pt; font-weight: 700; margin-top: .5mm; }
+    .voided .total-value { color: #64748b; text-decoration: line-through; }
+    .rows { border-top: 1px dashed #94a3b8; margin-top: 3.5mm; padding-top: 1mm; width: 100%; border-collapse: collapse; }
+    .rows td { border-bottom: 1px solid #f1f5f9; padding: 1.6mm 0; vertical-align: top; }
+    .rows tr:last-child td { border-bottom: 0; }
+    .rows .label { color: #64748b; padding-right: 3mm; white-space: nowrap; }
+    .rows .value { font-weight: 700; overflow-wrap: anywhere; text-align: right; }
+    .footer { border-top: 1px dashed #94a3b8; color: #94a3b8; font-size: 7pt; margin-top: 2mm; padding-top: 2mm; text-align: center; }
   </style>
 </head>
-<body>
-  {%- set voided = receipt.status == 'VOIDED' -%}
-  {%- set issuer = receipt.tenant.name or receipt.farm.name or 'Farm receipt' -%}
-  <div class="sheet">
-    <header class="head">
-      {% if logo_src %}<img class="logo" src="{{ logo_src }}" alt="Maziwa Smart">{% endif %}
-      <div class="number">
-        <div class="label">Receipt no.</div>
-        <div class="number-value">{{ receipt.receipt_number }}</div>
-      </div>
-    </header>
-
-    <section class="amount">
-      <div class="amount-top">
-        <div class="label">Total received</div>
-        <span class="status {% if voided %}status-voided{% endif %}">{{ 'Voided' if voided else 'Issued' if receipt.status == 'ISSUED' else receipt.status|title }}</span>
-      </div>
-      <div class="amount-value {% if voided %}amount-voided{% endif %}">{{ receipt.currency }} {{ '{:,.2f}'.format(receipt.amount) }}</div>
-      <div class="amount-meta">Issued {{ receipt.issued_at_local_display or receipt.issued_at_display }}</div>
-      {% if voided and receipt.void_reason %}<div class="void-note">Voided: {{ receipt.void_reason }}</div>{% endif %}
-    </section>
-
-    <section class="parties">
-      <div class="party">
-        <div class="label">Issued by</div>
-        <div class="party-name">{{ issuer }}</div>
-        {% if receipt.farm.name and receipt.farm.name != issuer %}<div class="party-meta">{{ receipt.farm.name }}</div>{% endif %}
-        {% if receipt.tenant.registration_number %}<div class="party-meta">Reg. {{ receipt.tenant.registration_number }}</div>{% endif %}
-      </div>
-      <div class="party party-right">
-        <div class="label">Received from</div>
-        <div class="party-name">{{ receipt.counterparty_name or 'Not recorded' }}</div>
-      </div>
-    </section>
-
-    <section class="details">
-      <div class="label details-title">Payment details</div>
-      <div class="row"><span class="row-label">Category</span><span class="row-value">{{ receipt.category or 'Not recorded' }}</span></div>
-      <div class="row"><span class="row-label">Method</span><span class="row-value">{{ receipt.payment_method or 'Not recorded' }}</span></div>
-      <div class="row"><span class="row-label">Reference</span><span class="row-value">{{ receipt.payment_reference or 'Not recorded' }}</span></div>
-      <div class="row"><span class="row-label">Transaction date</span><span class="row-value">{{ receipt.transaction_date_display or 'Not recorded' }}</span></div>
-      <div class="row"><span class="row-label">Description</span><span class="row-value">{{ receipt.description or 'Payment received' }}</span></div>
-    </section>
-
-    <footer class="footer">
-      <div>Check this receipt in Maziwa Smart by its number. The system keeps a fingerprint (SHA-256) of this file as issued, so a changed copy will not match it.</div>
-      {% if receipt.document_sha256 %}<div class="fingerprint">SHA-256 {{ receipt.document_sha256 }}</div>{% endif %}
-    </footer>
+<body class="{{ 'voided' if receipt.void else '' }}">
+  <div class="farm">{{ receipt.farm_name }}</div>
+  {% for row in receipt.phone %}<div class="phone">{{ row.label }} {{ row.value }}</div>{% endfor %}
+  <div class="title">{{ receipt.title }}</div>
+  {% if receipt.void %}
+  <div class="void">
+    <div class="void-label">{{ receipt.void.label }}</div>
+    <div class="void-date">{{ receipt.void.date_line }}</div>
   </div>
-  <div class="colophon">System-issued receipt &middot; Maziwa Smart &middot; Template {{ receipt.template_version }}</div>
+  {% endif %}
+  <div class="total">
+    <div class="total-label">{{ receipt.total_label }}</div>
+    <div class="total-value">{{ receipt.total }}</div>
+  </div>
+  <table class="rows">
+    {% for row in receipt.rows %}
+    <tr><td class="label">{{ row.label }}</td><td class="value">{{ row.value }}</td></tr>
+    {% endfor %}
+  </table>
+  <div class="footer">{{ receipt.footer }}</div>
 </body>
 </html>

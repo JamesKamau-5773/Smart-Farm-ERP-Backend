@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import desc
 
@@ -9,7 +9,7 @@ from app.models.livestock import BreedingLog, Cow, MedicalRecord, SemenInventory
 from app.models.supply import MilkLog
 from app.repositories.cow_repo import CowRepository
 from app.services.cow_status_service import CowStatusService
-from app.utils.clock import utc_now
+from app.utils.clock import to_farm_time, utc_now
 
 
 class AnimalPassportService:
@@ -19,7 +19,7 @@ class AnimalPassportService:
             return datetime.min
         if isinstance(value, datetime):
             if value.tzinfo is not None:
-                return value.astimezone(timezone.utc).replace(tzinfo=None)
+                return to_farm_time(value).replace(tzinfo=None)
             return value
         return datetime.combine(value, datetime.min.time())
 
@@ -28,7 +28,7 @@ class AnimalPassportService:
         if value is None:
             return None
         if isinstance(value, datetime):
-            return value.strftime('%d %b %Y, %H:%M')
+            return to_farm_time(value).strftime('%d %b %Y, %H:%M')
         return value.strftime('%d %b %Y')
 
     @staticmethod
