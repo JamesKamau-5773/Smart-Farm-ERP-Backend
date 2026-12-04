@@ -16,30 +16,33 @@ from app.services.production_service import ProductionService
 from app.utils.user_display import name_for_employee, name_for_user
 
 
-def milk_row_context(logs) -> dict[int, dict]:
-    """``{log.id: {milker_id, milker_name, recorded_by_name, recorded_by_is_milker, avg_litres,
-    vs_avg_litres}}``.
+def milk_row_context(logs, *, with_averages: bool = True) -> dict[int, dict]:
+    """``{log.id: {milker_id, milker_name, recorded_by_name, recorded_by_is_milker, verified_by_name,
+    avg_litres, vs_avg_litres}}``.
 
     * ``milker_name``: the employee recorded as the milker; None when no milker was recorded (never
       the person who entered it) or the milker has no real name (app/utils/person_name.py).
     * ``recorded_by_is_milker``: see ``_recorded_by_is_milker``.
+    * ``verified_by_name``: the verifier's real name, by the same rule as ``recorded_by_name``
+      (BR-033, BR-047); None when unverified or nameless.
     * ``avg_litres`` / ``vs_avg_litres``: the cow's average for the same session over the
       ``ProductionService.ANOMALY_WINDOW_DAYS`` before this record, the same baseline the
       milk-drop rule uses, and this record's litres minus it. Null when the cow has no record of
-      that session in the window.
+      that session in the window, and always null without ``with_averages`` (lists that don't
+      send them skip the history query).
     """
     logs = [log for log in logs if log is not None]
     if not logs:
         return {}
 
-    user_ids = {log.recorded_by for log in logs if log.recorded_by}
+    user_ids = {user_id for log in logs for user_id in (log.recorded_by, log.verified_by) if user_id}
     users = {user.id: user for user in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
     employee_ids = {log.milker_employee_id for log in logs if log.milker_employee_id}
     employees = (
         {emp.id: emp for emp in Employee.query.filter(Employee.id.in_(employee_ids)).all()}
         if employee_ids else {}
     )
-    averages = _window_averages(logs)
+    averages = _window_averages(logs) if with_averages else {}
 
     context = {}
     for log in logs:
@@ -54,6 +57,7 @@ def milk_row_context(logs) -> dict[int, dict]:
             'milker_name': name_for_employee(employee),
             'recorded_by_name': recorded_by_name,
             'recorded_by_is_milker': _recorded_by_is_milker(log, employee),
+            'verified_by_name': name_for_user(users.get(log.verified_by)),
             'avg_litres': round(float(average), 1) if average is not None else None,
             'vs_avg_litres': (
                 round(float(Decimal(str(log.amount_liters)) - average), 1) if average is not None else None

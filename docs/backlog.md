@@ -142,6 +142,14 @@ phone number typed there should be refused or hidden too.
 
 Recording form: default the milker to the signed-in user's employee so the milker is always saved explicitly (frontend + backend).
 
+## Slim daily milk entries by default (BR-048)
+
+`GET /api/production/yield/daily` sends the slim session entry only with `view=slim`; the default
+is still the full entry, because the frontend's `development` branch reads the cow, bucket and date
+from each entry. Once a frontend that sends `view=slim` (or falls back to the cow-day,
+`normalizeDailyYieldRow` on `production-log-load`) is deployed everywhere, make slim the default and
+keep `view=full` for anything that still needs the whole record.
+
 ## Subscriptions, Phase 3: admin API and outreach
 
 An HTTP admin API for the platform admin (after two-factor authentication) over what

@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
@@ -41,13 +39,13 @@ def create_milk_disposition():
 def list_milk_dispositions():
     tenant_id = require_tenant_id()
     try:
-        items = MilkDispositionService.list_dispositions(
+        return jsonify(MilkDispositionService.list_dispositions(
             tenant_id=tenant_id,
             disposition_date=request.args.get('date'),
+            date_from=request.args.get('date_from'),
+            date_to=request.args.get('date_to'),
             calf_id=request.args.get('calf_id'),
-        )
-        # The list is unpaginated, so the total covers exactly these filters (date, calf_id).
-        total_liters = round(sum(Decimal(str(item['liters'])) for item in items), 1)
-        return jsonify({'items': items, 'count': len(items), 'total_liters': float(total_liters)}), 200
+            limit=request.args.get('limit'),
+        )), 200
     except MilkDispositionValidationError as exc:
         return error_response(ErrorCode.VALIDATION_ERROR, str(exc), status=400)

@@ -176,7 +176,8 @@ The browser payload `{ id, name, breed, dob, hasCalved }` is accepted because `i
 - `POST /api/production/yield`
 - `GET /api/production/yield/<log_id>`
 - `DELETE /api/production/yield/<log_id>`
-- `GET /api/production/yield/daily` (one row per cow per farm day; same filters, paging and summary as the list)
+- `PATCH /api/production/yield/<log_id>/verify` (the record, plus `day_status`: its cow-day's status after the verify, BR-047; see `docs/contracts/production-log.md`)
+- `GET /api/production/yield/daily` (one row per cow per farm day; same filters, paging and summary as the list; `view=slim` sends the slim session entry, BR-048)
 - `GET /api/farm/settings`, `PATCH /api/farm/settings` (`milking_sessions`; changing them needs `farm.settings.update`)
 - `GET /api/production/summary` (with `period=week|month|year`: period totals, see `docs/contracts/period-totals.md`)
 - `GET /api/production/group-totals`
@@ -448,8 +449,9 @@ Yield list (`GET /api/production/yield`):
   closes its day's `OPEN` alert, unless another record that day is still a drop. Alerts already
   `INVESTIGATING` are left alone. The `PATCH` response carries `significant_drop`.
 
-Calf feedings (`GET /api/production/milk-dispositions?date=&calf_id=`): `items`, `count` and
-`total_liters` (sum of `liters` for the same filters, 1 dp).
+Calf feedings (`GET /api/production/milk-dispositions?date=&date_from=&date_to=&calf_id=&limit=`):
+`items` (newest first; at most `limit`, 1 to 200), `count` and `total_liters` (sum of `liters`, 1 dp),
+both over every feeding the filters match whatever `limit` (BR-049; see `docs/contracts/production-log.md`).
 
 Yield detail response (`GET /api/production/yield/<log_id>`) includes:
 
