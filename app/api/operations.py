@@ -28,6 +28,7 @@ from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticT
 from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
 from app.services.cow_status_service import CowStatusService
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
+from app.repositories.supply_repo import MilkRepository
 from app.api.period_totals import production_period_summary
 from app.repositories.production_query import apply_production_filters
 from app.models.hr import Employee
@@ -1342,20 +1343,12 @@ def production_summary_alias():
     total_liters = milk_inventory['produced_liters']
     saleable_liters = milk_inventory['medically_saleable_liters']
 
-    # Aggregated status counts
-    status_counts = base_milk_log_query.with_entities(
-        func.count(MilkLog.id),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_VERIFIED, 1), else_=0)),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_FLAGGED, 1), else_=0)),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_ISOLATED, 1), else_=0)),
-        func.sum(case((MilkLog.status == MilkLog.STATUS_RECORDED, 1), else_=0))
-    ).first()
-
-    total_records = status_counts[0] or 0
-    verified_count = status_counts[1] or 0
-    flagged_count = status_counts[2] or 0
-    isolated_count = status_counts[3] or 0
-    recorded_count = status_counts[4] or 0
+    status_counts = MilkRepository.status_counts_for_day(today, tenant_id=tenant_id)
+    total_records = status_counts.total
+    verified_count = status_counts.verified
+    flagged_count = status_counts.flagged
+    isolated_count = status_counts.isolated
+    recorded_count = status_counts.recorded
 
     # Determine overall verification status
     status = 'No Data'
