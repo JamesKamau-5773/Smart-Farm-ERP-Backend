@@ -590,6 +590,39 @@ user now lands on that farm day (Africa/Nairobi) whatever the hour; before, one 
    UTC day for entries made between 00:00 and 03:00 Nairobi: see "Farm-time audit" in
    [backlog.md](backlog.md). Don't change the database setting to hide it.
 
+## Billing count: only animals on the herd register (BR-046)
+
+No migration and no new environment variable. The tier (`active_cows` in the session payload, the
+quote, the CLI status and a new M-Pesa payment request) now counts the animals on the herd register
+(`Cow.in_herd`: not archived, and neither sold nor dead), calves included. Before, an animal marked
+sold or dead but never archived still counted, so a farm could be quoted a higher tier. A price
+already frozen on a payment request or recorded in the ledger is not changed. The "Active animals
+(today)" figure of the farm performance report uses the same count.
+
+1. [read-only, just before and again just after deploying] In the Neon SQL editor, on the
+   production branch. It shows counts and tiers only (no names or phones); tiers as in
+   `app/services/subscription_prices.py` (SMALL 1–10, MEDIUM 11–30, LARGE 31+):
+   ```sql
+   WITH counts AS (
+     SELECT t.id AS tenant_id,
+            count(c.id) FILTER (WHERE c.is_active) AS before_count,
+            count(c.id) FILTER (WHERE c.is_active AND (c.status IS NULL OR c.status NOT IN ('Sold', 'Died'))) AS after_count
+     FROM tenants t LEFT JOIN cows c ON c.tenant_id = t.id
+     WHERE NOT t.is_demo AND NOT t.is_platform
+     GROUP BY t.id),
+   tiers AS (
+     SELECT tenant_id, before_count, after_count,
+            CASE WHEN before_count <= 10 THEN 'SMALL' WHEN before_count <= 30 THEN 'MEDIUM' ELSE 'LARGE' END AS before_tier,
+            CASE WHEN after_count <= 10 THEN 'SMALL' WHEN after_count <= 30 THEN 'MEDIUM' ELSE 'LARGE' END AS after_tier
+     FROM counts)
+   SELECT tenant_id, before_count, after_count, before_tier, after_tier
+   FROM tiers WHERE before_tier <> after_tier ORDER BY tenant_id;
+   ```
+   Record the number of farms whose tier changes here: `____` (date checked: `____`). Only lower
+   tiers are expected (`after_count` is never above `before_count`). After deploying, check one of
+   them: the CLI `flask subscription status --farm tenant_<id>` shows `active_cows` equal to
+   `after_count`.
+
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
 Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks

@@ -208,9 +208,11 @@ def refuses_writes(tenant: Optional[Tenant]) -> bool:
 # -- prices ------------------------------------------------------------------------------------
 
 def active_cows(tenant_id: int) -> int:
+    """The billing count that sets the tier: the farm's animals on the herd register
+    (``Cow.in_herd``), calves included. Sold, dead and archived animals never count."""
     from app.models.livestock import Cow
 
-    return Cow.query.filter_by(tenant_id=tenant_id, is_active=True).count()
+    return Cow.query.filter(Cow.tenant_id == tenant_id, Cow.in_herd).count()
 
 
 def price_table_for(state: Optional[SubscriptionState], day: date) -> prices.PriceTable:
