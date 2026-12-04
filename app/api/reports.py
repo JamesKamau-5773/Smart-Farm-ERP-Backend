@@ -213,11 +213,11 @@ def _build_dairy_unit_economics_for_tenant(
 
     new_customers_in_range = db.session.query(func.count(Customer.id)).filter(
         Customer.tenant_id == tenant_id,
-        func.date(Customer.created_at).between(start_date, end_date),
+        local_date_sql(Customer.created_at).between(start_date, end_date),
     ).scalar() or 0
     new_buyers_in_range = db.session.query(func.count(Buyer.id)).filter(
         Buyer.tenant_id == tenant_id,
-        func.date(Buyer.created_at).between(start_date, end_date),
+        local_date_sql(Buyer.created_at).between(start_date, end_date),
     ).scalar() or 0
     inferred_new_accounts = int(new_customers_in_range + new_buyers_in_range)
     new_accounts = int(new_customers_override) if new_customers_override is not None else inferred_new_accounts
