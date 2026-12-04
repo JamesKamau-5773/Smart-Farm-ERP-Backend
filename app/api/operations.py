@@ -1111,14 +1111,19 @@ def log_animal_calving(animal_id):
 @role_required(Role.FARMER, Role.FARM_HAND)
 def production_yield_daily():
     """One row per cow per farm day (BR-034): same filters, paging, summary and access as the
-    milk list; each session keeps its record's id and fields."""
+    milk list; each session keeps its record's id and fields, or only the slim entry's with
+    ``view=slim`` (BR-048)."""
+    view = (request.args.get('view') or 'full').strip().lower()
+    if view not in ('full', 'slim'):
+        return error_response(ErrorCode.VALIDATION_ERROR, 'view must be full or slim.', status=400,
+                              extra={'fields': {'view': 'invalid'}})
     scope = FarmScope.from_request()
     filters = ProductionFilters.from_args(request.args)
     farm = Farm.query.filter_by(id=scope.farm_id, tenant_id=scope.tenant_id).first() if scope.farm_id else None
     page, per_page = page_params()
     rows, pages = daily_page(scope, filters, page=page, per_page=per_page,
                              farm_sessions=farm.sessions if farm else list(MilkSession.FARM_DEFAULT),
-                             serialize_log=_serialize_milk_session)
+                             serialize_log=_serialize_milk_session, slim=view == 'slim')
     meta = {'page': pages.page, 'per_page': pages.per_page, 'total': pages.total, 'pages': pages.pages,
             'farm_today': farm_today().isoformat()}
     return jsonify({'items': rows, 'meta': meta, 'summary': list_summary(scope, filters)}), 200

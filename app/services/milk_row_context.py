@@ -16,7 +16,7 @@ from app.services.production_service import ProductionService
 from app.utils.user_display import name_for_employee, name_for_user
 
 
-def milk_row_context(logs) -> dict[int, dict]:
+def milk_row_context(logs, *, with_averages: bool = True) -> dict[int, dict]:
     """``{log.id: {milker_id, milker_name, recorded_by_name, recorded_by_is_milker, verified_by_name,
     avg_litres, vs_avg_litres}}``.
 
@@ -28,7 +28,8 @@ def milk_row_context(logs) -> dict[int, dict]:
     * ``avg_litres`` / ``vs_avg_litres``: the cow's average for the same session over the
       ``ProductionService.ANOMALY_WINDOW_DAYS`` before this record, the same baseline the
       milk-drop rule uses, and this record's litres minus it. Null when the cow has no record of
-      that session in the window.
+      that session in the window, and always null without ``with_averages`` (lists that don't
+      send them skip the history query).
     """
     logs = [log for log in logs if log is not None]
     if not logs:
@@ -41,7 +42,7 @@ def milk_row_context(logs) -> dict[int, dict]:
         {emp.id: emp for emp in Employee.query.filter(Employee.id.in_(employee_ids)).all()}
         if employee_ids else {}
     )
-    averages = _window_averages(logs)
+    averages = _window_averages(logs) if with_averages else {}
 
     context = {}
     for log in logs:
