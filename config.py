@@ -72,7 +72,9 @@ class Config:
 
     # Security & JWT
 
-    JWT_TOKEN_LOCATION = ['headers','cookies' ]
+    # Prefer explicit bearer auth when present. Cookie-only requests still use
+    # the access-token cookie and retain Flask-JWT-Extended's CSRF validation.
+    JWT_TOKEN_LOCATION = ['headers', 'cookies']
     JWT_COOKIE_SECURE = os.environ.get('JWT_COOKIE_SECURE', str(APP_ENV == 'production')) == 'True'
     JWT_COOKIE_HTTPONLY = True
     JWT_COOKIE_SAMESITE = os.environ.get('JWT_COOKIE_SAMESITE', 'Lax')
@@ -95,6 +97,23 @@ class Config:
     # The farm day (Africa/Nairobi) subscriptions start. Unset: not started (no gate, no status).
     # Set it only once automatic payments are live (docs/production-checklist.md).
     SUBSCRIPTION_LAUNCH_DATE = _optional_iso_date('SUBSCRIPTION_LAUNCH_DATE')
+    # Subscription payments by M-Pesa STK push (Daraja). Separate from the MPESA_* customer-payment
+    # settings below. TILL_NUMBER set: Buy Goods (SHORTCODE is then the store number); unset: paybill.
+    # Any required value missing: payments answer MPESA_NOT_CONFIGURED (503).
+    SUBSCRIPTION_MPESA_ENVIRONMENT = os.environ.get('SUBSCRIPTION_MPESA_ENVIRONMENT', 'sandbox')
+    SUBSCRIPTION_MPESA_CONSUMER_KEY = os.environ.get('SUBSCRIPTION_MPESA_CONSUMER_KEY')
+    SUBSCRIPTION_MPESA_CONSUMER_SECRET = os.environ.get('SUBSCRIPTION_MPESA_CONSUMER_SECRET')
+    SUBSCRIPTION_MPESA_SHORTCODE = os.environ.get('SUBSCRIPTION_MPESA_SHORTCODE')
+    SUBSCRIPTION_MPESA_PASSKEY = os.environ.get('SUBSCRIPTION_MPESA_PASSKEY')
+    SUBSCRIPTION_MPESA_TILL_NUMBER = os.environ.get('SUBSCRIPTION_MPESA_TILL_NUMBER') or None
+    # The API's public origin (https://api.example.com); the callback path and token are appended.
+    SUBSCRIPTION_MPESA_CALLBACK_BASE_URL = os.environ.get('SUBSCRIPTION_MPESA_CALLBACK_BASE_URL')
+    # The secret path segment of the callback URL (long and random; rotate by changing it).
+    SUBSCRIPTION_MPESA_CALLBACK_TOKEN = os.environ.get('SUBSCRIPTION_MPESA_CALLBACK_TOKEN')
+    # Optional: comma-separated IPs allowed to call the callback (Safaricom's). Empty: off.
+    SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS = tuple(
+        ip.strip() for ip in os.environ.get('SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS', '').split(',') if ip.strip()
+    )
 
     # Authentication hardening
     FRONTEND_BASE_URL = os.environ.get('FRONTEND_BASE_URL', 'http://localhost:5173')
@@ -234,7 +253,10 @@ class TestConfig(Config):
     # bcrypt's minimum cost: hashing at the production cost (12) took ~0.3 s per password.
     BCRYPT_LOG_ROUNDS = 4
     # The test database is thrown away: commits need not wait for the disk flush.
-    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off'}}
+    # The session runs in UTC, as production's (Neon) does, so a farm day taken from the
+    # session's clock instead of app/utils/clock.py fails here (tests/test_clock.py checks it).
+    # Tests only: production's engine is left alone (see docs/production-checklist.md).
+    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off -c timezone=UTC'}}
     # Tests set REMOTE_ADDR directly; tests/test_client_ip.py enables the headers itself.
     CLIENT_IP_HEADERS = ()
     WTF_CSRF_ENABLED = False
@@ -242,6 +264,15 @@ class TestConfig(Config):
     AUTH_CODE_PEPPER = 'test-auth-code-pepper-that-is-at-least-thirty-two-characters'
     # Subscriptions are off in tests whatever the environment holds; subscription tests set it.
     SUBSCRIPTION_LAUNCH_DATE = None
+    # Subscription M-Pesa is off in tests; payment tests set it and mock every Daraja call.
+    SUBSCRIPTION_MPESA_CONSUMER_KEY = None
+    SUBSCRIPTION_MPESA_CONSUMER_SECRET = None
+    SUBSCRIPTION_MPESA_SHORTCODE = None
+    SUBSCRIPTION_MPESA_PASSKEY = None
+    SUBSCRIPTION_MPESA_TILL_NUMBER = None
+    SUBSCRIPTION_MPESA_CALLBACK_BASE_URL = None
+    SUBSCRIPTION_MPESA_CALLBACK_TOKEN = None
+    SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS = ()
     # External services are off in tests whatever the developer's .env holds; a test that needs
     # one sets or mocks it explicitly.
     GOOGLE_CLIENT_ID = None

@@ -6,7 +6,9 @@ Route checks (``@requires(ACTION)`` from app/utils/decorators.py, or ``role_allo
 A request passes three layers, mirrored by ``allows()``:
 
 1. the page gate (middleware ``enforce_page_access``): the user's page access includes the page of
-   the route (``Action.page``);
+   the route (``Action.page``). An action with ``path_page_gate=False`` replaces the page its
+   route's path falls under: a narrow read inside a page (heats due inside breeding) that roles
+   without that page may use;
 2. the role check (``role_allows``): the role, its inherited roles, farm-admin parity, or an
    explicit grant of ``Action.grant_page`` by the farm owner; or, for ``inherit=False`` actions,
    exactly the listed roles; then ``Action.condition`` (a farm-level fact, such as the tenant type);
@@ -95,6 +97,9 @@ class Action:
     condition: Optional[Callable[['object', Optional[str]], bool]] = field(default=None, compare=False)
     condition_text: str = ''            # the condition in words, for the generated docs
     writes: bool = True                 # farm-wide read-only rules apply to writes
+    # False: the middleware does not apply the page of the route's path (page_key_for_path); this
+    # action (its roles, grant and page) alone decides. Only for routes guarded by @requires.
+    path_page_gate: bool = True
 
     @property
     def grant(self) -> Optional[str]:
@@ -149,6 +154,25 @@ LEDGER_CORRECT = _action(
 LEDGER_RECEIPT_PHOTO_ADD = _action(
     name='ledger.receipt_photo.add', description='Attach a receipt photo to a ledger entry.',
     roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='finance')
+FINANCE_RECEIPT_VIEW = _action(
+    name='finance.receipt.view', description='See, preview and download customer receipts.',
+    roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='finance', writes=False)
+REPORTS_FINANCIAL = _action(
+    name='reports.financial', description='View and download buyer statements and the farm performance report.',
+    roles=frozenset({Role.FARMER}), page='reports', grant_page='finance', writes=False)
+NOTIFICATIONS_VIEW = _action(
+    name='notifications.view',
+    description="See the farm's notifications (breeding reminders, heat alerts), mark them read and get them by email.",
+    roles=frozenset({Role.FARMER}), page='breeding', writes=False)
+BREEDING_HEATS_DUE_VIEW = _action(
+    name='breeding.heats_due.view',
+    description='See the cows whose predicted heat window is open or opens soon (heat alerts), read-only.',
+    roles=frozenset({Role.FARMER, Role.FARM_HAND, Role.VET}), grant_page='breeding', writes=False,
+    path_page_gate=False)
+BREEDING_HEAT_OBSERVATION_CREATE = _action(
+    name='breeding.heat_observation.create',
+    description='Record a heat observation for a cow still in the herd (rolls its predicted heat window forward).',
+    roles=frozenset({Role.FARMER, Role.FARM_HAND, Role.VET}), grant_page='breeding', path_page_gate=False)
 INVENTORY_ITEM_ARCHIVE = _action(
     name='inventory.item.archive', description='Archive an inventory item.',
     roles=frozenset({Role.FARMER}), page='inventory')
@@ -192,14 +216,14 @@ MEMBER_DASHBOARD_VIEW = _action(
     condition_text='any farm member with at least one page (not CUSTOMER by default, never the platform admin)')
 def _billed_farm_admin(user, session_jti=None) -> bool:
     """A FARMER only on a single farm, and only once subscriptions have started for a farm that is
-    billed (never the demo or the platform)."""
+    billed (never the demo or the platform) and whose trial has started (not NOT_STARTED)."""
     from app.services import subscription_service
-    from app.services.subscription_status import Status
+    from app.services.subscription_access_policy import may_pay
 
     if not _single_farm_owner_or_admin(user, session_jti):
         return False
     state = subscription_service.state_for(getattr(user, 'tenant', None))
-    return state is not None and state.status != Status.EXEMPT
+    return state is not None and may_pay(state.status)
 
 
 SUBSCRIPTION_PAY = _action(
@@ -207,8 +231,8 @@ SUBSCRIPTION_PAY = _action(
     roles=frozenset({Role.FARMER, Role.FARM_ADMIN, Role.ADMIN}), inherit=False, condition=_billed_farm_admin,
     # Paying is what ends READ_ONLY, so the read-only rules never remove it.
     writes=False,
-    condition_text='a FARMER only on a single-farm workspace; only once subscriptions have started, never '
-                   'in the demo or for the platform admin')
+    condition_text='a FARMER only on a single-farm workspace; only once subscriptions have started and the '
+                   "farm's trial has started (not NOT_STARTED), never in the demo or for the platform admin")
 STAFF_PASSWORD_RESET = _action(
     name='staff.password_reset', description='Issue a one-time password reset link for a lower-ranked user.',
     inherit=False, condition=_member_admin_rank,
@@ -253,6 +277,12 @@ def require_assignable_role(value, assignable, field_name: str = 'role') -> str:
         raise ApiError(ErrorCode.MEMBER_ROLE_NOT_ASSIGNABLE, f'{field_name} must be one of: {", ".join(allowed)}.',
                        400, details={'assignable_roles': allowed}, fields={field_name: 'not_assignable'})
     return role
+
+
+def waives_path_page_gate(view) -> bool:
+    """Whether a view's action (set by ``@requires``) replaces the page of the route's path."""
+    name = getattr(view, 'required_action', None)
+    return name in _REGISTRY and not _REGISTRY[name].path_page_gate
 
 
 def actions() -> List[Action]:

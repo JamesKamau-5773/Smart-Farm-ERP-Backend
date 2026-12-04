@@ -20,9 +20,9 @@
 
 ## 1. Conventions
 
-### 1.1 Session, cookies, CSRF (unchanged)
+### 1.1 Session, cookies, CSRF
 - On success, an auth endpoint sets the access-token cookie (HttpOnly) and the `csrf_access_token` cookie. It also returns `access_token` in the JSON body. This matches `/login` today.
-- Every state-changing request made with cookie auth must send the header `X-CSRF-TOKEN: <value of csrf_access_token cookie>`. This is enforced in production, same as today.
+- When a request supplies a bearer token, the API authenticates with that token. Otherwise, it authenticates with the access-token cookie; every state-changing cookie-authenticated request must send `X-CSRF-TOKEN: <value of csrf_access_token cookie>`. This is enforced in production.
 - Send all requests with `credentials: "include"`.
 - **There are no refresh tokens.** The access token lasts 2 hours. A password reset or admin reset **ends every existing session** for that user immediately. After that, any request with an old token gets `401` with `{"msg": "Token has been revoked"}`, which is Flask-JWT-Extended's existing response for revoked tokens. Treat it like an expired session.
 

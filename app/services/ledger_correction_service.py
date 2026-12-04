@@ -171,12 +171,14 @@ class LedgerCorrectionService:
                 timestamp=original.timestamp,
             )
             db.session.flush()
+            customer.account_balance = Decimal(customer.account_balance or 0) - replacement.amount
             ReceiptService.issue(
                 replacement,
                 issued_by=corrected_by or original.recorded_by,
                 farm_id=original.farm_id,
+                balance_after=customer.account_balance,
+                note=original.description,
             )
-            customer.account_balance = Decimal(customer.account_balance or 0) - replacement.amount
             db.session.commit()
             return replacement
         except Exception:

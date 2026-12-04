@@ -53,6 +53,14 @@ ACTIONS = {
     # Named in Phase 1d (BR-037), recorded while the routes still used role_required.
     'inventory.item.data_fix': ('inventory', 'inventory', [('post', '/api/inventory/items/999/data-fixes', {'json': {}})]),
     'inventory.movement.record': ('inventory', 'inventory', [('post', '/api/inventory/movements', {'json': {}})]),
+    # Its own gate (not the breeding page of its path); an explicit breeding grant also opens it.
+    'breeding.heats_due.view': (None, 'breeding', [('get', '/api/v1/breeding/heats-due', {})]),
+    'breeding.heat_observation.create': (None, 'breeding', [('post', '/api/v1/breeding/heat-observations', {'json': {}})]),
+    # Named with the receipt template (finance.receipt.view), recorded while the routes still used
+    # role_required(FARMER, FARM_HAND). The preview route, new then, is checked against the GET
+    # route in tests/test_receipt_preview.py.
+    'finance.receipt.view': ('finance', 'finance', [('get', '/api/finance/receipts/999', {}),
+                                                    ('get', '/api/finance/receipts/999/pdf', {})]),
 }
 
 # Agreed in Phase 1b: unit helpers are gated by the feeding page (and saving by the feed page)
@@ -62,7 +70,13 @@ ACTIONS = {
 CHANGED = {'units.list', 'units.save', 'milk.release'}
 MILK_RELEASE_SUBJECTS = {Role.FARMER, 'FARMER@cooperative', Role.FARM_ADMIN, Role.ADMIN, Role.VET}
 # Added in Phase 1c (not in the recorded fixture): who may change the farm's settings.
-NEW = {'farm.settings.update': {Role.FARMER, Role.FARM_ADMIN, Role.ADMIN}}
+HEAT_ALERT_ROLES = {Role.FARMER, 'FARMER@cooperative', Role.ADMIN, Role.FARM_ADMIN, Role.FARM_MANAGER,
+                    Role.FARM_SUPERVISOR, Role.FARM_HAND, Role.VET}
+NEW = {'farm.settings.update': {Role.FARMER, Role.FARM_ADMIN, Role.ADMIN},
+       # Added with heat alerts for farm hands: every farm role with default pages but CUSTOMER.
+       'breeding.heats_due.view': HEAT_ALERT_ROLES,
+       # Added so farm hands can record heats (a cow still in the herd only, without the breeding page).
+       'breeding.heat_observation.create': HEAT_ALERT_ROLES}
 # Agreed in Phase 1d: the member dashboard (a frontend page of links, no route) opens to every
 # farm member with pages. Before, the frontend showed it to FARMER only.
 MEMBER_DASHBOARD_BEFORE = {Role.FARMER, 'FARMER@cooperative'}

@@ -65,13 +65,29 @@ def farm_day_last_second(day: date) -> datetime:
     return farm_day_bounds(day)[1] - timedelta(seconds=1)
 
 
-def to_farm_date(value: datetime | None) -> date | None:
-    """The farm-local calendar date of a stored (UTC) timestamp."""
+def to_farm_time(value: datetime | None) -> datetime | None:
+    """A stored timestamp (naive means UTC) on the farm's wall clock, for display.
+
+    Never ``value.strftime`` a stored timestamp directly: the database session's time zone
+    decides its offset (UTC on Neon), not the farm's.
+    """
     if value is None:
         return None
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(farm_timezone()).date()
+    return value.astimezone(farm_timezone())
+
+
+def to_farm_date(value: datetime | None) -> date | None:
+    """The farm-local calendar date of a stored (UTC) timestamp."""
+    local = to_farm_time(value)
+    return local.date() if local is not None else None
+
+
+def from_farm_wall_clock(value: datetime) -> datetime:
+    """A naive time on the farm's wall clock (e.g. M-Pesa's TransactionDate, Nairobi time) as an
+    aware UTC instant, for storing."""
+    return value.replace(tzinfo=farm_timezone()).astimezone(timezone.utc)
 
 
 def farm_timestamp_for(local_date: date, now: datetime | None = None) -> datetime:

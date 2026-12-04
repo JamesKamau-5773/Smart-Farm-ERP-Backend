@@ -7,6 +7,7 @@ from app.models.supply import MilkDispositionType
 from app.repositories.cow_repo import CowRepository
 from app.repositories.milk_disposition_repo import MilkDispositionRepository
 from app.utils.clock import farm_today
+from app.utils.pagination import MAX_PER_PAGE
 
 
 class MilkDispositionValidationError(ValueError):
@@ -79,19 +80,28 @@ class MilkDispositionService:
         return MilkDispositionService.serialize(disposition)
 
     @staticmethod
-    def list_dispositions(*, tenant_id, disposition_date=None, calf_id=None):
-        parsed_date = MilkDispositionService._parse_date(disposition_date) if disposition_date else None
-        if calf_id is not None:
-            try:
-                calf_id = int(calf_id)
-            except (TypeError, ValueError):
-                raise MilkDispositionValidationError('calf_id must be an integer.')
-        rows = MilkDispositionRepository.list_for_tenant(
-            tenant_id=tenant_id,
-            disposition_date=parsed_date,
-            calf_id=calf_id,
-        )
-        return [MilkDispositionService.serialize(row) for row in rows]
+    def list_dispositions(*, tenant_id, disposition_date=None, date_from=None, date_to=None, calf_id=None,
+                          limit=None):
+        """``{items, count, total_liters}``: the newest ``limit`` feedings (all without one) matching
+        the filters; ``count`` and ``total_liters`` cover every match (BR-027, BR-049)."""
+        filters = {
+            'tenant_id': tenant_id,
+            'disposition_date': MilkDispositionService._parse_date(disposition_date) if disposition_date else None,
+            'date_from': MilkDispositionService._parse_range_date(date_from, 'date_from'),
+            'date_to': MilkDispositionService._parse_range_date(date_to, 'date_to'),
+            'calf_id': MilkDispositionService._parse_whole(calf_id, 'calf_id', 'calf_id must be an integer.'),
+        }
+        if filters['date_from'] and filters['date_to'] and filters['date_from'] > filters['date_to']:
+            raise MilkDispositionValidationError('date_from must be on or before date_to.')
+        limit = MilkDispositionService._parse_whole(
+            limit, 'limit', f'limit must be a whole number from 1 to {MAX_PER_PAGE}.', low=1, high=MAX_PER_PAGE)
+        rows = MilkDispositionRepository.list_for_tenant(limit=limit, **filters)
+        count, liters = MilkDispositionRepository.totals_for_tenant(**filters)
+        return {
+            'items': [MilkDispositionService.serialize(row) for row in rows],
+            'count': count,
+            'total_liters': float(round(liters, 1)),
+        }
 
     @staticmethod
     def serialize(disposition):
@@ -112,6 +122,25 @@ class MilkDispositionService:
             'recorded_by': disposition.recorded_by,
             'created_at': disposition.created_at.isoformat(),
         }
+
+    @staticmethod
+    def _parse_range_date(raw, field):
+        try:
+            return parse_iso_date(raw)
+        except (TypeError, ValueError):
+            raise MilkDispositionValidationError(f'{field} must be in YYYY-MM-DD format.')
+
+    @staticmethod
+    def _parse_whole(raw, field, message, *, low=None, high=None):
+        if raw in (None, ''):
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise MilkDispositionValidationError(message)
+        if (low is not None and value < low) or (high is not None and value > high):
+            raise MilkDispositionValidationError(message)
+        return value
 
     @staticmethod
     def _parse_date(raw):

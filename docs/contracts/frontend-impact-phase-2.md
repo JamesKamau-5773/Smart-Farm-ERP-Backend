@@ -41,7 +41,7 @@ The farm (tenant) is billed, so every member of a farm sees the same object.
 |---|---|
 | `status` | `TRIAL`, `ACTIVE`, `GRACE`, `READ_ONLY`, `NOT_STARTED` (Phase 2b, below) (or `EXEMPT`). Computed live on each request: no refresh job, and it changes at farm midnight (Africa/Nairobi). |
 | `tier` | `SMALL` (1–10 active cows), `MEDIUM` (11–30), `LARGE` (31+). It only sets the price; every tier has every feature, and there are no plan limits. |
-| `active_cows` | The count the tier was set from. |
+| `active_cows` | The count the tier was set from: the farm's animals on the herd register, calves included. Sold, dead and archived animals never count (BR-046). |
 | `trial_ends_at` | The end of the trial (23:59:59 farm time on its last day, as UTC). `null` when the farm got no trial (the owner's phone already had one). |
 | `period_ends_at` | When the current covered period ends (trial, paid or free days). After it the farm is in `GRACE`. `null` only when nothing was ever covered. |
 | `grace_ends_at` | The end of the 3-day grace after `period_ends_at`. Writes still work during grace. |

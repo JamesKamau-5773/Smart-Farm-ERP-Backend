@@ -1,6 +1,9 @@
-"""Cross-origin responses let the frontend read Retry-After and X-Request-ID, and nothing else extra."""
+"""Cross-origin responses let the frontend read Retry-After, X-Request-ID and a download's
+Content-Disposition (its filename), and nothing else extra."""
 from app import limiter
+from app.models.user import Role
 from tests.base import BaseTestCase
+from tests.factories import make_customer
 
 FRONTEND = 'http://localhost:5173'
 
@@ -27,8 +30,18 @@ class ExposedHeadersTestCase(BaseTestCase):
 
     def test_every_response_exposes_the_request_id_and_not_the_rate_limit_counters(self):
         response = self.client.get('/health', headers={'Origin': FRONTEND})
-        self.assertEqual(self._exposed(response), {'retry-after', 'x-request-id'})
+        self.assertEqual(self._exposed(response), {'retry-after', 'x-request-id', 'content-disposition'})
         self.assertTrue(response.headers.get('X-Request-ID'))
+
+    def test_a_report_download_exposes_its_filename(self):
+        customer = make_customer(tenant=self.tenant, name='Mama Njeri')
+        headers = {**self.get_auth_headers(Role.FARMER), 'Origin': FRONTEND}
+        response = self.client.get('/api/reports/buyer-statement', headers=headers, query_string={
+            'buyer_id': customer.id, 'start_date': '2026-04-01', 'end_date': '2026-04-30', 'format': 'pdf'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), FRONTEND)
+        self.assertIn('attachment', response.headers.get('Content-Disposition', ''))
+        self.assertIn('content-disposition', self._exposed(response))
 
     def test_other_origins_get_no_cors_headers(self):
         response = self.client.get('/health', headers={'Origin': 'https://evil.example'})

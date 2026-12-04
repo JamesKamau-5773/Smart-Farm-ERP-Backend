@@ -24,6 +24,27 @@ from app.services.period_resolver import bucket_keys
 # The day's status is its most serious session's.
 _SEVERITY = (MilkLog.STATUS_ISOLATED, MilkLog.STATUS_FLAGGED, MilkLog.STATUS_RECORDED, MilkLog.STATUS_VERIFIED)
 _ONE_DP = Decimal('0.1')
+# The daily list's slim session entry (BR-048, ``view=slim``): what the Production Log reads. The
+# cow-day already carries the cow, bucket and day; averages, flags and people's ids aren't shown.
+SLIM_SESSION_FIELDS = ('id', 'litres', 'record_count', 'status', 'timestamp', 'milker_id', 'milker_name',
+                       'recorded_by', 'recorded_by_name', 'recorded_by_is_milker', 'recorded_via',
+                       'verified_at', 'verified_by_name')
+
+
+def day_status(statuses) -> str:
+    """A cow-day's status: its most serious session's."""
+    return next(status for status in _SEVERITY if status in statuses)
+
+
+def cow_day_status(tenant_id: int, cow_id: int, day: date) -> str | None:
+    """The status ``/production/yield/daily`` sends for this cow on this farm day (BR-047); None
+    when the day has no milking."""
+    statuses = {
+        status for (status,) in db.session.query(milk_status_sql()).filter(
+            MilkLog.tenant_id == tenant_id, MilkLog.cow_id == cow_id, milk_local_date() == day,
+        )
+    }
+    return day_status(statuses) if statuses else None
 
 
 def litres(value) -> str | None:
@@ -72,9 +93,11 @@ def session_counts(scope, filters) -> dict:
 
 
 def daily_page(scope, filters, *, page: int, per_page: int, farm_sessions: list,
-               serialize_log: Callable) -> tuple[list, object]:
+               serialize_log: Callable, slim: bool = False) -> tuple[list, object]:
     """``(rows, pagination)``: one row per (farm day, cow) with a milking the filters match, newest
-    day first, then by tag. Each row shows the whole day, whatever the session or status filter."""
+    day first, then by tag. Each row shows the whole day, whatever the session or status filter.
+    ``slim``: each session entry is ``SLIM_SESSION_FIELDS`` only, and the row leaves out
+    ``milker_names`` (BR-048); the records' own averages, which it doesn't send, aren't worked out."""
     day = milk_local_date()
     pairs = (
         apply_production_filters(db.session.query(day.label('day'), MilkLog.cow_id), scope, filters)
@@ -94,7 +117,7 @@ def daily_page(scope, filters, *, page: int, per_page: int, farm_sessions: list,
         .order_by(MilkLog.timestamp)
         .all()
     )
-    context = milk_row_context([log for log, _, _ in logs])
+    context = milk_row_context([log for log, _, _ in logs], with_averages=not slim)
     by_key: dict[tuple, list] = {}
     for log, tag, name in logs:
         by_key.setdefault((to_farm_date(log.timestamp), log.cow_id), []).append((log, tag, name))
@@ -104,29 +127,30 @@ def daily_page(scope, filters, *, page: int, per_page: int, farm_sessions: list,
     for key in keys:
         entries = by_key.get(key, [])
         if entries:
-            rows.append(_row(key, entries, context, averages.get(key), farm_sessions, serialize_log))
+            rows.append(_row(key, entries, context, averages.get(key), farm_sessions, serialize_log, slim))
     return rows, pairs
 
 
-def _row(key, entries, context, average, farm_sessions, serialize_log) -> dict:
+def _row(key, entries, context, average, farm_sessions, serialize_log, slim) -> dict:
     day, cow_id = key
     _, cow_tag, cow_name = entries[0]
     sessions = {session: None for session in farm_sessions}
     total = Decimal('0')
     statuses, milkers, any_drop = [], [], False
     for log, tag, name in entries:  # oldest first: a later duplicate of a session replaces an earlier one
-        entry = _session_entry(serialize_log(log, cow_tag=tag, cow_name=name, context=context.get(log.id)))
+        full = _session_entry(serialize_log(log, cow_tag=tag, cow_name=name, context=context.get(log.id)))
+        entry = {field: full.get(field) for field in SLIM_SESSION_FIELDS} if slim else full
         slot = MilkSession.normalize(log.session) or log.session
         # Records in this slot: 1, or more for duplicates saved before they were refused. The entry
         # shows the latest; total_litres counts them all.
         entry['record_count'] = (sessions[slot]['record_count'] + 1) if sessions.get(slot) else 1
         sessions[slot] = entry
         total += Decimal(str(log.amount_liters))
-        statuses.append(entry['status'])
-        any_drop = any_drop or entry['significant_drop']
-        if entry['milker_name'] and entry['milker_name'] not in milkers:
-            milkers.append(entry['milker_name'])
-    return {
+        statuses.append(full['status'])
+        any_drop = any_drop or full['significant_drop']
+        if full['milker_name'] and full['milker_name'] not in milkers:
+            milkers.append(full['milker_name'])
+    row = {
         'key': f'{day.isoformat()}|{cow_id}',
         'cow_id': cow_id,
         'cow_tag': cow_tag,
@@ -142,9 +166,11 @@ def _row(key, entries, context, average, farm_sessions, serialize_log) -> dict:
         'vs_avg_litres': litres(total - average) if average is not None else None,
         # The milk-drop rule's own verdict: true when it flagged any of the day's milkings.
         'significant_drop': any_drop,
-        'status': next(status for status in _SEVERITY if status in statuses),
-        'milker_names': milkers,
+        'status': day_status(statuses),
     }
+    if not slim:
+        row['milker_names'] = milkers
+    return row
 
 
 def _session_entry(row: dict) -> dict:

@@ -425,6 +425,221 @@ have (no grant is written, moved or backfilled).
 4. [once] Tell the frontend about the Phase 2b section of
    [contracts/frontend-impact-phase-2.md](contracts/frontend-impact-phase-2.md).
 
+## Report exports — buyer statements and farm performance
+
+No migration and no new environment variable.
+
+1. [once] Install the new requirements on deploy (`pip install -r requirements.txt`): `openpyxl`
+   (Excel) and `python-docx` (Word), with their dependencies `et_xmlfile` and `lxml`. PDF uses the
+   WeasyPrint already installed.
+2. [once] Staff see these reports only with both the reports page and the finance page (action
+   `reports.financial`); farm owners and admins always do. A manager or supervisor who needs them
+   must be granted the finance page by the owner.
+3. [once] Tell the frontend about `GET /api/reports/buyer-statement` and
+   `GET /api/reports/farm-performance` (backend-endpoint-map.md, Finance). Labels are English
+   only: the backend has no stored user language yet.
+
+## Receipt template — one customer copy (preview and PDF)
+
+Three migrations, after Phase 4's `z8e9f0a1b2c3`: `rc01a2b3c4d5` (new nullable `farms.receipt_phone`),
+`rc02b3c4d5e6` (new table `receipt_documents` and its append-only trigger),
+`rc03c4d5e6f7` (removes the restyle exception from `prevent_receipt_mutation`, where that trigger
+exists). No existing row changes. No new environment variable.
+
+1. [once] `flask --app run:app db upgrade` before the new code serves traffic.
+2. [once] **Re-render policy for existing receipts: none.** No stored receipt PDF is re-rendered or
+   replaced, and no fingerprint changes. Receipts issued under template 3 keep their original;
+   the first time one is downloaded or shared, a template-4 copy (in the language asked for) is
+   made and stored in `receipt_documents` beside it. Voiding stores the voided copy at once; that
+   copy is what the PDF route serves from then on. `scripts/upgrade_receipt_pdfs.py` is gone, and
+   the database now refuses any rewrite of an original, even with
+   `app.allow_receipt_document_restyle` set.
+3. [once] Rendering uses WeasyPrint and the DejaVu Sans font, as template 3 did; nothing new to
+   install. Each stored copy is about 11 KB; at most one per receipt, status and language.
+4. [once] Tell the frontend: `docs/contracts/frontend-impact-receipt-template.md` (modal shows
+   `GET /api/finance/receipts/<id>/preview` in a sandboxed iframe; no CSP change) and
+   `docs/contracts/receipts.md` (closes BR-024: receipt statuses are exactly `ISSUED`, `VOIDED`).
+5. [each deploy, until done] Kiswahili marked `# REVIEW` in `app/services/receipt_labels.py`
+   needs a native speaker's check; customers see it.
+
+## Notifications — breeding reminders, heat alerts, email
+
+One migration: `v4a5b6c7d8e9` (new tables `notifications` and `notification_reads`; no existing
+row changes). No new environment variable.
+
+1. [once] `flask --app run:app db upgrade` before the new code serves traffic.
+2. [once] **Celery must actually run in production.** render.yaml has no Celery worker, no beat
+   and no Redis, so today nothing queued ever runs (this was already true of the old day-21
+   reminder). Before relying on reminders, heat alerts or notification emails:
+   - a Redis instance, with `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` set on the web service
+     and the worker;
+   - a background worker: `celery -A celery_worker.celery worker --loglevel=info`;
+   - exactly one beat process: `celery -A celery_worker.celery beat --loglevel=info` (or `-B` on a
+     single worker). Beat runs `send_heat_window_notifications` daily at 06:00 Africa/Nairobi
+     (`app/celery_utils.py`). Locally, docker-compose has the worker but no beat.
+3. [once] New inseminations queue `send_breeding_reminder` twice (day 21 return-to-heat, day 45
+   pregnancy check, 06:00 farm time). Reminders queued earlier under `send_pregnancy_check_reminder`
+   still run (kept as the day-21 reminder), so don't purge the queue.
+4. [once] Email: each new notification queues one `send_email_task` per recipient with an email
+   address (owner, farm admins, staff with the breeding page), through `app/services/email_sender.py`.
+   Without `RESEND_API_KEY` and `EMAIL_FROM` the task logs and drops the message; the notification
+   is unaffected either way.
+5. [once] Tell the frontend: `GET /api/v1/notifications`, `PATCH /api/v1/notifications/<id>/read`,
+   `PATCH /api/v1/notifications/read-all`, `GET /api/v1/breeding/heats-due` (backend-endpoint-map.md).
+
+## Phase 4 — automatic M-Pesa payments for subscriptions
+
+Four migrations, all add-only:
+
+* `w5b6c7d8e9f0`: a new column `tenants.farm_code` (`MS-0001`, …), backfilled for existing tenants
+  in id order, then NOT NULL and unique; a new sequence numbers new tenants.
+* `x6c7d8e9f0a1`: a unique index on the ledger PAYMENT reference (a receipt credits once).
+* `y7d8e9f0a1b2`: a new table `subscription_payment_requests`.
+* `z8e9f0a1b2c3`: a new table `subscription_unmatched_mpesa_payments`.
+
+New environment variables `SUBSCRIPTION_MPESA_*` (separate from the paused customer-payment
+`MPESA_*`). Every Safaricom call is mocked in the tests: **the first real calls are the sandbox run
+in step 4.**
+
+1. [once, read-only, before deploying] The PAYMENT-reference index fails if a reference was recorded
+   twice (the CLI has always refused that, so expect 0 rows):
+   ```sql
+   BEGIN READ ONLY;
+   SELECT reference, count(*) FROM subscription_ledger_entries
+   WHERE kind = 'PAYMENT' GROUP BY reference HAVING count(*) > 1;
+   ROLLBACK;
+   ```
+2. [once] Daraja (developer.safaricom.co.ke): an app with **M-Pesa Express (STK push)**. Sandbox
+   first, then go-live for the production shortcode. Keep the consumer key, consumer secret and
+   passkey only in Render's environment, never in the repo or a chat.
+3. [once] Set on the web service (and on the cron job, step 6):
+   * `SUBSCRIPTION_MPESA_ENVIRONMENT`: `sandbox`, then `production` after go-live.
+   * `SUBSCRIPTION_MPESA_CONSUMER_KEY`, `SUBSCRIPTION_MPESA_CONSUMER_SECRET`, `SUBSCRIPTION_MPESA_PASSKEY`.
+   * `SUBSCRIPTION_MPESA_SHORTCODE`: the paybill number; for a **Buy Goods till**, the store (head
+     office) number, and set `SUBSCRIPTION_MPESA_TILL_NUMBER` to the till. Till set: Buy Goods;
+     unset: paybill. Nothing else changes between the two.
+   * `SUBSCRIPTION_MPESA_CALLBACK_BASE_URL`: the API's public origin (`https://api.<domain>`), HTTPS.
+     The server sends `<base>/api/subscription/mpesa/callback/<token>` with every push.
+   * `SUBSCRIPTION_MPESA_CALLBACK_TOKEN`: a long random secret, e.g. the output of
+     `python -c "import secrets; print(secrets.token_urlsafe(32))"`. A callback with any other token
+     is a 404 and changes nothing. It is part of a URL, so it can appear in Render's HTTP request
+     log: treat access to that log as access to the token, and rotate it (change the variable and
+     redeploy) if it leaks. Payments in flight at a rotation are settled by the cron job.
+   * Missing any of these: paying answers `503 MPESA_NOT_CONFIGURED`; nothing else is affected.
+   * Optional: `SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS`, a comma-separated list of Safaricom's
+     callback IPs (from Safaricom; it changes, so keep it current). Empty (the default): off. The
+     check uses the client IP from `CLIENT_IP_HEADERS` (Cloudflare's headers in production); get that
+     wrong and every callback is refused (the cron job still settles payments, minutes later).
+4. [once] **Sandbox run**, with `SUBSCRIPTION_MPESA_ENVIRONMENT=sandbox` and Daraja's sandbox
+   credentials, on a staging deploy:
+   * Start a payment from the app with the sandbox test number; confirm the callback arrives and the
+     payment becomes `PAID`, and that `flask --app run:app subscription status --farm tenant_<id>`
+     shows the ledger PAYMENT and the new period end.
+   * Confirm Daraja accepts the hyphen in the farm code (`MS-0012`) as `AccountReference`. If it
+     does not, change `format_farm_code` in `app/models/tenant.py` only (and the frozen copy in
+     migration `w5b6c7d8e9f0`, kept equal by `tests/test_farm_code.py`), with a migration to rewrite
+     existing codes.
+   * Cancel one prompt on the phone: the payment becomes `FAILED` (`result_code` 1032).
+   * Start one and do not answer it: after the cron job's next run past 2 minutes it is settled by
+     the STK query (usually `FAILED`, 1037 or 1032; whatever Daraja answers, it must leave `PENDING`).
+5. [once] Deploy. Check the deploy log shows `w5b6c7d8e9f0`, `x6c7d8e9f0a1`, `y7d8e9f0a1b2` and `z8e9f0a1b2c3`, then
+   (read-only) that every tenant has a code:
+   `SELECT count(*) FROM tenants WHERE farm_code IS NULL;` (expect 0).
+   Downgrade, if needed: `flask --app run:app db downgrade v4a5b6c7d8e9` drops the two tables, the index,
+   the column and the sequence (payment requests, unmatched payments and farm codes are lost; ledger entries stay).
+6. [once] Render → New → **Cron Job** from the same repo and environment, schedule `*/5 * * * *`,
+   command `flask --app run:app subscription reconcile`. It queries every payment still `PENDING`
+   2 minutes after its start, settles it, marks it `EXPIRED` after 24 hours, and prints the number of
+   `AMOUNT_MISMATCH` payments and their farm codes, and of unmatched payments and their receipts
+   (no phones). `--dry-run` counts without
+   querying or changing anything.
+7. [once] Only after a real production payment of the smallest amount has gone through end to end
+   (then revoke it with `subscription revoke` and `refund-note`, or keep it as the farm's real
+   payment), set `SUBSCRIPTION_LAUNCH_DATE` (see Phase 2 and Phase 2b first).
+8. [once] Tell the frontend about [contracts/frontend-impact-phase-4.md](contracts/frontend-impact-phase-4.md).
+
+## Runbook: an M-Pesa subscription payment needs a person (Phase 4)
+
+* **AMOUNT_MISMATCH** (listed by the cron job's output and by `subscription status --farm`): the
+  payer paid a different amount than asked; no time was added. Check the receipt in the M-Pesa
+  portal, then either record it (`record-payment` with the receipt as `--reference`, if it covers
+  the quote) or refund it and note it (`refund-note`).
+* **EXPIRED** but the payer shows an M-Pesa receipt: the money arrived without a definite answer
+  within 24 hours. Record it with `record-payment` and the receipt.
+* **Unmatched M-Pesa payments** (listed by the cron job's output and by `subscription status`, as
+  counts and receipts, no phones): a success callback that matches no payment request, e.g. the push
+  timed out on the server but the payer paid anyway. Stored once per receipt (masked phone, amount,
+  transaction time); no time was added. Find the farm from the M-Pesa portal (the account
+  reference is its farm code), then `record-payment --reference <receipt>` (or refund it and
+  `refund-note --reference <receipt>`). A receipt recorded either way drops off the list.
+* A receipt recorded by hand before the callback arrives is not credited twice: the callback finds
+  the reference already in the ledger.
+
+## Customer payments and salary advances on the farm day
+
+No migration and no new environment variable. A customer payment or salary advance dated by the
+user now lands on that farm day (Africa/Nairobi) whatever the hour; before, one entered between
+00:00 and 03:00 Nairobi was stored on the next day. Entries already stored are not changed.
+
+1. [once, read-only, before deploying] In the Neon SQL editor, on the production branch:
+   ```sql
+   SHOW timezone;
+   ```
+   Record the result here: `____` (date checked: `____`). Neon's default is UTC. Since the
+   farm-time audit, no farm day depends on it: every day comes from `app/utils/clock.py`, and the
+   test suite runs with its database session in UTC to keep it so. Record it anyway, and don't
+   change the database or role setting: nothing needs it, and it would hide a regression.
+
+## Farm days independent of the database session's time zone (farm-time audit)
+
+No migration and no new environment variable; the production engine is unchanged.
+
+* The app's engine does not set the session's time zone in any environment. Only `TestConfig`
+  does (`-c timezone=UTC` in `SQLALCHEMY_ENGINE_OPTIONS`, `config.py`), so tests behave like Neon.
+  Production was left alone on purpose: Neon's pooled endpoint may refuse startup `options`, and
+  a `SET TIME ZONE` on connect can leak between clients through the pooler. Local development
+  servers still open sessions in the local database's default (Africa/Nairobi); the code no
+  longer depends on it.
+* API change: a ledger transaction's `date` is now the farm day (`YYYY-MM-DD`); `timestamp` is
+  unchanged. The web frontend needs no change: see
+  [contracts/frontend-impact-farm-time.md](contracts/frontend-impact-farm-time.md).
+* Records already stored are not changed. Days that were stored as UTC midnight (calving,
+  insemination and timeline events) are 03:00 Nairobi on the same date, so they read back as the
+  same farm day (`tests/test_animal_events_farm_day.py`).
+
+## Billing count: only animals on the herd register (BR-046)
+
+No migration and no new environment variable. The tier (`active_cows` in the session payload, the
+quote, the CLI status and a new M-Pesa payment request) now counts the animals on the herd register
+(`Cow.in_herd`: not archived, and neither sold nor dead), calves included. Before, an animal marked
+sold or dead but never archived still counted, so a farm could be quoted a higher tier. A price
+already frozen on a payment request or recorded in the ledger is not changed. The "Active animals
+(today)" figure of the farm performance report uses the same count.
+
+1. [read-only, just before and again just after deploying] In the Neon SQL editor, on the
+   production branch. It shows counts and tiers only (no names or phones); tiers as in
+   `app/services/subscription_prices.py` (SMALL 1–10, MEDIUM 11–30, LARGE 31+):
+   ```sql
+   WITH counts AS (
+     SELECT t.id AS tenant_id,
+            count(c.id) FILTER (WHERE c.is_active) AS before_count,
+            count(c.id) FILTER (WHERE c.is_active AND (c.status IS NULL OR c.status NOT IN ('Sold', 'Died'))) AS after_count
+     FROM tenants t LEFT JOIN cows c ON c.tenant_id = t.id
+     WHERE NOT t.is_demo AND NOT t.is_platform
+     GROUP BY t.id),
+   tiers AS (
+     SELECT tenant_id, before_count, after_count,
+            CASE WHEN before_count <= 10 THEN 'SMALL' WHEN before_count <= 30 THEN 'MEDIUM' ELSE 'LARGE' END AS before_tier,
+            CASE WHEN after_count <= 10 THEN 'SMALL' WHEN after_count <= 30 THEN 'MEDIUM' ELSE 'LARGE' END AS after_tier
+     FROM counts)
+   SELECT tenant_id, before_count, after_count, before_tier, after_tier
+   FROM tiers WHERE before_tier <> after_tier ORDER BY tenant_id;
+   ```
+   Record the number of farms whose tier changes here: `____` (date checked: `____`). Only lower
+   tiers are expected (`after_count` is never above `before_count`). After deploying, check one of
+   them: the CLI `flask subscription status --farm tenant_<id>` shows `active_cows` equal to
+   `after_count`.
+
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
 Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks

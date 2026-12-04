@@ -1,7 +1,7 @@
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, date, timezone
+from datetime import date
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import update
@@ -15,6 +15,7 @@ from app.models.supply import MilkSession
 from app.services.receipt_service import ReceiptService
 from app.services.finance_service import FinanceService
 from app import db
+from app.utils.clock import utc_now
 
 class FinanceTestCase(BaseTestCase):
 
@@ -33,7 +34,7 @@ class FinanceTestCase(BaseTestCase):
         )
 
     def test_daily_summary_separates_feed_cost_from_payroll(self):
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         db.session.add_all([
             Transaction(
                 tenant_id=self.tenant.id,
@@ -203,7 +204,7 @@ class FinanceTestCase(BaseTestCase):
             category=TransactionCategory.MILK_SALE,
             amount=9000,
             recorded_by=self.farmer.id,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=utc_now(),
         ))
         customer = Customer(
             tenant_id=self.tenant.id,
@@ -247,7 +248,7 @@ class FinanceTestCase(BaseTestCase):
                     amount=600,
                     recorded_by=self.farmer.id,
                     status=TransactionStatus.POSTED.value,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=utc_now(),
                 ),
                 Transaction(
                     tenant_id=self.tenant.id,
@@ -257,7 +258,7 @@ class FinanceTestCase(BaseTestCase):
                     amount=100,
                     recorded_by=self.farmer.id,
                     status=TransactionStatus.POSTED.value,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=utc_now(),
                 ),
                 Transaction(
                     tenant_id=self.tenant.id,
@@ -268,7 +269,7 @@ class FinanceTestCase(BaseTestCase):
                     customer_id=customer.id,
                     recorded_by=self.farmer.id,
                     status=TransactionStatus.POSTED.value,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=utc_now(),
                 ),
             ])
             db.session.commit()
@@ -938,43 +939,6 @@ class FinanceTestCase(BaseTestCase):
             db.session.commit()
         db.session.rollback()
 
-    def test_receipt_pdf_restyle_is_audited(self):
-        self._login('farmer', 'password')
-        customer = Customer(
-            tenant_id=self.tenant.id,
-            name='Restyle Customer',
-            phone_number='254700000088',
-            account_balance=500,
-        )
-        db.session.add(customer)
-        db.session.commit()
-        with self.client:
-            payment_response = self.client.post(f'/api/finance/customers/{customer.id}/payments', json={
-                'amount': 250,
-                'reference_code': 'RESTYLE-RECEIPT-1',
-            })
-        receipt = db.session.get(Transaction, payment_response.get_json()['transaction']['id']).receipt
-        original_hash = receipt.document_sha256
-        db.session.expire(receipt, ['template_version'])
-        db.session.execute(
-            update(type(receipt))
-            .where(type(receipt).id == receipt.id)
-            .values(template_version='1')
-        )
-        db.session.commit()
-
-        upgraded_count = ReceiptService.rerender_documents_to_current_template(
-            tenant_id=self.tenant.id,
-            performed_by=self.farmer.id,
-        )
-        db.session.commit()
-
-        db.session.refresh(receipt)
-        self.assertEqual(upgraded_count, 1)
-        self.assertEqual(receipt.template_version, ReceiptService.TEMPLATE_VERSION)
-        self.assertNotEqual(receipt.document_sha256, original_hash)
-        self.assertTrue(ReceiptAuditLog.query.filter_by(receipt_id=receipt.id, action='DOCUMENT_RESTYLED').first())
-
     def test_draft_revenue_cannot_issue_receipt(self):
         transaction = Transaction(
             tenant_id=self.tenant.id,
@@ -1007,7 +971,7 @@ class FinanceTestCase(BaseTestCase):
                 amount=100 + index,
                 counterparty_name=f'Concurrent customer {index}',
                 status=TransactionStatus.POSTED.value,
-                posted_at=datetime.now(timezone.utc),
+                posted_at=utc_now(),
                 posted_by=self.farmer.id,
                 recorded_by=self.farmer.id,
             )
@@ -1040,4 +1004,4 @@ class FinanceTestCase(BaseTestCase):
         self.assertEqual(Receipt.query.filter(Receipt.transaction_id.in_(set(transaction_ids))).count(), 4)
         receipt_numbers = {number for _, number in results}
         self.assertEqual(len(receipt_numbers), 4)
-        self.assertTrue(all(number.startswith(f'RCPT-{datetime.now(timezone.utc).year}-') for number in receipt_numbers))
+        self.assertTrue(all(number.startswith(f'RCPT-{utc_now().year}-') for number in receipt_numbers))

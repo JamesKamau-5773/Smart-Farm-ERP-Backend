@@ -3,6 +3,7 @@ from app.models.audit import AuditLog
 from app.models.user import Role, User
 from app.services.totp_service import TotpService
 from tests.base import BaseTestCase
+from tests.factories import bearer
 
 COOPERATIVE = {
     'name': 'Audit Cooperative', 'region': 'Central', 'registration_number': 'REG-AUDIT-1',
@@ -25,16 +26,21 @@ class PlatformAuditTestCase(BaseTestCase):
         environ = {'REMOTE_ADDR': IP}
         login = self.client.post('/api/auth/login', json={'username': 'platform_admin', 'password': 'password'},
                                  environ_base=environ)
-        pending = {'Authorization': f"Bearer {login.get_json()['access_token']}"}
+        pending = bearer(login.get_json()['access_token'])
         secret = self.client.post('/api/auth/mfa/enrollment', headers=pending, environ_base=environ).get_json()['secret']
         self.client.post('/api/auth/mfa/enrollment/confirm', json={'code': '000000'}, headers=pending, environ_base=environ)
         confirmed = self.client.post(
             '/api/auth/mfa/enrollment/confirm', json={'code': TotpService.code_at(secret, TotpService.current_step())},
             headers=pending, environ_base=environ,
         ).get_json()
-        verified = {'Authorization': f"Bearer {confirmed['access_token']}"}
-        self.client.post('/api/auth/mfa/verify', json={'recovery_code': confirmed['recovery_codes'][0]},
-                         headers=verified, environ_base=environ)
+        enrolled = bearer(confirmed['access_token'])
+        verify = self.client.post('/api/auth/mfa/verify', json={'recovery_code': confirmed['recovery_codes'][0]},
+                                  headers=enrolled, environ_base=environ)
+        self.assertEqual(verify.status_code, 200)
+        verified = bearer(verify.get_json()['access_token'])
+        # Verify revokes the token it was called with. A bearer header wins over the session cookie
+        # (JWT_TOKEN_LOCATION), so the cookie's valid token does not stand in for it.
+        self.assertEqual(self.client.get('/api/auth/me', headers=enrolled).status_code, 401)
         created = self.client.post('/api/tenant/cooperatives', json=COOPERATIVE, headers=verified, environ_base=environ)
         self.assertEqual(created.status_code, 201)
 

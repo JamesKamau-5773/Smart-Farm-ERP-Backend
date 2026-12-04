@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
+from decimal import Decimal
 
-from flask import render_template
 from sqlalchemy import text
 
 from app import db
@@ -11,7 +11,6 @@ from app.models.farm import Farm
 from app.models.finance import (
     Buyer,
     Receipt,
-    ReceiptAuditLog,
     ReceiptStatus,
     Transaction,
     TransactionStatus,
@@ -19,30 +18,24 @@ from app.models.finance import (
 )
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.utils.brand_assets import logo_data_uri
-from app.utils.clock import farm_timezone, utc_now
+from app.services import receipt_audit, receipt_document_store, receipt_renderer
+from app.services.receipt_view import farm_time
+from app.utils.clock import utc_now
 from app.utils.user_display import name_for_user
-from weasyprint import HTML
+
+
+# ``issue(note=...)`` default: the note is the transaction's own description.
+_TRANSACTION_DESCRIPTION = object()
 
 
 def _local_display(value) -> str | None:
     """A timestamp in the farm's time zone, as people read it: "22 Oct 2026, 5:58 PM"."""
-    if not value:
-        return None
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value)
-        except ValueError:
-            return value
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    local = value.astimezone(farm_timezone())
-    return local.strftime('%d %b %Y, %I:%M %p').replace(', 0', ', ')
+    local = farm_time(value)
+    return local.strftime('%d %b %Y, %I:%M %p').replace(', 0', ', ') if local else None
 
 
 class ReceiptService:
-    # 3: the layout of the app's receipt preview, with the brand logo and farm-local times.
-    TEMPLATE_VERSION = '3'
+    TEMPLATE_VERSION = receipt_renderer.TEMPLATE_VERSION
     CURRENCY = 'KES'
 
     @staticmethod
@@ -83,20 +76,11 @@ class ReceiptService:
 
     @staticmethod
     def _audit(receipt: Receipt, action: str, performed_by: int | None, ip_address: str | None, details=None):
-        db.session.add(ReceiptAuditLog(
-            tenant_id=receipt.tenant_id,
-            receipt_id=receipt.id,
-            action=action,
-            performed_by=performed_by,
-            ip_address=ip_address,
-            details=details,
-        ))
+        receipt_audit.record(receipt, action, performed_by, ip_address, details)
 
-    @classmethod
-    def _render_document(cls, receipt: Receipt) -> bytes:
-        return HTML(
-            string=render_template('pdf/receipt.html', receipt=cls.serialize(receipt), logo_src=logo_data_uri())
-        ).write_pdf()
+    @staticmethod
+    def _render_document(receipt: Receipt) -> bytes:
+        return receipt_renderer.pdf(receipt, receipt_renderer.ISSUE_LANGUAGE)
 
     @classmethod
     def issue(
@@ -107,11 +91,22 @@ class ReceiptService:
         ip_address: str | None = None,
         issued_at: datetime | None = None,
         render_document: bool = True,
+        balance_after: Decimal | None = None,
+        note: str | None | object = _TRANSACTION_DESCRIPTION,
     ) -> Receipt:
         """Issue the receipt for a posted payment or revenue. ``issued_at`` defaults to now; the demo
         seed passes the payment's own time so its receipts read as issued when the money came in.
         ``render_document=False`` leaves the PDF to be made on first download (the demo, which
-        can't download, skips rendering dozens of PDFs each morning)."""
+        can't download, skips rendering dozens of PDFs each morning).
+
+        ``balance_after`` is what the payer still owes once this payment is applied (negative: credit
+        on account). Only the paths that change that balance know it, so they pass it after applying
+        the payment, in the same database transaction; it is frozen in the snapshot and never
+        recomputed. Without it the receipt shows no balance.
+
+        ``note`` is the description the farmer typed, the only one the customer copy shows. Paths that
+        write a description of their own when none was typed ("Payment from ...") pass what was typed
+        (``None`` for nothing); the rest leave it as the transaction's description."""
         if transaction.id is None:
             db.session.flush()
 
@@ -138,7 +133,7 @@ class ReceiptService:
                 'registration_number': tenant.registration_number,
                 'region': tenant.region,
             },
-            'farm': {'id': farm.id, 'name': farm.name},
+            'farm': {'id': farm.id, 'name': farm.name, 'receipt_phone': farm.receipt_phone},
             'transaction_date': locked_transaction.timestamp.isoformat() if locked_transaction.timestamp else None,
             'transaction_type': cls._enum_value(locked_transaction.transaction_type),
             'transaction_status': locked_transaction.status,
@@ -151,7 +146,9 @@ class ReceiptService:
             'payment_method': locked_transaction.payment_method,
             'payment_reference': locked_transaction.reference_code,
             'description': locked_transaction.description,
+            'note': (locked_transaction.description if note is _TRANSACTION_DESCRIPTION else note) or None,
             'issuer': {'id': issuer.id, 'name': name_for_user(issuer)} if issuer else None,
+            'balance_after': float(round(Decimal(balance_after), 2)) if balance_after is not None else None,
         }
         receipt = Receipt(
             tenant_id=tenant.id,
@@ -174,41 +171,6 @@ class ReceiptService:
         db.session.flush()
         cls._audit(receipt, 'ISSUED', issued_by, ip_address, {'document_sha256': receipt.document_sha256})
         return receipt
-
-    @classmethod
-    def rerender_documents_to_current_template(
-        cls,
-        *,
-        tenant_id: int | None = None,
-        performed_by: int | None = None,
-    ) -> int:
-        """Upgrade stored PDF presentation while preserving receipt identity and audit history."""
-        query = Receipt.query.filter(Receipt.template_version != cls.TEMPLATE_VERSION)
-        if tenant_id is not None:
-            query = query.filter(Receipt.tenant_id == tenant_id)
-        receipts = query.with_for_update().all()
-
-        for receipt in receipts:
-            previous_template_version = receipt.template_version
-            previous_hash = receipt.document_sha256
-            receipt.template_version = cls.TEMPLATE_VERSION
-            document = cls._render_document(receipt)
-            document_hash = hashlib.sha256(document).hexdigest()
-            receipt.document_content = document
-            receipt.document_sha256 = document_hash
-            cls._audit(receipt, 'DOCUMENT_RESTYLED', performed_by, None, {
-                'from_template_version': previous_template_version,
-                'to_template_version': cls.TEMPLATE_VERSION,
-                'previous_document_sha256': previous_hash,
-                'document_sha256': document_hash,
-            })
-        db.session.info['allow_receipt_document_restyle'] = True
-        try:
-            db.session.execute(text("SET LOCAL app.allow_receipt_document_restyle = 'on'"))
-            db.session.flush()
-        finally:
-            db.session.info.pop('allow_receipt_document_restyle', None)
-        return len(receipts)
 
     @staticmethod
     def get_for_tenant(receipt_id: int, tenant_id: int) -> Receipt | None:
@@ -233,12 +195,16 @@ class ReceiptService:
         receipt.voided_at = utc_now()
         receipt.voided_by = voided_by
         receipt.void_reason = reason[:255]
-        cls._audit(receipt, 'VOIDED', voided_by, ip_address, {'reason': receipt.void_reason})
+        # The voided copy is stored now and served from here on; the original stays as issued.
+        voided_copy = receipt_document_store.copy_for(receipt, receipt_renderer.ISSUE_LANGUAGE, voided_by)
+        cls._audit(receipt, 'VOIDED', voided_by, ip_address, {
+            'reason': receipt.void_reason, 'voided_document_sha256': voided_copy.sha256})
         return receipt
 
     @classmethod
-    def record_access(cls, receipt: Receipt, action: str, performed_by: int | None, ip_address: str | None):
-        cls._audit(receipt, action, performed_by, ip_address)
+    def record_access(cls, receipt: Receipt, action: str, performed_by: int | None, ip_address: str | None,
+                      details: dict | None = None):
+        cls._audit(receipt, action, performed_by, ip_address, details)
 
     @staticmethod
     def serialize(receipt: Receipt) -> dict:
@@ -254,6 +220,7 @@ class ReceiptService:
             'currency': receipt.currency,
             'template_version': receipt.template_version,
             'document_sha256': receipt.document_sha256,
+            'documents': receipt_document_store.fingerprints(receipt),
             'voided_at': receipt.voided_at.isoformat() if receipt.voided_at else None,
             'voided_by': receipt.voided_by,
             'void_reason': receipt.void_reason,

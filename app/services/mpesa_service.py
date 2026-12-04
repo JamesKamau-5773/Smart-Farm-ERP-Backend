@@ -1,12 +1,9 @@
 import logging
-import os
 import requests
-import base64
 from flask import current_app, jsonify
-from requests.auth import HTTPBasicAuth
 from app.repositories.customer_repo import CustomerRepository
+from app.services import daraja_client
 from app.services.payment_service import PaymentService
-from app.utils.clock import farm_now
 from app.utils.api_errors import ErrorCode, error_response
 
 log = logging.getLogger(__name__)
@@ -34,26 +31,23 @@ class MpesaService:
 
     @staticmethod
     def get_base_url():
-        env = current_app.config.get('MPESA_ENVIRONMENT')
-        if env == 'production':
-            return "https://api.safaricom.co.ke"
-        return "https://sandbox.safaricom.co.ke"
+        return daraja_client.base_url(current_app.config.get('MPESA_ENVIRONMENT'))
+
+    @staticmethod
+    def _credentials():
+        config = current_app.config
+        return daraja_client.DarajaCredentials(
+            consumer_key=config.get('MPESA_CONSUMER_KEY'), consumer_secret=config.get('MPESA_CONSUMER_SECRET'),
+            shortcode=str(config.get('MPESA_BUSINESS_SHORTCODE')), passkey=str(config.get('MPESA_PASSKEY')),
+            environment=config.get('MPESA_ENVIRONMENT'),
+        )
 
     @staticmethod
     def generate_access_token():
         """Authenticates with Daraja to get the short-lived OAuth token."""
-        consumer_key = current_app.config.get('MPESA_CONSUMER_KEY')
-        consumer_secret = current_app.config.get('MPESA_CONSUMER_SECRET')
-        api_url = f"{MpesaService.get_base_url()}/oauth/v1/generate?grant_type=client_credentials"
-
         try:
-            if not consumer_key or not consumer_secret:
-                raise ValueError("M-Pesa consumer key/secret not configured")
-            response = requests.get(api_url, auth=HTTPBasicAuth(
-                consumer_key, consumer_secret))
-            response.raise_for_status()
-            return response.json().get('access_token')
-        except (requests.exceptions.RequestException, ValueError):
+            return daraja_client.access_token(MpesaService._credentials())
+        except daraja_client.DarajaError:
             # In production, log this error securely
             raise Exception(
                 "Failed to authenticate with Safaricom Daraja API.")
@@ -84,12 +78,8 @@ class MpesaService:
 
         shortcode = str(current_app.config.get('MPESA_BUSINESS_SHORTCODE'))
         passkey = str(current_app.config.get('MPESA_PASSKEY'))
-        timestamp = farm_now().strftime('%Y%m%d%H%M%S')
-
-        # Safaricom requires the password to be Base64(Shortcode + Passkey + Timestamp)
-        data_to_encode = shortcode + passkey + timestamp
-        encoded_password = base64.b64encode(
-            data_to_encode.encode('utf-8')).decode('utf-8')
+        timestamp = daraja_client.timestamp()
+        encoded_password = daraja_client.stk_password(shortcode, passkey, timestamp)
 
         headers = {
             "Authorization": f"Bearer {access_token}",

@@ -109,9 +109,10 @@ class PaymentService:
             timestamp=timestamp,
         )
         db.session.flush()
-        ReceiptService.issue(transaction, issued_by=recorded_by)
-        customer.account_balance = Decimal(customer.account_balance or 0) - transaction.amount
         try:
+            customer.account_balance = Decimal(customer.account_balance or 0) - transaction.amount
+            ReceiptService.issue(transaction, issued_by=recorded_by, balance_after=customer.account_balance,
+                                 note=description)
             db.session.commit()
         except Exception:
             db.session.rollback()

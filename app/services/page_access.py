@@ -176,12 +176,20 @@ def page_key_for_path(path: str):
     return None
 
 
+def _route_has_own_gate() -> bool:
+    """A route whose action replaces its path's page (access_policy ``path_page_gate=False``)."""
+    from flask import current_app
+    from app.services.access_policy import waives_path_page_gate
+
+    return waives_path_page_gate(current_app.view_functions.get(request.endpoint))
+
+
 def enforce_page_access():
     if request.method == 'OPTIONS' or not request.path.startswith('/api/'):
         return None
     actor_id = getattr(g, 'actor_id', None)
     page_key = page_key_for_path(request.path)
-    if actor_id is None or page_key is None:
+    if actor_id is None or page_key is None or _route_has_own_gate():
         return None
     from app import db
     from app.models.user import User

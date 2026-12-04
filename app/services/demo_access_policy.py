@@ -67,8 +67,9 @@ UNAVAILABLE = DemoDenial(
 
 
 def denial_for(*, method: str, endpoint: Optional[str], path: str,
-               google_intent: Optional[str] = None) -> Optional[DemoDenial]:
-    """Why a demo session may not make this request, or None if it may."""
+               google_intent: Optional[str] = None, export_format: Optional[str] = None) -> Optional[DemoDenial]:
+    """Why a demo session may not make this request, or None if it may. ``export_format`` is the
+    ``format`` query argument: a report asked for as a file (anything but JSON) is a download."""
     method = (method or '').upper()
     endpoint = endpoint or ''
     path = path or ''
@@ -81,6 +82,8 @@ def denial_for(*, method: str, endpoint: Optional[str], path: str,
     if method == 'OPTIONS':
         return None
     if _UNAVAILABLE_PATHS.search(path):
+        return UNAVAILABLE
+    if export_format and export_format.strip().lower() != 'json':
         return UNAVAILABLE
     if endpoint.startswith('auth_google.') and google_intent == _GOOGLE_LINK_INTENT:
         return UNAVAILABLE

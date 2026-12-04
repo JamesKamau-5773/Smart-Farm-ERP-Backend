@@ -1,6 +1,22 @@
 from app import db
 from app.utils.clock import utc_now
 
+# The farm's short code (``MS-0012``): the M-Pesa account reference for its subscription and what
+# support asks for on the phone. Numbered by a database sequence (safe under concurrent sign-ups)
+# when the tenant is inserted, so every way a tenant is created gets one.
+FARM_CODE_SEQUENCE = db.Sequence('tenant_farm_code_seq', metadata=db.metadata)
+FARM_CODE_PREFIX = 'MS-'
+
+
+def format_farm_code(number: int) -> str:
+    """The one place the format is set: at least four digits (MS-0012, MS-12345)."""
+    return f'{FARM_CODE_PREFIX}{int(number):04d}'
+
+
+def _next_farm_code(context) -> str:
+    return format_farm_code(context.connection.execute(FARM_CODE_SEQUENCE.next_value()).scalar())
+
+
 class Tenant(db.Model):
     __tablename__ = 'tenants'
 
@@ -17,6 +33,7 @@ class Tenant(db.Model):
     # The platform workspace: home of the single SUPER_ADMIN, never a farm (no farms, no farm data).
     is_platform = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
+    farm_code = db.Column(db.String(12), nullable=False, default=_next_farm_code)
 
     farms = db.relationship('Farm', backref='tenant', lazy=True)
 
@@ -26,4 +43,5 @@ class Tenant(db.Model):
         # At most one platform workspace, and it is never the demo.
         db.Index('uq_tenants_single_platform', 'is_platform', unique=True, postgresql_where=db.text('is_platform')),
         db.CheckConstraint('NOT (is_platform AND is_demo)', name='ck_tenants_platform_not_demo'),
+        db.UniqueConstraint('farm_code', name='uq_tenants_farm_code'),
     )

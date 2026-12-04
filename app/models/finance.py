@@ -2,7 +2,6 @@ import enum
 from decimal import Decimal
 
 from sqlalchemy import event, inspect
-from sqlalchemy.orm import object_session
 
 from app import db
 from app.utils.clock import utc_now
@@ -387,18 +386,9 @@ def prevent_receipt_update(mapper, connection, target):
     state = inspect(target)
     mutable_on_void = {'status', 'voided_at', 'voided_by', 'void_reason'}
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
-    artifact_fields = {'document_content', 'document_sha256', 'template_version'}
-    session = object_session(target)
-    previous_template_versions = state.attrs.template_version.history.deleted
-    if (
-        session is not None
-        and session.info.get('allow_receipt_document_restyle')
-        and changed
-        and changed <= artifact_fields
-        and previous_template_versions
-        and str(target.template_version) > str(previous_template_versions[0])
-    ):
-        return
+    # The stored original is filled once (a receipt issued without its PDF) and never replaced:
+    # newer-template, other-language and voided copies go to receipt_documents.
+    artifact_fields = {'document_content', 'document_sha256'}
     if changed and changed <= artifact_fields:
         previous_document = state.attrs.document_content.history.deleted
         if previous_document and previous_document[0] is None and target.document_content and target.document_sha256:
@@ -421,6 +411,35 @@ def prevent_receipt_update(mapper, connection, target):
 @event.listens_for(Receipt, 'before_delete')
 def prevent_receipt_delete(mapper, connection, target):
     raise ValueError('Issued receipts cannot be deleted.')
+
+
+class ReceiptDocument(db.Model):
+    """A customer copy of a receipt other than its original (receipts.document_content): another
+    language, the current template for a receipt issued under an older one, or the VOIDED copy.
+    Written once, when first needed, with its SHA-256; never changed (trigger
+    receipt_documents_immutable, and the guards below)."""
+    __tablename__ = 'receipt_documents'
+
+    id = db.Column(db.Integer, primary_key=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id', ondelete='RESTRICT'), nullable=False, index=True)
+    receipt_id = db.Column(db.Integer, db.ForeignKey('receipts.id', ondelete='CASCADE'), nullable=False, index=True)
+    variant = db.Column(db.String(10), nullable=False)  # ReceiptStatus value: ISSUED or VOIDED
+    language = db.Column(db.String(5), nullable=False)
+    template_version = db.Column(db.String(20), nullable=False)
+    content = db.Column(db.LargeBinary, nullable=False)
+    sha256 = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    created_by = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    __table_args__ = (
+        db.UniqueConstraint('receipt_id', 'variant', 'language', 'template_version', name='uq_receipt_documents_copy'),
+    )
+
+
+@event.listens_for(ReceiptDocument, 'before_update')
+@event.listens_for(ReceiptDocument, 'before_delete')
+def prevent_receipt_document_mutation(mapper, connection, target):
+    raise ValueError('Receipt copies are append-only.')
 
 
 class ReceiptNumberSequence(db.Model):
@@ -459,6 +478,7 @@ __all__ = [
     'PaymentStatus',
     'Receipt',
     'ReceiptAuditLog',
+    'ReceiptDocument',
     'ReceiptNumberSequence',
     'ReceiptStatus',
     'SalesLedger',

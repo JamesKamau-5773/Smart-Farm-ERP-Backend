@@ -1,14 +1,14 @@
 """Regression tests for issues found walking the feed-planning and inventory journeys."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from app import db
 from app.models.supply import FeedRecipe, InventoryItem
-from app.utils.clock import farm_today
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 
 
@@ -185,7 +185,7 @@ class FarmDateTestCase(BaseTestCase):
     def test_farm_today_follows_the_configured_time_zone(self):
         for zone in ('Pacific/Kiritimati', 'Etc/GMT+12', 'Africa/Nairobi'):
             self.app.config['FARM_TIMEZONE'] = zone
-            self.assertEqual(farm_today(), datetime.now(timezone.utc).astimezone(ZoneInfo(zone)).date())
+            self.assertEqual(farm_today(), utc_now().astimezone(ZoneInfo(zone)).date())
 
     def test_future_feeding_dates_are_rejected(self):
         headers = self.get_auth_headers()

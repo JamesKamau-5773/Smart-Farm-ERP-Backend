@@ -121,6 +121,7 @@ def enforce_demo_read_only():
         endpoint=request.endpoint,
         path=request.path,
         google_intent=_google_oauth_intent(),
+        export_format=request.args.get('format'),
     )
     if denial is None:
         return None
@@ -180,9 +181,9 @@ def enforce_subscription_read_only():
     if actor_id is None:
         return None
 
-    from app.services.subscription_access_policy import write_refused
+    from app.services.subscription_access_policy import is_gated, write_refused
 
-    if not write_refused(request.method, request.endpoint):
+    if not is_gated(request.method, request.endpoint):
         return None
 
     from app.models.tenant import Tenant
@@ -192,7 +193,7 @@ def enforce_subscription_read_only():
     tenant_id = current_tenant_id()
     tenant = db.session.get(Tenant, tenant_id) if tenant_id is not None else None
     state = subscription_service.state_for(tenant)
-    if state is None or not state.refuses_writes:
+    if state is None or not write_refused(request.method, request.endpoint, state.status):
         return None
     if state.status == Status.NOT_STARTED:
         return error_response(

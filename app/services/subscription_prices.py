@@ -76,3 +76,16 @@ def quote_kes(tier: Tier, months: int) -> Decimal:
         raise ValueError('months must be at least 1')
     years, rest = divmod(months, 12)
     return tier.yearly_kes * years + tier.monthly_kes * rest
+
+
+# What a farm chooses when it pays: one month at the monthly price, or twelve at the yearly price.
+MONTHLY = 'MONTHLY'
+YEARLY = 'YEARLY'
+PLAN_MONTHS = {MONTHLY: 1, YEARLY: 12}
+
+
+def plan_for_months(months: Optional[int]) -> Optional[str]:
+    """The plan a payment of ``months`` months corresponds to (whole years: YEARLY)."""
+    if not months:
+        return None
+    return YEARLY if months % 12 == 0 else MONTHLY

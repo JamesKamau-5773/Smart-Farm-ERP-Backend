@@ -156,4 +156,7 @@ Every error response has this shape:
 | `SUBSCRIPTION_READ_ONLY` | 402 | The trial or paid period and its grace have ended: the farm can sign in, view and export, and change only its own profile and password (`details`: `status`, `read_only_since`). Every role, staff included. |
 | `SUBSCRIPTION_NOT_STARTED` | 403 | The farm's trial has not started: it starts when the owner verifies their phone. Until then the farm can sign in and view, and change only its own profile, password and phone (`details`: `status`). Every role, staff included; never the demo. |
 | `SUBSCRIPTION_GRACE` | — | **Reserved, not returned yet.** Informational: the period has ended and the farm is in its grace period (not an error status). |
-| `MPESA_NOT_CONFIGURED` | 503 | **Reserved, not returned yet.** M-Pesa payments are not configured on this server. |
+| `MPESA_NOT_CONFIGURED` | 503 | M-Pesa payments are not configured on this server. |
+| `SUBSCRIPTION_PAYMENT_PENDING` | 409 | A payment for this farm is already waiting for the payer's answer on their phone (`details`: `payment_id`). Wait for it, or retry after it ends. |
+| `MPESA_REQUEST_FAILED` | 502 | M-Pesa did not accept the payment request, or could not be reached. Nothing was charged; try again. |
+| `MPESA_PHONE_REJECTED` | 422 | M-Pesa cannot send a payment prompt to this number (for example, it is not a Safaricom line). Nothing was charged; use another M-Pesa number (`fields`: `phone`). |

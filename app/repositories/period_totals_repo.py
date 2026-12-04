@@ -83,6 +83,16 @@ class LedgerTotalsRepository:
         rows = cls.aggregate(scope, filters, accounts, date_range=date_range)
         return rows[0][1] if rows else LedgerAmounts()
 
+    @staticmethod
+    def expenses_by_category(scope: FarmScope, filters: LedgerFilters, accounts: AccountScope, *,
+                             date_range: DateRange | None = None) -> list[tuple[str, Decimal]]:
+        """Expenses per ledger category, largest first (categories with none are left out)."""
+        expenses = ledger_classification.bucket_sum(LedgerBucket.EXPENSE)
+        query = db.session.query(Transaction.category, expenses).select_from(Transaction)
+        query = apply_ledger_filters(query, scope, filters, accounts, date_range)
+        rows = query.group_by(Transaction.category).having(expenses > 0).order_by(expenses.desc()).all()
+        return [(getattr(category, 'value', category) or 'Other', to_decimal(amount)) for category, amount in rows]
+
 
 class ProductionTotalsRepository:
     @staticmethod
