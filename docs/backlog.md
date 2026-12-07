@@ -233,3 +233,11 @@ run with the session in UTC (as on Neon) and refuse direct clock calls in app co
   `clock.local_date_sql` only while `FARM_TIMEZONE` is `Africa/Nairobi`.
 * `LivestockService.process_calving_event` (`app/services/livestock_service.py:107`) has no
   callers; its calving day uses `clock.to_farm_date`, but nothing exercises it.
+
+## Personal data in logs: follow-ups
+
+* Confirm with a dry-run test whether WhatsApp provider error text repeats the recipient number;
+  mask if so (`app/services/whatsapp_message_service.py:89` logs `str(e)` after the masked number).
+* Sentry events still carry exception messages, and PostgreSQL's `DETAIL:` text in them quotes stored
+  values (`Key (email)=(...)`, `Failing row contains (...)`). Apply
+  `app/utils/masking.redact_db_error_detail` to exception values in `app/utils/monitoring.scrub_event`.

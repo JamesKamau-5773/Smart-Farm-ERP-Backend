@@ -1,6 +1,9 @@
 from flask import g, request
 from flask_jwt_extended import get_jwt_identity
 
+from app.utils.secret_hashing import hash_secret
+
+
 def tenant_based_key_func():
     """
     Limits requests based on the tenant_id in the global context.
@@ -34,19 +37,29 @@ def _normalized_contact(value) -> str:
     return try_to_e164(value) or value.lower()
 
 
+def _contact_key(prefix: str, raw) -> str:
+    """The limiter key for a phone, email or username: a keyed hash (HMAC), never the contact.
+
+    The key is stored by the limiter and written into its breach log line, so the contact itself
+    must not be in it. Normalising first keeps every format of one contact in one bucket.
+    """
+    contact = _normalized_contact(raw)
+    if not contact:
+        return f"ip:{request.remote_addr}"
+    return f"{prefix}:{hash_secret(contact, purpose='rate-limit')}"
+
+
 def login_identifier_key():
     """Per-account throttle for login, independent of the caller's IP."""
     body = _json_body()
     raw = body.get('login') or body.get('email') or body.get('phone_number') or body.get('username')
-    contact = _normalized_contact(raw)
-    return f"login:{contact}" if contact else f"ip:{request.remote_addr}"
+    return _contact_key('login', raw)
 
 
 def recovery_contact_key():
     """Per-phone/per-email throttle for recovery and verification requests."""
     body = _json_body()
-    contact = _normalized_contact(body.get('phone_number') or body.get('email'))
-    return f"contact:{contact}" if contact else f"ip:{request.remote_addr}"
+    return _contact_key('contact', body.get('phone_number') or body.get('email'))
 
 
 def authenticated_user_key():

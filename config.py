@@ -185,6 +185,8 @@ class Config:
         'postgresql+psycopg://postgres:password@localhost:5433/jivu_farm_db',
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Database errors must not carry the bound values (phones, emails, names, hashes) into logs.
+    SQLALCHEMY_ENGINE_OPTIONS = {'hide_parameters': True}
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', 5 * 1024 * 1024))
 
     # Uploaded file storage (certificates, animal photos, etc.)
@@ -255,8 +257,11 @@ class TestConfig(Config):
     # The test database is thrown away: commits need not wait for the disk flush.
     # The session runs in UTC, as production's (Neon) does, so a farm day taken from the
     # session's clock instead of app/utils/clock.py fails here (tests/test_clock.py checks it).
-    # Tests only: production's engine is left alone (see docs/production-checklist.md).
-    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off -c timezone=UTC'}}
+    # These connect_args are tests only (see docs/production-checklist.md); the base options stay.
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        **Config.SQLALCHEMY_ENGINE_OPTIONS,
+        'connect_args': {'options': '-c synchronous_commit=off -c timezone=UTC'},
+    }
     # Tests set REMOTE_ADDR directly; tests/test_client_ip.py enables the headers itself.
     CLIENT_IP_HEADERS = ()
     WTF_CSRF_ENABLED = False
