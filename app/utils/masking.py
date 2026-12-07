@@ -5,16 +5,24 @@ email or name may appear in a log line.
   (app/utils/phone.py) when the value parses, otherwise only the last three digits.
 * Email: first character of the local part and the domain (``j***@example.com``).
 * Name: first character of each word (``J*** K***``).
+* Database errors: the PostgreSQL ``DETAIL:`` part is redacted. It quotes the stored values
+  (``Key (email)=(...) already exists``, ``Failing row contains (...)``); ``hide_parameters``
+  (config.py) only hides the bound parameters, not this server text.
 
 Secrets and tokens are never masked-and-logged: they must not be logged at all.
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from app.utils.phone import try_to_e164
 
 MASK = '*****'
+REDACTED = '<redacted>'
+# From "DETAIL:" to the next part of the error (SQLAlchemy's [SQL: ...], HINT, CONTEXT), a blank
+# line or the end, so a value spanning several lines is redacted whole.
+_DB_ERROR_DETAIL = re.compile(r'(DETAIL:)[^\S\n]*.*?(?=\n\[SQL:|\nHINT:|\nCONTEXT:|\n\n|\Z)', re.DOTALL)
 
 
 def mask_phone(value: Optional[str]) -> str:
@@ -42,3 +50,9 @@ def mask_email(value: Optional[str]) -> str:
 def mask_name(value: Optional[str]) -> str:
     words = str(value or '').split()
     return ' '.join(f'{word[:1]}***' for word in words)
+
+
+def redact_db_error_detail(text: str) -> str:
+    if 'DETAIL:' not in text:
+        return text
+    return _DB_ERROR_DETAIL.sub(rf'\1  {REDACTED}', text)

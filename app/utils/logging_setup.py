@@ -18,6 +18,7 @@ import uuid
 from flask import Flask, g, has_request_context
 
 from app.utils.clock import utc_now
+from app.utils.masking import redact_db_error_detail
 
 REQUEST_ID_HEADER = 'X-Request-ID'
 _SAFE_REQUEST_ID = re.compile(r'^[A-Za-z0-9._-]{8,64}$')
@@ -54,6 +55,10 @@ class JsonFormatter(logging.Formatter):
                 entry[key] = value
         if record.exc_info:
             entry['exc'] = self.formatException(record.exc_info)
+        # Database error text quotes stored values (phones, emails); see app/utils/masking.py.
+        for key, value in entry.items():
+            if isinstance(value, str):
+                entry[key] = redact_db_error_detail(value)
         return json.dumps(entry, default=str, ensure_ascii=False)
 
 

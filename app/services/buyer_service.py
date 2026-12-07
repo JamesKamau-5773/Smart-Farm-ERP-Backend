@@ -197,7 +197,7 @@ class BuyerService:
             logger.info(f"Skipping opening_balance for buyer {buyer.id}: value={opening_balance}")
 
         db.session.commit()
-        logger.info(f"Created buyer {buyer.id} ({name}) for tenant {tenant_id}")
+        logger.info(f"Created buyer {buyer.id} for tenant {tenant_id}")
         return buyer
 
     # GET /api/buyers?status=: which buyers the list shows (BR-039). Archived means is_active false.
