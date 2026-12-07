@@ -642,6 +642,23 @@ already frozen on a payment request or recorded in the ledger is not changed. Th
 
 ## No personal data in rate-limit and database-error logs
 
+* Before deploying ratelimit-log-pii: confirm `AUTH_CODE_PEPPER` is set and non-empty on Render.
+  If it was empty, deploying makes every login fail with 500 (`hash_secret` now refuses an empty
+  pepper). Setting a new pepper invalidates these stored hashes; plan for that:
+  * `user_mfa_recovery_codes.code_hash`: every unused MFA recovery code stops working (kept until
+    used or replaced); users with two-factor sign-in need new codes.
+  * `subscription_ledger_entries.trial_phone_hash`: phones that already had a trial are no longer
+    recognised (kept for good), so the same phone can get a second trial.
+  * `verification_challenges.secret_hash`: open phone-verification, password-reset and
+    email-verification challenges fail (they expire after `AUTH_CHALLENGE_TTL_SECONDS`, 10 minutes
+    by default); users request a new one.
+  * `subscription_payment_requests.phone_hash`: no longer matches the same phone (kept with the
+    request; nothing reads it today).
+  * Rate-limit keys in Redis: counters restart (at most one window: 15 minutes for login, 1 hour
+    for recovery).
+* Check whether `SENTRY_DSN` is set on Render; if so, the Sentry DETAIL redaction in
+  docs/backlog.md becomes urgent.
+
 No migration and no new environment variable. The login, password-recovery and phone-verification
 rate limits now key their buckets on a keyed hash of the phone, email or username
 (`app/utils/rate_limiting.py`, HMAC with the existing `AUTH_CODE_PEPPER`), so the contact is in
