@@ -58,6 +58,7 @@ WRITE_ALLOWED_ENDPOINTS = {
 # may not (its trial has not started; nothing is due). Kept apart from the allowlist above.
 PAY_ENDPOINTS = {
     'subscription.start_payment': 'paying is what ends READ_ONLY',
+    'subscription.submit_manual_payment': 'paying outside the app, then entering the M-Pesa code, ends READ_ONLY too',
 }
 
 # The statuses in which a farm may pay: the one rule, also behind the subscription.pay capability.

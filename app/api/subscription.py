@@ -4,6 +4,13 @@ POST /api/subscription/payments   {plan, phone?} + Idempotency-Key: push the pay
 GET  /api/subscription/payments/<id>   one of the farm's payments (a stuck one is queried, at most every 30 s)
 POST /api/subscription/mpesa/callback/<token>   Safaricom's STK callback (no session)
 
+Paying by M-Pesa outside the app (app/services/subscription_payment_claims.py):
+GET  /api/subscription/manual-payments   where to send the money, and the farm's claims
+POST /api/subscription/manual-payments   {plan, mpesa_code, amount_kes, paid_on?}: the farm's M-Pesa code (201)
+GET  /api/subscription/admin/payment-claims?status=   platform admin: claims to check (PENDING by default)
+POST /api/subscription/admin/payment-claims/<id>/approve   platform admin: record the payment
+POST /api/subscription/admin/payment-claims/<id>/reject    platform admin: {reason}
+
 Logic lives in app/services/subscription_checkout.py; who may pay is the subscription.pay
 capability and the subscription gate (app/services/subscription_access_policy.py).
 """
@@ -16,13 +23,14 @@ from flask_jwt_extended import jwt_required
 from app import db, limiter
 from app.models.subscription import SubscriptionPaymentRequest
 from app.models.tenant import Tenant
-from app.services import daraja_client, subscription_checkout, subscription_settlement
+from app.services import daraja_client, subscription_checkout, subscription_payment_claims, subscription_settlement
+from app.services import subscription_manual_payment_settings as manual_settings
 from app.services import subscription_mpesa_settings as mpesa_settings
 from app.services.access_policy import SUBSCRIPTION_PAY
 from app.utils.api_errors import ErrorCode, error_response
 from app.utils.context import require_tenant_id
 from app.utils.current_user import require_current_user
-from app.utils.decorators import requires
+from app.utils.decorators import platform_admin_required, requires
 from app.utils.rate_limiting import authenticated_user_key
 
 log = logging.getLogger(__name__)
@@ -84,3 +92,49 @@ def mpesa_callback(token):
         db.session.rollback()
         log.exception('subscription payment callback failed', extra={'event': 'subscription.callback_failed'})
     return jsonify(CALLBACK_ACKNOWLEDGEMENT), 200
+
+
+@subscription_bp.route('/manual-payments', methods=['GET'])
+@jwt_required()
+@requires(SUBSCRIPTION_PAY)
+def list_manual_payments():
+    tenant = db.session.get(Tenant, require_tenant_id())
+    claims = subscription_payment_claims.for_farm(tenant.id)
+    return jsonify({
+        'instructions': manual_settings.instructions_for(tenant.farm_code),
+        'claims': [subscription_payment_claims.describe(claim) for claim in claims],
+    }), 200
+
+
+@subscription_bp.route('/manual-payments', methods=['POST'])
+@jwt_required()
+@requires(SUBSCRIPTION_PAY)
+@limiter.limit('10 per hour', key_func=authenticated_user_key)
+def submit_manual_payment():
+    body = _body()
+    tenant = db.session.get(Tenant, require_tenant_id())
+    claim = subscription_payment_claims.submit(
+        require_current_user(), tenant, plan=body.get('plan'), mpesa_code=body.get('mpesa_code'),
+        amount_kes=body.get('amount_kes'), paid_on=body.get('paid_on'))
+    return jsonify({'claim': subscription_payment_claims.describe(claim)}), 201
+
+
+@subscription_bp.route('/admin/payment-claims', methods=['GET'])
+@platform_admin_required
+def list_payment_claims():
+    claims = subscription_payment_claims.queue(request.args.get('status'))
+    return jsonify({'claims': [subscription_payment_claims.describe(claim, with_farm=True) for claim in claims]}), 200
+
+
+@subscription_bp.route('/admin/payment-claims/<int:claim_id>/approve', methods=['POST'])
+@platform_admin_required
+def approve_payment_claim(claim_id):
+    claim = subscription_payment_claims.approve(require_current_user(), claim_id)
+    return jsonify({'claim': subscription_payment_claims.describe(claim, with_farm=True)}), 200
+
+
+@subscription_bp.route('/admin/payment-claims/<int:claim_id>/reject', methods=['POST'])
+@platform_admin_required
+def reject_payment_claim(claim_id):
+    claim = subscription_payment_claims.reject(require_current_user(), claim_id, reason=_body().get('reason'))
+    return jsonify({'claim': subscription_payment_claims.describe(claim, with_farm=True)}), 200
