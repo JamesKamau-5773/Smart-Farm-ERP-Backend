@@ -34,6 +34,13 @@ class Tenant(db.Model):
     is_platform = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
     farm_code = db.Column(db.String(12), nullable=False, default=_next_farm_code)
+    # Where a self-service sign-up came from (app/services/signup_source.py). Empty for tenants
+    # created before it was recorded, by invitation or by an administrator.
+    signup_utm_source = db.Column(db.String(200), nullable=True)
+    signup_utm_medium = db.Column(db.String(200), nullable=True)
+    signup_utm_campaign = db.Column(db.String(200), nullable=True)
+    signup_referrer_host = db.Column(db.String(200), nullable=True)
+    signup_landing_path = db.Column(db.String(200), nullable=True)
 
     farms = db.relationship('Farm', backref='tenant', lazy=True)
 

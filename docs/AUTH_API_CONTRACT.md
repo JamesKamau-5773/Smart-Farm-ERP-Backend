@@ -134,6 +134,7 @@ Request:
 - `farm_name`, `phone_number` and `password` are required.
 - `email` is **new and optional**. It is stored lowercased and unverified. If it's present, the backend sends a verification email.
 - `name`, `username` and `tenant_type` are optional, as today.
+- `signup_source` is **new and optional**: where the sign-up came from, as the web app saved it at the first public visit. `{ "utm_source", "utm_medium", "utm_campaign", "referrer_host", "landing_path" }`, every key optional. Kept on the tenant (`signup_*` columns). Unknown keys and non-text values are dropped and text is cut to 200 characters; a missing or malformed value never fails registration.
 
 `201 Created`:
 ```json
@@ -252,6 +253,7 @@ Rate limit: 5/10 min per IP.
 { "signup_token": "…", "farm_name": "Kamau Dairy", "phone_number": "0712345678", "name": "Jane Kamau", "tenant_type": "single" }
 ```
 - `signup_token`, `farm_name` and `phone_number` are required.
+- `signup_source` is optional, as for `POST /api/auth/register`.
 - The account is created with `email_verified: true` (Google verified it), `phone_verified: false` and `has_password: false`.
 
 `201`: same shape as register, with `auth_state: "PHONE_VERIFICATION_REQUIRED"`, **plus** a `phone_verification` object. The backend has already started verification for the submitted phone, so the frontend can show the code straight away:

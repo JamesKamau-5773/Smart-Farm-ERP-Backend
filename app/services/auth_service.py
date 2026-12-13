@@ -16,6 +16,7 @@ from app.repositories.user_repo import UserRepository
 from app.services.account_state_service import AccountStateService
 from app.services.login_identifier_resolver import LoginIdentifierResolver
 from app.services.session_service import AuthMethod, SessionService
+from app.services.signup_source import SignupSource
 from app.services.workspace_provisioning_service import WorkspaceProvisioningService, WorkspaceRequest
 from app.utils.auth_errors import AuthError
 from app.utils.password_policy import PasswordPolicy
@@ -412,6 +413,7 @@ class AuthService:
                 phone_number=phone_number,
                 email=email,
                 password=password,
+                signup_source=SignupSource.from_payload(data.get('signup_source')),
             ))
             db.session.commit()
         except IntegrityError:
