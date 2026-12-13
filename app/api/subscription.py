@@ -102,6 +102,8 @@ def list_manual_payments():
     claims = subscription_payment_claims.for_farm(tenant.id)
     return jsonify({
         'instructions': manual_settings.instructions_for(tenant.farm_code),
+        # Whether the in-app M-Pesa prompt (POST /payments) is set up, so the page shows one way to pay.
+        'prompt_available': mpesa_settings.is_configured(),
         'claims': [subscription_payment_claims.describe(claim) for claim in claims],
     }), 200
 

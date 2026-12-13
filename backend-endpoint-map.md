@@ -79,7 +79,7 @@ Paying by M-Pesa outside the app while the STK push is paused: the farm sends th
 number set in `SUBSCRIPTION_MANUAL_MPESA_*` (none set: `503 MANUAL_PAYMENT_NOT_CONFIGURED`), then
 enters its M-Pesa code. The claim credits no time until the platform admin approves it.
 
-- `GET /api/subscription/manual-payments` (`subscription.pay`; `200 {instructions, claims}`; `instructions` is `null` when not set up)
+- `GET /api/subscription/manual-payments` (`subscription.pay`; `200 {instructions, prompt_available, claims}`; `instructions` is `null` when not set up; `prompt_available` says whether the in-app M-Pesa prompt is set up)
 - `POST /api/subscription/manual-payments` (`subscription.pay`; allowed in `READ_ONLY`; body `{plan: MONTHLY|YEARLY, mpesa_code, amount_kes, paid_on?}`; `201 {claim}`; `409 PAYMENT_CLAIM_PENDING` | `PAYMENT_CLAIM_DUPLICATE_CODE`, `422 PAYMENT_CLAIM_BELOW_QUOTE`)
 - `GET /api/subscription/admin/payment-claims` (platform admin; `?status=PENDING|APPROVED|REJECTED`, default `PENDING`; `200 {claims}`, each with `farm`)
 - `POST /api/subscription/admin/payment-claims/<id>/approve` (platform admin; writes the ledger PAYMENT; `409 PAYMENT_CLAIM_ALREADY_DECIDED`)

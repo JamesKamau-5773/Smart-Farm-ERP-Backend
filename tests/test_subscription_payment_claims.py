@@ -45,6 +45,7 @@ class FarmSubmitsTestCase(PaymentClaimTestCase):
         self.assertEqual(body['instructions'], {'method': 'SEND_MONEY', 'number': '0700000001',
                                                 'account_number': None, 'name': 'Maziwa Smart'})
         self.assertEqual(body['claims'], [])
+        self.assertTrue(body['prompt_available'])   # PaymentTestCase sets up the M-Pesa prompt too
 
     def test_paybill_wins_and_uses_the_farm_code_as_account(self):
         self.app.config['SUBSCRIPTION_MANUAL_MPESA_PAYBILL'] = '247247'
