@@ -25,8 +25,16 @@ def generate_public_id(prefix: str) -> str:
     return f'{prefix}_{secrets.token_urlsafe(12)}'
 
 
+def _pepper() -> bytes:
+    # Without the key the digest would be a plain hash: refuse rather than degrade.
+    pepper = current_app.config.get('AUTH_CODE_PEPPER')
+    if not pepper:
+        raise RuntimeError('AUTH_CODE_PEPPER is not configured.')
+    return pepper.encode('utf-8')
+
+
 def hash_secret(secret: str, *, purpose: str) -> str:
-    key = current_app.config['AUTH_CODE_PEPPER'].encode('utf-8')
+    key = _pepper()
     message = f'{purpose}:{secret}'.encode('utf-8')
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 

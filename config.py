@@ -114,6 +114,13 @@ class Config:
     SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS = tuple(
         ip.strip() for ip in os.environ.get('SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS', '').split(',') if ip.strip()
     )
+    # Paying by M-Pesa outside the app (Send Money, Buy Goods or paybill) while in-app M-Pesa is paused:
+    # the farm sends the money, then enters its M-Pesa code; the platform admin confirms it. One of
+    # PAYBILL, TILL or PHONE is required (PAYBILL wins, then TILL); NAME is the name M-Pesa shows.
+    SUBSCRIPTION_MANUAL_MPESA_PAYBILL = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_PAYBILL') or None
+    SUBSCRIPTION_MANUAL_MPESA_TILL = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_TILL') or None
+    SUBSCRIPTION_MANUAL_MPESA_PHONE = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_PHONE') or None
+    SUBSCRIPTION_MANUAL_MPESA_NAME = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_NAME') or None
 
     # Authentication hardening
     FRONTEND_BASE_URL = os.environ.get('FRONTEND_BASE_URL', 'http://localhost:5173')
@@ -185,6 +192,8 @@ class Config:
         'postgresql+psycopg://postgres:password@localhost:5433/jivu_farm_db',
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Database errors must not carry the bound values (phones, emails, names, hashes) into logs.
+    SQLALCHEMY_ENGINE_OPTIONS = {'hide_parameters': True}
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', 5 * 1024 * 1024))
 
     # Uploaded file storage (certificates, animal photos, etc.)
@@ -255,8 +264,11 @@ class TestConfig(Config):
     # The test database is thrown away: commits need not wait for the disk flush.
     # The session runs in UTC, as production's (Neon) does, so a farm day taken from the
     # session's clock instead of app/utils/clock.py fails here (tests/test_clock.py checks it).
-    # Tests only: production's engine is left alone (see docs/production-checklist.md).
-    SQLALCHEMY_ENGINE_OPTIONS = {'connect_args': {'options': '-c synchronous_commit=off -c timezone=UTC'}}
+    # These connect_args are tests only (see docs/production-checklist.md); the base options stay.
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        **Config.SQLALCHEMY_ENGINE_OPTIONS,
+        'connect_args': {'options': '-c synchronous_commit=off -c timezone=UTC'},
+    }
     # Tests set REMOTE_ADDR directly; tests/test_client_ip.py enables the headers itself.
     CLIENT_IP_HEADERS = ()
     WTF_CSRF_ENABLED = False
@@ -273,6 +285,10 @@ class TestConfig(Config):
     SUBSCRIPTION_MPESA_CALLBACK_BASE_URL = None
     SUBSCRIPTION_MPESA_CALLBACK_TOKEN = None
     SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS = ()
+    SUBSCRIPTION_MANUAL_MPESA_PAYBILL = None
+    SUBSCRIPTION_MANUAL_MPESA_TILL = None
+    SUBSCRIPTION_MANUAL_MPESA_PHONE = None
+    SUBSCRIPTION_MANUAL_MPESA_NAME = None
     # External services are off in tests whatever the developer's .env holds; a test that needs
     # one sets or mocks it explicitly.
     GOOGLE_CLIENT_ID = None

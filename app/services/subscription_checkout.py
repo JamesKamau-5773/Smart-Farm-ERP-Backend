@@ -18,7 +18,6 @@ from app.models.subscription import PaymentStatus, SubscriptionPaymentRequest
 from app.models.tenant import Tenant
 from app.services import daraja_client
 from app.services import subscription_mpesa_settings as settings
-from app.services import subscription_prices as prices
 from app.services import subscription_service as subscriptions
 from app.services import subscription_settlement as settlement
 from app.utils.api_errors import ApiError, ErrorCode
@@ -32,13 +31,6 @@ log = logging.getLogger(__name__)
 PHONE_HASH_PURPOSE = 'subscription-payment-phone'
 TRANSACTION_DESCRIPTION = 'Subscription'
 NO_RESPONSE = 'NO_RESPONSE'   # result code when Daraja could not be reached
-
-
-def _months(plan) -> int:
-    months = prices.PLAN_MONTHS.get(plan if isinstance(plan, str) else None)
-    if months is None:
-        raise ApiError(ErrorCode.VALIDATION_ERROR, 'plan must be MONTHLY or YEARLY.', 400, fields={'plan': 'invalid'})
-    return months
 
 
 def _payer_phone(user, phone) -> str:
@@ -98,7 +90,7 @@ def _refused(request: SubscriptionPaymentRequest, result_code: Optional[str]) ->
 def start_payment(user, tenant: Tenant, *, plan, phone=None) -> SubscriptionPaymentRequest:
     """Pushes the payment prompt; returns the PENDING request (202), or ApiError."""
     credentials = settings.credentials()
-    months = _months(plan)
+    months = subscriptions.months_for_plan(plan)
     e164 = _payer_phone(user, phone)
     _clear_pending(tenant.id)
     request = _open_request(tenant, user, plan=plan, months=months, e164=e164)

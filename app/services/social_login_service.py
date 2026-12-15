@@ -25,6 +25,7 @@ from app.services.account_state_service import AccountStateService
 from app.services.google_identity_provider import GoogleIdentity
 from app.services.phone_verification_service import PhoneVerificationService
 from app.services.session_service import AuthMethod
+from app.services.signup_source import SignupSource
 from app.services.workspace_provisioning_service import WorkspaceProvisioningService, WorkspaceRequest
 from app.utils.auth_errors import AuthError, invalid_phone_error
 from app.utils.jwt_payload import normalize_tenant_type
@@ -183,6 +184,7 @@ class SocialLoginService:
                 phone_number=None if holder else phone,
                 email=identity.email,
                 email_verified=True,
+                signup_source=SignupSource.from_payload(data.get('signup_source')),
             ))
             SocialAccountRepository.add(SocialAccount(
                 user_id=user.id, provider=GOOGLE, provider_user_id=identity.subject,

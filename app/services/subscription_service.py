@@ -25,6 +25,7 @@ from app.services.subscription_status import (
     FOUNDING_BONUS_DAYS, FOUNDING_CAP, FOUNDING_WINDOW_DAYS, TRIAL_DAYS, Coverage, Status, Timeline,
     build_timeline, price_lock_last_day, status_on,
 )
+from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.clock import farm_day_bounds, farm_day_last_second, farm_today, to_farm_date, utc_now
 from app.utils.secret_hashing import hash_secret
 
@@ -241,6 +242,22 @@ def quote(tenant: Tenant, months: int, *, day: Optional[date] = None) -> Quote:
     cows = active_cows(tenant.id)
     tier = table.tier_for(cows)
     return Quote(tier=tier, active_cows=cows, months=months, amount_kes=prices.quote_kes(tier, months), table=table)
+
+
+def frozen_quote(*, price_table_date: date, tier: str, active_cows: int, months: int, amount_kes) -> Quote:
+    """A quote frozen earlier (on an STK request or a payment claim): its price table, tier and
+    active animals as they were, so a later herd or price change is ignored."""
+    table = prices.table_on(price_table_date)
+    return Quote(tier=table.tier(tier), active_cows=active_cows, months=months, amount_kes=Decimal(amount_kes),
+                 table=table)
+
+
+def months_for_plan(plan) -> int:
+    """The months a plan buys (MONTHLY 1, YEARLY 12), or a 400 naming the ``plan`` field."""
+    months = prices.PLAN_MONTHS.get(plan if isinstance(plan, str) else None)
+    if months is None:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, 'plan must be MONTHLY or YEARLY.', 400, fields={'plan': 'invalid'})
+    return months
 
 
 def last_plan(tenant_id: int) -> Optional[str]:

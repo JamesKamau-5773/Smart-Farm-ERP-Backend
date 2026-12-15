@@ -9,7 +9,7 @@ period is not decided here: the timeline derives it from the entry's ``effective
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
@@ -18,7 +18,7 @@ from app.models.subscription import LedgerKind, SubscriptionLedgerEntry
 from app.models.tenant import Tenant
 from app.services import subscription_service as subscriptions
 from app.services.audit_service import record_audit
-from app.utils.clock import to_farm_date
+from app.utils.clock import farm_day_bounds, farm_today, to_farm_date, utc_now
 
 AUDIT_ACTIONS = {
     LedgerKind.PAYMENT: 'SUBSCRIPTION_PAYMENT_RECORDED',
@@ -48,6 +48,14 @@ class PreparedPayment:
 
 def kes(amount) -> str:
     return f'KES {Decimal(amount):,.0f}'
+
+
+def effective_at_for(paid_on: Optional[date]) -> datetime:
+    """When a payment made outside the app counts from: today's from now, an earlier farm day's
+    from that day's start."""
+    if paid_on is None or paid_on == farm_today():
+        return utc_now()
+    return farm_day_bounds(paid_on)[0]
 
 
 def reference_taken(reference: str) -> bool:

@@ -8,6 +8,7 @@ from app import db
 from app.models.farm import Farm
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.services.signup_source import SignupSource
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class WorkspaceRequest:
     email: Optional[str] = None
     email_verified: bool = False
     password: Optional[str] = None
+    signup_source: Optional[SignupSource] = None
 
 
 class WorkspaceProvisioningService:
@@ -31,6 +33,8 @@ class WorkspaceProvisioningService:
         """Adds the records to the session and flushes; the caller commits. No trial grant yet:
         it is written when the owner's phone is verified (subscription_service)."""
         tenant = Tenant(name=request.tenant_name, tenant_type=request.tenant_type)
+        if request.signup_source:
+            request.signup_source.apply_to(tenant)
         db.session.add(tenant)
         db.session.flush()
 

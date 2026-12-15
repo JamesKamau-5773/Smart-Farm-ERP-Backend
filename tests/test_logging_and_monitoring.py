@@ -5,7 +5,7 @@ import logging
 import unittest
 
 from app.utils.logging_setup import REQUEST_ID_HEADER, JsonFormatter
-from app.utils.masking import mask_email, mask_name, mask_phone
+from app.utils.masking import mask_email, mask_name, mask_phone, redact_db_error_detail
 from app.utils.monitoring import init_monitoring, scrub_event
 from tests.base import BaseTestCase
 
@@ -25,6 +25,23 @@ class MaskingTestCase(unittest.TestCase):
         self.assertEqual(mask_email('jane.kamau@example.com'), 'j***@example.com')
         self.assertEqual(mask_email('not-an-email'), '*****')
         self.assertEqual(mask_name('Jane Wanjiku Kamau'), 'J*** W*** K***')
+
+    def test_database_error_detail_is_redacted(self):
+        unique = ('duplicate key value violates unique constraint "users_phone_number_key"\n'
+                  'DETAIL:  Key (phone_number)=(+254700000001) already exists.\n[SQL: INSERT INTO users ...]')
+        self.assertEqual(
+            redact_db_error_detail(unique),
+            'duplicate key value violates unique constraint "users_phone_number_key"\n'
+            'DETAIL:  <redacted>\n[SQL: INSERT INTO users ...]',
+        )
+        # A value with a line break in it is redacted whole, up to the next part of the error.
+        failing_row = ('null value in column "role"\nDETAIL:  Failing row contains (7, a note\n'
+                       'on two lines, +254700000001).\n\nThe above exception was the direct cause')
+        redacted = redact_db_error_detail(failing_row)
+        self.assertNotIn('254700000001', redacted)
+        self.assertNotIn('a note', redacted)
+        self.assertIn('The above exception was the direct cause', redacted)
+        self.assertEqual(redact_db_error_detail('no detail here'), 'no detail here')
 
 
 class StructuredLoggingTestCase(BaseTestCase):

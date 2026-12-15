@@ -32,7 +32,7 @@ from app.models.subscription import (
 from app.models.tenant import Tenant
 from app.services import daraja_client
 from app.services import subscription_mpesa_settings as settings
-from app.services import subscription_prices as prices
+from app.services import subscription_service as subscriptions
 from app.services.audit_service import record_audit
 from app.services.daraja_client import QueryOutcome
 from app.services.subscription_payments import PaymentRefused, record_payment
@@ -67,9 +67,9 @@ def _age(request: SubscriptionPaymentRequest, now: datetime) -> timedelta:
 
 def frozen_quote(request: SubscriptionPaymentRequest) -> Quote:
     """The quote frozen when the request started (a later herd or price change is ignored)."""
-    table = prices.table_on(request.price_table_date)
-    return Quote(tier=table.tier(request.tier), active_cows=request.active_cows, months=request.months,
-                 amount_kes=Decimal(request.amount_kes), table=table)
+    return subscriptions.frozen_quote(price_table_date=request.price_table_date, tier=request.tier,
+                                      active_cows=request.active_cows, months=request.months,
+                                      amount_kes=request.amount_kes)
 
 
 def _finish(request: SubscriptionPaymentRequest, status: str, result_code: Optional[str] = None) -> None:
