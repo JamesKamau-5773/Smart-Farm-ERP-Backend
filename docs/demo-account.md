@@ -104,8 +104,9 @@ routes, and Google sign-up.
   mastitis withdrawal, feed recipes and yield targets, stock with one item
   below its reorder level, buyers and customers with outstanding balances,
   income and expenses, three staff with payroll, and daily routine logs.
-- Every date is relative to today. The data is rebuilt automatically by the
-  first demo start of each day, so the frontend never needs to handle stale
-  demo data.
+- Every date is relative to today. The `refresh-demo-data` job rebuilds the data
+  just after midnight (EAT). If a run is missed, the first demo start of the day
+  rebuilds it instead and takes several seconds longer. Either way the frontend
+  never needs to handle stale demo data.
 - All names and figures are invented. Demo customers' phone numbers are
   placeholders such as `DEMO-0001`, not real numbers.

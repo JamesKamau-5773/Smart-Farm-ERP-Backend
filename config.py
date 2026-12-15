@@ -193,7 +193,9 @@ class Config:
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Database errors must not carry the bound values (phones, emails, names, hashes) into logs.
-    SQLALCHEMY_ENGINE_OPTIONS = {'hide_parameters': True}
+    # pool_pre_ping: Neon closes idle connections; check one before using it and reconnect if it is
+    # gone, or the first request after a quiet spell answers 500.
+    SQLALCHEMY_ENGINE_OPTIONS = {'hide_parameters': True, 'pool_pre_ping': True}
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', 5 * 1024 * 1024))
 
     # Uploaded file storage (certificates, animal photos, etc.)

@@ -2,13 +2,16 @@
 from datetime import timedelta
 from decimal import Decimal
 from itertools import count
+from unittest import mock
 
 from flask_jwt_extended import decode_token
 from sqlalchemy import func
 
 from app import db
+from app.jobs.runner import run_job
 from app.models.finance import Buyer, Customer, SalesLedger, Transaction
 from app.models.hr import Employee
+from app.models.job_run import JobRunStatus
 from app.models.livestock import BreedingLog, Cow, HeatObservation
 from app.models.supply import FeedRecipe, InventoryItem, MilkLog
 from app.models.tenant import Tenant
@@ -16,7 +19,7 @@ from app.models.user import Role, User
 from app.services.demo_access_policy import denial_for
 from app.services.demo_account import DemoAccount
 from app.services.demo_seed_service import DemoDataPurger, DemoSeedService
-from app.utils.clock import farm_timezone, farm_today
+from app.utils.clock import farm_day_bounds, farm_timezone, farm_today
 from tests.base import BaseTestCase
 
 _ips = count(1)
@@ -344,6 +347,18 @@ class DemoSeedTests(DemoTestCase):
 
         self.assertTrue(DemoSeedService.refresh_if_stale())
         self.assertFalse(DemoSeedService.refresh_if_stale())
+
+    def test_the_nightly_job_rebuilds_the_data_so_the_first_visitor_does_not(self):
+        just_after_midnight = farm_day_bounds(farm_today())[0] + timedelta(minutes=5)
+        DemoSeedService.seed(today=farm_today() - timedelta(days=1))
+
+        run = run_job('refresh-demo-data', now=just_after_midnight)
+
+        self.assertEqual(run.status, JobRunStatus.SUCCEEDED, run.error)
+        self.assertEqual(run.summary, {'refreshed': True, 'day': farm_today().isoformat()})
+        with mock.patch.object(DemoSeedService, 'seed') as seed:
+            self.assertEqual(self.start_demo().status_code, 200)
+        seed.assert_not_called()
 
     def test_seed_command_if_missing_leaves_an_existing_workspace_alone(self):
         runner = self.app.test_cli_runner()

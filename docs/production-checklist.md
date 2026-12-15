@@ -675,6 +675,20 @@ and without PostgreSQL's `DETAIL:` text (`app/utils/masking.py`).
   At deploy, counters already running start over once under the new keys.
 * Changing `AUTH_CODE_PEPPER` also restarts these rate-limit counters (and invalidates stored codes).
 
+## Demo start: no first-visit error, no first-visit wait
+
+No migration and no new environment variable.
+
+* `pool_pre_ping` (`config.py`): a connection Neon closed while idle is replaced before use. Until
+  now the first request after a quiet spell (demo start, login, any page) could answer 500.
+1. [once] Create the cron service `maziwa-job-refresh-demo-data` (Render → New → Cron Job, with the
+   settings in `render.yaml`): schedule `5 21 * * *` (UTC, 00:05 EAT), start command
+   `flask --app run:app jobs run refresh-demo-data`, same region and the same five variables as the
+   purge job. **Cron services are billed separately.** Without it the demo still works, but the
+   first visitor of each day waits for the rebuild.
+2. [once] Trigger it once by hand. Its log ends with
+   `{"job": "refresh-demo-data", "status": "succeeded", ...}`.
+
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
 Render → the web service → Shell (there is no HTTP route). Every command shows the change and asks
