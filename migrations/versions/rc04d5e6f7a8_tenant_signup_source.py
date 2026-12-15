@@ -1,7 +1,7 @@
 """Where a self-service sign-up came from, kept on the tenant.
 
 Revision ID: rc04d5e6f7a8
-Revises: rc03c4d5e6f7
+Revises: a9f0b1c2d3e4
 Create Date: 2026-12-13
 
 * tenants gets five nullable text columns: signup_utm_source, signup_utm_medium,
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 
 revision = 'rc04d5e6f7a8'
-down_revision = 'rc03c4d5e6f7'
+down_revision = 'a9f0b1c2d3e4'
 branch_labels = None
 depends_on = None
 
