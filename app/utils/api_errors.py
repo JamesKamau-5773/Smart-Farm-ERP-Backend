@@ -161,6 +161,11 @@ class ErrorCode:
     SUBSCRIPTION_PAYMENT_PENDING = _register('SUBSCRIPTION_PAYMENT_PENDING', 409, "A payment for this farm is already waiting for the payer's answer on their phone (`details`: `payment_id`). Wait for it, or retry after it ends.", 'Subscription')
     MPESA_REQUEST_FAILED = _register('MPESA_REQUEST_FAILED', 502, 'M-Pesa did not accept the payment request, or could not be reached. Nothing was charged; try again.', 'Subscription')
     MPESA_PHONE_REJECTED = _register('MPESA_PHONE_REJECTED', 422, 'M-Pesa cannot send a payment prompt to this number (for example, it is not a Safaricom line). Nothing was charged; use another M-Pesa number (`fields`: `phone`).', 'Subscription')
+    MANUAL_PAYMENT_NOT_CONFIGURED = _register('MANUAL_PAYMENT_NOT_CONFIGURED', 503, 'Paying by M-Pesa outside the app is not set up on this server: no number to pay to.', 'Subscription')
+    PAYMENT_CLAIM_PENDING = _register('PAYMENT_CLAIM_PENDING', 409, 'This farm already has an M-Pesa payment waiting to be confirmed (`details`: `claim_id`). Wait for it to be confirmed or rejected.', 'Subscription')
+    PAYMENT_CLAIM_DUPLICATE_CODE = _register('PAYMENT_CLAIM_DUPLICATE_CODE', 409, 'This M-Pesa code is already recorded or waiting to be confirmed (`fields`: `mpesa_code`).', 'Subscription')
+    PAYMENT_CLAIM_BELOW_QUOTE = _register('PAYMENT_CLAIM_BELOW_QUOTE', 422, 'The amount is less than the price of the plan (`details`: `quoted_amount_kes`; `fields`: `amount_kes`).', 'Subscription')
+    PAYMENT_CLAIM_ALREADY_DECIDED = _register('PAYMENT_CLAIM_ALREADY_DECIDED', 409, 'This payment was already confirmed or rejected (`details`: `status`).', 'Subscription')
 
 
 STATUS_DEFAULT_CODES = {

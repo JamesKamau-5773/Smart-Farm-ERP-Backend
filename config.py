@@ -114,6 +114,13 @@ class Config:
     SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS = tuple(
         ip.strip() for ip in os.environ.get('SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS', '').split(',') if ip.strip()
     )
+    # Paying by M-Pesa outside the app (Send Money, Buy Goods or paybill) while in-app M-Pesa is paused:
+    # the farm sends the money, then enters its M-Pesa code; the platform admin confirms it. One of
+    # PAYBILL, TILL or PHONE is required (PAYBILL wins, then TILL); NAME is the name M-Pesa shows.
+    SUBSCRIPTION_MANUAL_MPESA_PAYBILL = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_PAYBILL') or None
+    SUBSCRIPTION_MANUAL_MPESA_TILL = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_TILL') or None
+    SUBSCRIPTION_MANUAL_MPESA_PHONE = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_PHONE') or None
+    SUBSCRIPTION_MANUAL_MPESA_NAME = os.environ.get('SUBSCRIPTION_MANUAL_MPESA_NAME') or None
 
     # Authentication hardening
     FRONTEND_BASE_URL = os.environ.get('FRONTEND_BASE_URL', 'http://localhost:5173')
@@ -278,6 +285,10 @@ class TestConfig(Config):
     SUBSCRIPTION_MPESA_CALLBACK_BASE_URL = None
     SUBSCRIPTION_MPESA_CALLBACK_TOKEN = None
     SUBSCRIPTION_MPESA_CALLBACK_ALLOWED_IPS = ()
+    SUBSCRIPTION_MANUAL_MPESA_PAYBILL = None
+    SUBSCRIPTION_MANUAL_MPESA_TILL = None
+    SUBSCRIPTION_MANUAL_MPESA_PHONE = None
+    SUBSCRIPTION_MANUAL_MPESA_NAME = None
     # External services are off in tests whatever the developer's .env holds; a test that needs
     # one sets or mocks it explicitly.
     GOOGLE_CLIENT_ID = None

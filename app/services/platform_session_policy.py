@@ -32,6 +32,9 @@ PLATFORM_ENDPOINTS = frozenset({
     'tenant.invite_member',
     'tenant.import_members_csv',
     'tenant.issue_member_password_reset',
+    'subscription.list_payment_claims',
+    'subscription.approve_payment_claim',
+    'subscription.reject_payment_claim',
 })
 
 

@@ -147,3 +147,56 @@ class UnmatchedMpesaPayment(db.Model):
     phone_masked = db.Column(db.String(20), nullable=True)
     transaction_at = db.Column(db.DateTime(timezone=True), nullable=True)   # UTC
     received_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class ClaimStatus:
+    PENDING = 'PENDING'      # the farm says it paid; the platform admin has not checked yet
+    APPROVED = 'APPROVED'    # checked and recorded in the ledger as a PAYMENT
+    REJECTED = 'REJECTED'    # checked and refused, with the reason the farm sees
+
+    ALL = (PENDING, APPROVED, REJECTED)
+
+
+class SubscriptionPaymentClaim(db.Model):
+    """A farm's word that it paid its subscription by M-Pesa outside the app (Send Money, Buy
+    Goods or paybill), with the M-Pesa confirmation code. It never credits time by itself: the
+    platform admin checks the code and approves it, which writes the ledger PAYMENT through
+    ``subscription_payments.record_payment``, or rejects it with a reason.
+
+    What was owed (tier, active animals, price table, amount quoted) is frozen when the claim is
+    made, like an STK request. At most one PENDING claim per farm; a code is never claimed twice
+    unless the earlier claim was rejected.
+    """
+    __tablename__ = 'subscription_payment_claims'
+
+    id = db.Column(db.Integer, primary_key=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id'), nullable=False, index=True)
+    submitted_by_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    plan = db.Column(db.String(10), nullable=False)
+    months = db.Column(db.Integer, nullable=False)
+    amount_kes = db.Column(db.Numeric(12, 2), nullable=False)           # what the farm says it sent
+    quoted_amount_kes = db.Column(db.Numeric(12, 2), nullable=False)    # what was owed for those months
+    tier = db.Column(db.String(10), nullable=False)
+    active_cows = db.Column(db.Integer, nullable=False)
+    price_table_date = db.Column(db.Date, nullable=False)
+    mpesa_code = db.Column(db.String(32), nullable=False)
+    paid_on = db.Column(db.Date, nullable=False)                         # farm day the money was sent
+    status = db.Column(db.String(10), nullable=False, default=ClaimStatus.PENDING)
+    decided_by_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    decided_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    reject_reason = db.Column(db.Text, nullable=True)
+    ledger_entry_id = db.Column(db.Integer, db.ForeignKey('subscription_ledger_entries.id'), nullable=True, unique=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+
+    __table_args__ = (
+        db.CheckConstraint("status IN ('PENDING', 'APPROVED', 'REJECTED')", name='ck_subscription_payment_claims_status'),
+        db.CheckConstraint("plan IN ('MONTHLY', 'YEARLY')", name='ck_subscription_payment_claims_plan'),
+        db.CheckConstraint('months > 0 AND amount_kes > 0', name='ck_subscription_payment_claims_amount'),
+        # One claim waiting per farm.
+        db.Index('uq_subscription_payment_claims_one_pending', 'tenant_id', unique=True,
+                 postgresql_where=db.text("status = 'PENDING'")),
+        # A code is claimed once (a rejected claim frees it, e.g. after a typo).
+        db.Index('uq_subscription_payment_claims_code', 'mpesa_code', unique=True,
+                 postgresql_where=db.text("status <> 'REJECTED'")),
+        db.Index('ix_subscription_payment_claims_status_created', 'status', 'created_at'),
+    )

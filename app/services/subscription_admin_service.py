@@ -19,10 +19,10 @@ from app.services import subscription_service as subscriptions
 from app.services.audit_service import record_audit
 from app.services.platform_account_service import AccountChangePlan, _check_reason, _cli_actor
 from app.services.subscription_payments import (
-    AUDIT_ACTIONS, PaymentRefused, add_entry, kes as _kes, prepare_payment, record_payment,
+    AUDIT_ACTIONS, PaymentRefused, add_entry, effective_at_for, kes as _kes, prepare_payment, record_payment,
 )
 from app.services.subscription_status import COMP_MAX_DAYS
-from app.utils.clock import farm_day_bounds, farm_today, to_farm_date, utc_now
+from app.utils.clock import farm_day_bounds, farm_today, to_farm_date
 from app.utils.jwt_payload import parse_public_id, public_tenant_id
 
 class FarmNotFound(LookupError):
@@ -71,13 +71,6 @@ def _plan(title: str, tenant: Optional[Tenant], refusal: Optional[str], entry: O
     return plan
 
 
-def _effective_at(paid_on: Optional[date]):
-    """Today's payment counts from now; an earlier farm day from that day's start."""
-    if paid_on is None or paid_on == farm_today():
-        return utc_now()
-    return farm_day_bounds(paid_on)[0]
-
-
 def plan_payment(tenant: Tenant, *, amount_kes: int, months: int, reference: str,
                  paid_on: Optional[date] = None) -> AccountChangePlan:
     title = f'Record a payment for {public_tenant_id(tenant.id)}'
@@ -92,7 +85,7 @@ def plan_payment(tenant: Tenant, *, amount_kes: int, months: int, reference: str
     if refusal:
         return _plan(title, tenant, refusal, None, [])
 
-    effective_at = _effective_at(paid_on)
+    effective_at = effective_at_for(paid_on)
     try:
         prepared = prepare_payment(tenant, amount_kes=amount_kes, months=months, reference=reference,
                                    effective_at=effective_at)

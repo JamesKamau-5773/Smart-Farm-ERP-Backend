@@ -75,6 +75,16 @@ Paying the farm's subscription by M-Pesa STK push (Phase 4). Contract: [docs/con
 - `GET /api/subscription/payments/<id>` (`subscription.pay`; the farm's own payments only)
 - `POST /api/subscription/mpesa/callback/<token>` (Safaricom only: no session; a wrong token is `404`)
 
+Paying by M-Pesa outside the app while the STK push is paused: the farm sends the money to the
+number set in `SUBSCRIPTION_MANUAL_MPESA_*` (none set: `503 MANUAL_PAYMENT_NOT_CONFIGURED`), then
+enters its M-Pesa code. The claim credits no time until the platform admin approves it.
+
+- `GET /api/subscription/manual-payments` (`subscription.pay`; `200 {instructions, prompt_available, claims}`; `instructions` is `null` when not set up; `prompt_available` says whether the in-app M-Pesa prompt is set up)
+- `POST /api/subscription/manual-payments` (`subscription.pay`; allowed in `READ_ONLY`; body `{plan: MONTHLY|YEARLY, mpesa_code, amount_kes, paid_on?}`; `201 {claim}`; `409 PAYMENT_CLAIM_PENDING` | `PAYMENT_CLAIM_DUPLICATE_CODE`, `422 PAYMENT_CLAIM_BELOW_QUOTE`)
+- `GET /api/subscription/admin/payment-claims` (platform admin; `?status=PENDING|APPROVED|REJECTED`, default `PENDING`; `200 {claims}`, each with `farm`)
+- `POST /api/subscription/admin/payment-claims/<id>/approve` (platform admin; writes the ledger PAYMENT; `409 PAYMENT_CLAIM_ALREADY_DECIDED`)
+- `POST /api/subscription/admin/payment-claims/<id>/reject` (platform admin; body `{reason}`, at least 10 characters)
+
 ## HR
 
 - `POST /api/hr/staff`
