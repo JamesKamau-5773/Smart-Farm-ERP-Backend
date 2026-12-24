@@ -16,7 +16,8 @@ REQUIRED = {'milk.release', 'milk.hold.record', 'milk.test.record', 'ledger.corr
             'units.save', 'production.yield.verify', 'tasks.complete', 'staff.password_reset', 'farm.settings.update',
             'inventory.item.data_fix', 'inventory.movement.record', 'member_dashboard.view', 'reports.financial',
             'notifications.view', 'breeding.heats_due.view', 'breeding.heat_observation.create',
-            'finance.receipt.view'}
+            'finance.receipt.view', 'herd.animal.archive', 'herd.animal.dry_off', 'herd.calving.undo',
+            'staff.calving_undo.grant', 'customers.balance.adjust', 'customers.archive'}
 
 
 class RegistryTestCase(unittest.TestCase):
@@ -48,7 +49,9 @@ class MeCapabilitiesTestCase(BaseTestCase):
     def test_farm_hand_has_the_daily_actions_only(self):
         self.assertEqual(set(self._capabilities(self.get_auth_headers(Role.FARM_HAND))),
                          {'tasks.complete', 'units.list', 'member_dashboard.view', 'breeding.heats_due.view',
-                          'breeding.heat_observation.create'})
+                          'breeding.heat_observation.create',
+                          # The herd page is theirs, and with it the drying reminders.
+                          'herd.animal.archive', 'herd.animal.dry_off', 'notifications.view'})
 
     def test_page_access_changes_capabilities_live(self):
         headers = self.get_auth_headers(Role.FARM_HAND)

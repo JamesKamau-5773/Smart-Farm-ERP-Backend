@@ -1,9 +1,9 @@
-"""A buyer's statement for a date range: opening balance, every sale and payment in date order
+"""A buyer's statement for a date range: opening balance, every sale, payment and balance adjustment in date order
 with a running balance, the period's totals and the closing balance.
 
 The id is a customer (the Buyers page) or, when no customer has it, a legacy ``Buyer``; the same
 rule as buyer performance (BR-012). The balance stored today is the anchor: the closing balance
-is today's balance less what was charged after the end date plus what was paid after it, and the
+is today's balance less what was charged or adjusted after the end date plus what was paid after it, and the
 opening balance follows from the closing one. The statement therefore always ends on the balance
 the Buyers page shows, opening balances entered at sign-up included.
 """
@@ -12,12 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Optional
 
 from sqlalchemy import func
 
 from app import db
-from app.models.finance import Buyer, Customer, Delivery, SalesLedger, Transaction, TransactionStatus, TransactionType
+from app.models.finance import AdjustmentReason, Buyer, Customer, Delivery, SalesLedger, Transaction, TransactionStatus, TransactionType
+from app.repositories.user_repo import UserRepository
+from app.services.balance_adjustment_view import describe, signed_amount_sql
 from app.services.buyer_service import BuyerService
 from app.services.reporting.common import FOOTER, farm_info, money, slug
 from app.services.reporting.document import Column, Figure, ReportDocument, Section, Table, Unit
@@ -25,6 +26,7 @@ from app.services.request_scope import FarmScope
 from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.clock import farm_now, local_date_sql
 from app.utils.numbers import to_decimal
+from app.utils.user_display import name_for_user
 
 ZERO = Decimal('0')
 _METHOD_NAMES = {'mpesa': 'M-Pesa', 'm-pesa': 'M-Pesa', 'cash': 'Cash', 'bank': 'Bank', 'cheque': 'Cheque'}
@@ -41,7 +43,7 @@ class _Account:
     sale_litres: object
     sale_rate: object
     sale_amount: object
-    payment_owner: object    # Transaction column the payments belong to the buyer by
+    payment_owner: object    # Transaction column the payments and adjustments belong to the buyer by
 
 
 def _account(tenant_id: int, buyer_id: int) -> _Account:
@@ -86,6 +88,33 @@ def _payments_after(tenant_id: int, account: _Account, end: date) -> Decimal:
     ).scalar())
 
 
+def _adjustment_filters(tenant_id: int, account: _Account) -> list:
+    return [
+        Transaction.tenant_id == tenant_id, account.payment_owner == account.id,
+        Transaction.adjustment_reason.isnot(None), Transaction.status == TransactionStatus.POSTED.value,
+    ]
+
+
+def _adjusted_after(tenant_id: int, account: _Account, end: date) -> Decimal:
+    return to_decimal(db.session.query(func.coalesce(func.sum(signed_amount_sql()), 0)).filter(
+        *_adjustment_filters(tenant_id, account), local_date_sql(Transaction.timestamp) > end,
+    ).scalar())
+
+
+def _adjustments(tenant_id: int, account: _Account, start: date, end: date) -> list:
+    day = local_date_sql(Transaction.timestamp)
+    return db.session.query(
+        Transaction.id, day.label('day'), signed_amount_sql().label('amount'), Transaction.adjustment_reason.label('reason'),
+        Transaction.adjustment_note.label('note'), Transaction.recorded_by,
+    ).filter(*_adjustment_filters(tenant_id, account), day.between(start, end)).order_by(day, Transaction.id).all()
+
+
+def _adjustment_details(row, people: dict) -> str:
+    name = name_for_user(people.get(row.recorded_by))
+    text = describe(row.reason, row.note)
+    return f'{text} (by {name})' if name else text
+
+
 def _sales(tenant_id: int, account: _Account, start: date, end: date) -> list:
     table = account.sale_table
     return db.session.query(
@@ -121,6 +150,10 @@ COLUMNS = (
     Column('paid', 'Paid (KES)', Unit.KES),
     Column('balance', 'Balance (KES)', Unit.KES),
 )
+# Only on a statement that has an adjustment: up is positive, down negative.
+ADJUSTED = Column('adjusted', 'Adjusted (KES)', Unit.KES)
+# Same day: an opening balance, the milk, the money paid for it, then the other adjustments.
+OPENING, SALE, PAYMENT, ADJUSTMENT = range(4)
 
 
 def build(scope: FarmScope, buyer_id: int, start: date, end: date, *, generated_at=None) -> ReportDocument:
@@ -128,33 +161,43 @@ def build(scope: FarmScope, buyer_id: int, start: date, end: date, *, generated_
     account = _account(tenant_id, buyer_id)
     sales = _sales(tenant_id, account, start, end)
     payments = _payments(tenant_id, account, start, end)
+    adjustments = _adjustments(tenant_id, account, start, end)
+    people = UserRepository.by_ids({row.recorded_by for row in adjustments} - {None}, tenant_id)
 
     total_litres = sum((to_decimal(row.litres) for row in sales), ZERO)
     total_charged = sum((to_decimal(row.amount) for row in sales), ZERO)
     total_paid = sum((to_decimal(row.amount) for row in payments), ZERO)
-    closing = account.balance_now - _sales_after(tenant_id, account, end) + _payments_after(tenant_id, account, end)
-    opening = closing - total_charged + total_paid
+    total_adjusted = sum((to_decimal(row.amount) for row in adjustments), ZERO)
+    closing = (account.balance_now - _sales_after(tenant_id, account, end) + _payments_after(tenant_id, account, end)
+               - _adjusted_after(tenant_id, account, end))
+    opening = closing - total_charged + total_paid - total_adjusted
 
-    # Same day: the milk first, then the money paid for it.
-    lines = [(row.date, 0, row.id, row) for row in sales] + [(row.day, 1, row.id, row) for row in payments]
+    lines = [(row.date, SALE, row.id, row) for row in sales] + [(row.day, PAYMENT, row.id, row) for row in payments] + [
+        (row.day, OPENING if row.reason == AdjustmentReason.OPENING_BALANCE else ADJUSTMENT, row.id, row) for row in adjustments]
     lines.sort(key=lambda line: line[:3])
 
     rows = [{'date': start, 'details': 'Opening balance', 'litres': None, 'rate': None,
-             'charged': None, 'paid': None, 'balance': money(opening)}]
+             'charged': None, 'paid': None, 'adjusted': None, 'balance': money(opening)}]
     balance = opening
     for day, kind, _, row in lines:
         amount = to_decimal(row.amount)
-        if kind == 0:
+        if kind == SALE:
             balance += amount
             rows.append({'date': day, 'details': 'Milk supplied', 'litres': money(row.litres),
-                         'rate': money(row.rate), 'charged': money(amount), 'paid': None, 'balance': money(balance)})
-        else:
+                         'rate': money(row.rate), 'charged': money(amount), 'paid': None, 'adjusted': None,
+                         'balance': money(balance)})
+        elif kind == PAYMENT:
             balance -= amount
             rows.append({'date': day, 'details': _payment_details(row), 'litres': None, 'rate': None,
-                         'charged': None, 'paid': money(amount), 'balance': money(balance)})
+                         'charged': None, 'paid': money(amount), 'adjusted': None, 'balance': money(balance)})
+        else:
+            balance += amount
+            rows.append({'date': day, 'details': _adjustment_details(row, people), 'litres': None, 'rate': None,
+                         'charged': None, 'paid': None, 'adjusted': money(amount), 'balance': money(balance)})
 
     totals = {'date': None, 'details': 'Totals and closing balance', 'litres': money(total_litres), 'rate': None,
-              'charged': money(total_charged), 'paid': money(total_paid), 'balance': money(closing)}
+              'charged': money(total_charged), 'paid': money(total_paid), 'adjusted': money(total_adjusted),
+              'balance': money(closing)}
 
     balance_note = 'A positive balance is owed to the farm; a negative balance is a credit held for the buyer.'
     summary = Section(key='summary', title='Summary', figures=(
@@ -162,10 +205,11 @@ def build(scope: FarmScope, buyer_id: int, start: date, end: date, *, generated_
         Figure('litres_supplied', 'Milk supplied', money(total_litres), Unit.LITRES),
         Figure('total_charged', 'Charged for milk', money(total_charged), Unit.KES),
         Figure('total_paid', 'Payments received', money(total_paid), Unit.KES),
+        *((Figure('total_adjusted', 'Balance adjustments', money(total_adjusted), Unit.KES),) if adjustments else ()),
         Figure('closing_balance', f'Closing balance on {_day(end)}', money(closing), Unit.KES, note=balance_note),
     ))
     transactions = Section(key='transactions', title='Transactions', tables=(
-        Table(key='lines', title='Sales and payments', columns=COLUMNS, rows=tuple(rows), totals=totals,
+        Table(key='lines', title='Sales and payments', columns=(*COLUMNS[:-1], ADJUSTED, COLUMNS[-1]) if adjustments else COLUMNS, rows=tuple(rows), totals=totals,
               note=None if lines else 'No sales or payments in this period.'),
     ))
 

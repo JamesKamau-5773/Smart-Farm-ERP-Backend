@@ -130,13 +130,21 @@ class ErrorCode:
     INVALID_LEVELS = _register('INVALID_LEVELS', 422, '`levels` is not a list of year, month, week, day.', 'Requests')
 
     # -- Farm records ------------------------------------------------------------------------
-    DUPLICATE_MILK_ENTRY = _register('DUPLICATE_MILK_ENTRY', 409, 'This cow already has a record for that session (`existing_log_id`).', 'Farm records')
+    DUPLICATE_MILK_ENTRY = _register('DUPLICATE_MILK_ENTRY', 409, 'This cow already has a record for that milking date and session, when saving one or moving one there (`existing_log_id`).', 'Farm records')
+    CONFIRMATION_REQUIRED = _register('CONFIRMATION_REQUIRED', 409, 'Nothing was saved: a delivery, an edit that changes its day or litres, or a bulk batch needs a confirmation first (`details.reasons`: `repeat`, `over_available`; `details.repeat`: the buyers who already have a delivery that day; `details.over_available`: `available_liters`, `day_liters`). Send it again with `confirm_repeat: true` (in a batch, on those rows), or `confirm_over_available: true`.', 'Farm records')
+    CALVING_UNDO_BLOCKED = _register('CALVING_UNDO_BLOCKED', 409, 'Other records depend on this calving, so it cannot be undone (`details.blocked_by`: `calf_has_records`, `calf_left_herd`, `later_breeding`, `later_milk`).', 'Farm records')
+    DUPLICATE_INSEMINATION = _register('DUPLICATE_INSEMINATION', 409, 'This cow already has an insemination that day with the same bull or straw, when recording one or editing one to match it; send confirm_repeat: true for a genuine second service (`details`: `existing_id`, `date`).', 'Farm records')
+    COW_DRY_ON_DATE = _register('COW_DRY_ON_DATE', 400, 'The cow was dry on the milking date (`details`: `cow_id`, `milking_date`, `dry_date`, null when not recorded).', 'Farm records')
+    COW_NOT_LACTATING = _register('COW_NOT_LACTATING', 409, 'Confirming that a cow is dried, or still milked, is only for a cow in the herd whose milking status is Lactating (`details`: `cow_id`, `milking_status`).', 'Farm records')
+    MILK_AFTER_DRY_DATE = _register('MILK_AFTER_DRY_DATE', 409, 'Milk is recorded on or after the dry date, so she was not dried then (`details`: `cow_id`, `dry_date`, `milk_dates`).', 'Farm records')
+    LEDGER_FARM_REQUIRED = _register('LEDGER_FARM_REQUIRED', 422, 'Nothing was saved: every money entry (a delivery, payment, cost, income or adjustment) belongs to one of the account\'s farms, and none could be decided (`details.reason`: `no_farm`: the account has no active farm; `several_farms`: it has more than one and the session names none, so sign in to one; `other_farm`: the farm named is not this account\'s).', 'Farm records')
     WITHDRAWAL_ACTIVE = _register('WITHDRAWAL_ACTIVE', 409, 'The cow is in a milk withdrawal period; send override_reason to release it.', 'Farm records')
     INSUFFICIENT_STOCK = _register('INSUFFICIENT_STOCK', 400, 'Not enough stock for the batch (`shortages`).', 'Farm records')
     STOCK_CHANGE_REQUIRES_MOVEMENT = _register('STOCK_CHANGE_REQUIRES_MOVEMENT', 400, 'Stock changes only through restock, use or stock count.', 'Farm records')
     ITEM_IN_USE = _register('ITEM_IN_USE', 409, 'The inventory item has history; archive it instead.', 'Farm records')
-    CUSTOMER_HAS_HISTORY = _register('CUSTOMER_HAS_HISTORY', 409, 'The customer has deliveries or payments; archive instead (`can_archive`).', 'Farm records')
+    CUSTOMER_HAS_HISTORY = _register('CUSTOMER_HAS_HISTORY', 409, 'The customer has deliveries, payments or adjustments; archive instead (`can_archive`; `POST /api/finance/customers/<id>/archive`). Checked before `CUSTOMER_HAS_BALANCE`, so a buyer with history gets this code whatever the balance.', 'Farm records')
     CUSTOMER_HAS_BALANCE = _register('CUSTOMER_HAS_BALANCE', 409, 'The customer still has a balance; settle it first.', 'Farm records')
+    CUSTOMER_ARCHIVE_CONFIRM_BALANCE = _register('CUSTOMER_ARCHIVE_CONFIRM_BALANCE', 409, 'Nothing was saved: the buyer still has a balance (`details.balance`, KES; above 0 the buyer owes the farm). Archiving keeps it on record, and in `total_outstanding_kes` of the Buyer List (also `archived_outstanding_kes`); send the archive again with `confirm_balance_kept: true`.', 'Farm records')
     STATEMENT_LINK_INVALID = _register('STATEMENT_LINK_INVALID', 404, 'Shared statement links are disabled.', 'Farm records')
     ATTACHMENT_LIMIT = _register('ATTACHMENT_LIMIT', 409, 'The ledger entry already has the maximum number of attachments.', 'Farm records')
 

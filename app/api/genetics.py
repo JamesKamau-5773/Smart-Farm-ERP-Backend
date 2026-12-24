@@ -9,6 +9,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 
+from app import db
 from app.models.genetics import GeneticProfile, GeneticTraitScore
 from app.models.user import Role
 from app.repositories.cow_repo import CowRepository
@@ -137,11 +138,9 @@ def upsert_animal_profile(cow_id: int):
         saved += 1
 
     if errors and saved == 0:
-        from app import db
         db.session.rollback()
         return error_response(ErrorCode.UNPROCESSABLE, 'No trait scores were saved.', status=422, extra={'errors': errors})
 
-    from app import db
     db.session.commit()
 
     response = {'profile': profile.to_dict(), 'saved': saved}
@@ -204,6 +203,7 @@ def project_calf_scores(calf_cow_id: int):
         )
     except ValueError as exc:
         return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
+    db.session.commit()
 
     return jsonify({'profile': profile.to_dict()}), 201
 

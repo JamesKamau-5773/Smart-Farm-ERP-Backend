@@ -4,16 +4,18 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
 from app.models.livestock import VetVisit
+from app.services.follow_up_rules import waiting_records
 
 
 class VetVisitRepository:
     @staticmethod
-    def create(*, tenant_id: int, animal_id: int, vet_id: int, visit_date: date, reason_for_visit: str, diagnosis: str = None, medications=None, recommendations: str = None, remarks: str = None, observations: str = None, severity: str = 'Medium', follow_up_required: bool = False, follow_up_date=None, follow_up_status: str = 'Not Required', follow_up_completed_at=None) -> VetVisit:
+    def create(*, tenant_id: int, animal_id: int, vet_id: int, visit_date: date, reason_for_visit: str = None, diagnosis: str = None, medications=None, recommendations: str = None, remarks: str = None, observations: str = None, severity: str = None, follow_up_required: bool = False, follow_up_date=None, follow_up_status: str = None, follow_up_completed_at=None, vet_name: str = None) -> VetVisit:
         try:
             visit = VetVisit(
                 tenant_id=tenant_id,
                 animal_id=animal_id,
                 vet_id=vet_id,
+                vet_name=vet_name,
                 visit_date=visit_date,
                 reason_for_visit=reason_for_visit,
                 diagnosis=diagnosis,
@@ -45,10 +47,16 @@ class VetVisitRepository:
     @staticmethod
     def list_pending_follow_ups(tenant_id: int) -> list:
         return VetVisit.query.filter(
-            VetVisit.tenant_id == tenant_id,
-            VetVisit.follow_up_required.is_(True),
-            VetVisit.follow_up_status.in_(['Pending', 'Scheduled', 'Overdue']),
+            VetVisit.tenant_id == tenant_id, waiting_records(),
         ).order_by(VetVisit.follow_up_date.asc().nulls_last(), VetVisit.id.desc()).all()
+
+    @staticmethod
+    def count_each(tenant_id: int, conditions: dict) -> dict:
+        """How many of the farm's records meet each named condition."""
+        row = db.session.query(*(
+            db.func.count().filter(condition).label(name) for name, condition in conditions.items()
+        )).select_from(VetVisit).filter(VetVisit.tenant_id == tenant_id).one()
+        return dict(row._mapping)
 
     @staticmethod
     def save() -> None:

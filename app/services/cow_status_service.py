@@ -1,139 +1,81 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from dateutil.relativedelta import relativedelta
 
-from app.models.livestock import CowStatus, LactationCycle
+from app.models.livestock import CowStatus
 from app.utils.clock import farm_today
 if TYPE_CHECKING:
     from app.models.livestock import Cow
 from app.repositories.breeding_repo import BreedingLogRepository
+from app.services.breeding_status_service import BreedingStatusService
+from app.services.drying_question_service import DryingQuestionService
+from app.services.drying_schedule_service import DryingScheduleService
+from app.services.milking_status_service import MilkingStatusService
 
 
 class CowStatusService:
-    """Computes herd-register display fields the frontend must never derive itself.
+    """Puts an animal's display fields together, so every consumer (herd list, animal passport,
+    PDF export) reports the same backend-owned truth.
 
-    current_status only tracks lifecycle/reproductive stage (Calf/Heifer/Lactating/
-    Dry/Pregnant); pregnancy status, days-in-milk, and days-open are derived here
-    from the breeding_logs and lactation_cycles tables so every consumer (herd list,
-    animal passport, PDF export) reports the same backend-owned truth.
+    The two statuses belong to their owners: MilkingStatusService and BreedingStatusService.
+    ``current_status`` is the deprecated combination of both (Pregnant hides the milking status).
     """
 
-    NOT_APPLICABLE = "Not Applicable"
-    OPEN = "Open"
-    PREGNANT = "Pregnant"
-    BRED_PENDING = "Bred - Pending"
+    @staticmethod
+    def compute_current_status(cow: "Cow") -> str | None:
+        """Deprecated combined status, kept as it was while the frontend still reads it."""
+        if BreedingStatusService.is_marked_pregnant(cow):
+            return BreedingStatusService.PREGNANT
+        return MilkingStatusService.lifecycle(cow)
 
     @staticmethod
-    def compute_current_status(cow: "Cow") -> str:
-        """
-        Computes the current status of a cow, respecting manual overrides
-        for 'Lactating' or 'Dry' status, before falling back to derived logic.
-        """
-        # 1. Pregnancy is the primary reproductive status, including for
-        # cows that are still lactating when pregnancy is confirmed.
-        if cow.pregnancy_status == 'Pregnant':
-            return CowStatusService.PREGNANT
-
-        # 2. Respect explicit status set by calving or drying-off events.
-        if cow.status in (CowStatus.LACTATING, CowStatus.DRY):
-            return cow.status
-
-        # 3. Check for historical lactation cycles to determine status.
-        latest_cycle = (
-            LactationCycle.query
-            .filter(LactationCycle.cow_id == cow.id)
-            .order_by(LactationCycle.actual_calving_date.desc())
-            .first()
-        )
-
-        if latest_cycle:
-            # Has calved before. Is she currently milking or dry? LactationCycle has no end date:
-            # a cycle ends when it is closed (is_active False) or its drying-off date has passed.
-            dried_off = latest_cycle.is_active is False or (
-                latest_cycle.drying_date is not None and latest_cycle.drying_date <= farm_today()
-            )
-            return CowStatus.DRY if dried_off else CowStatus.LACTATING
-
-        # 4. No calving history, so she's a Calf or Heifer based on age.
-        if not cow.date_of_birth:
-            return CowStatus.HEIFER  # Default for unknown age
-
-        age = relativedelta(farm_today(), cow.date_of_birth)
-        # Industry standard: calf until ~1 year, then heifer until first calving.
-        return CowStatus.CALF if age.years < 1 else CowStatus.HEIFER
-
-    @staticmethod
-    def compute_pregnancy_status(cow, tenant_id: int) -> str:
-        # A calf cannot be pregnant. Determine if it's a calf by age.
-        age = relativedelta(farm_today(), cow.date_of_birth) if cow.date_of_birth else None
-        if age and age.years < 1:
-            return CowStatusService.NOT_APPLICABLE
-
-        # The cow.pregnancy_status field is the authoritative source, updated by breeding workflows.
-        if cow.pregnancy_status == "Pregnant":
-            return CowStatusService.PREGNANT
-
-        # Fallback to breeding log for 'Bred - Pending' status if master record is not yet 'Pregnant'.
-        latest_log = BreedingLogRepository.get_most_recent_for_cow(cow.id, tenant_id)
-        if latest_log and latest_log.status == "Pending":
-            return CowStatusService.BRED_PENDING
-
-        # Default to Open if not pregnant and no pending insemination.
-        return CowStatusService.OPEN
+    def compute_days_since_calving(cow) -> int | None:
+        """From her last calving to the farm's today; None when there is none or its day is not known."""
+        calved = MilkingStatusService.last_calving_date(cow)
+        return max((farm_today() - calved).days, 0) if calved is not None else None
 
     @staticmethod
     def compute_days_in_milk(cow) -> int | None:
-        if CowStatusService.compute_current_status(cow) != CowStatus.LACTATING:
+        if MilkingStatusService.compute(cow) != CowStatus.LACTATING:
             return None
-
-        latest_cycle = (
-            LactationCycle.query
-            .filter(
-                LactationCycle.cow_id == cow.id,
-                LactationCycle.actual_calving_date.isnot(None),
-            )
-            .order_by(LactationCycle.actual_calving_date.desc())
-            .first()
-        )
-        calving_date = (
-            latest_cycle.actual_calving_date
-            if latest_cycle is not None
-            else cow.last_calving_date
-        )
-        if calving_date is None:
-            return None
-        return max((farm_today() - calving_date).days, 0)
+        return CowStatusService.compute_days_since_calving(cow)
 
     @staticmethod
     def compute_days_open(cow, tenant_id: int) -> int | None:
-        latest_cycle = (
-            LactationCycle.query
-            .filter(
-                LactationCycle.cow_id == cow.id,
-                LactationCycle.actual_calving_date.isnot(None),
-            )
-            .order_by(LactationCycle.actual_calving_date.desc())
-            .first()
-        )
-        if latest_cycle is None or latest_cycle.actual_calving_date is None:
+        """From her last calving to the insemination that made her pregnant, or to today while she is not.
+
+        An insemination before that calving led to it or to an earlier one, so it never counts. None
+        when she is pregnant from an insemination nobody recorded: its day is not known.
+        """
+        if not BreedingStatusService.is_marked_pregnant(cow):
+            return CowStatusService.compute_days_since_calving(cow)
+        calved = MilkingStatusService.last_calving_date(cow)
+        confirmed = BreedingLogRepository.get_active_pregnancy_for_cow(cow.id, tenant_id)
+        if calved is None or confirmed is None or confirmed.insemination_date < calved:
             return None
-
-        latest_pregnant_log = BreedingLogRepository.get_most_recent_pregnant_for_cow(cow.id, tenant_id)
-        if latest_pregnant_log is not None and latest_pregnant_log.insemination_date is not None:
-            return max((latest_pregnant_log.insemination_date - latest_cycle.actual_calving_date).days, 0)
-
-        latest_log = BreedingLogRepository.get_most_recent_for_cow(cow.id, tenant_id)
-        if latest_log is None or latest_log.insemination_date is None:
-            return max((farm_today() - latest_cycle.actual_calving_date).days, 0)
-
-        return max((farm_today() - latest_cycle.actual_calving_date).days, 0)
+        return (confirmed.insemination_date - calved).days
 
     @staticmethod
-    def compute_status_fields(cow, tenant_id: int) -> dict:
+    def compute_status_fields(cow, tenant_id: int, *, drying_questions: dict[int, str] | None = None) -> dict:
+        """``drying_questions``: the farm's (DryingQuestionService.on_farm) when the caller lists cows, to ask once."""
+        breeding_status = BreedingStatusService.compute(cow, tenant_id)
+        dry_date = MilkingStatusService.dry_date(cow)
+        calved = MilkingStatusService.last_calving_date(cow)
+        last_calving = calved.isoformat() if calved else None
         return {
-            "current_status": CowStatusService.compute_current_status(cow),
-            "pregnancy_status": CowStatusService.compute_pregnancy_status(cow, tenant_id),
+            "milking_status": MilkingStatusService.compute(cow),
+            "breeding_status": breeding_status,
+            "dry_date": dry_date.isoformat() if dry_date else None,
+            "has_calved": MilkingStatusService.has_calved(cow),
+            "last_calving_date": last_calving,
+            "last_calved": last_calving,  # deprecated copies of last_calving_date
+            "lastCalved": last_calving,
+            "current_status": CowStatusService.compute_current_status(cow),  # deprecated
+            "pregnancy_status": breeding_status,  # deprecated name of breeding_status
+            "days_since_calving": CowStatusService.compute_days_since_calving(cow),
             "days_in_milk": CowStatusService.compute_days_in_milk(cow),
             "days_open": CowStatusService.compute_days_open(cow, tenant_id),
+            "drying": DryingScheduleService.compute(cow).as_dict(),
+            "drying_question": (DryingQuestionService.for_cow(cow) if drying_questions is None
+                                else drying_questions.get(cow.id)),
         }

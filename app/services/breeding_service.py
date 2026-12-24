@@ -18,8 +18,11 @@ from app.repositories.breeding_repo import (
 )
 from app.repositories.cow_repo import CowRepository
 from app import db
-from app.models.livestock import CowStatus, HeatObservation
+from app.models.livestock import HeatObservation
 from app.services.animal_timeline_service import AnimalTimelineService
+from app.services.animal_timeline_view import insemination_details
+from app.services.insemination_duplicate_guard import InseminationDuplicateGuard
+from app.services.insemination_outcome_service import Check, InseminationOutcomeService
 from app.services.reproduction_service import ReproductionService
 from app.services.breeding_reminder_service import BreedingReminderService
 from app.utils.clock import farm_today, to_farm_date
@@ -378,10 +381,47 @@ class BreedingService:
             }
             for item in items
         ]
-        return payload
+        return {"items": payload, "summary": {"total_straws": sum(item.stock_level for item in items)}}
+
+    @staticmethod
+    def _take_straw(semen):
+        """Uses one straw from the farm's stock (never below zero); returns what is left, None for a vet's."""
+        if semen is None:
+            return None
+        semen.stock_level = max(semen.stock_level - 1, 0)
+        return semen.stock_level
+
+    @staticmethod
+    def announce_insemination(log) -> None:
+        """Puts a saved insemination on the timeline. Call it after the commit."""
+        milestones = ReproductionService.calculate_milestones(log.insemination_date)
+        sire_label = log.semen.bull_name if log.semen else log.external_sire_code or "Unknown sire"
+        AnimalTimelineService.record_event(
+            tenant_id=log.tenant_id,
+            cow_id=log.cow_id,
+            event_type='breeding',
+            title=f'Inseminated with {sire_label}',
+            description=AnimalTimelineService.insemination_description(milestones["expected_calving_date"]),
+            event_date=log.insemination_date,
+            event_data={
+                'breeding_log_id': log.id,
+                'provided_by': log.provided_by,
+                'expected_calving_date': milestones['expected_calving_date'].isoformat(),
+                'pregnancy_check_date': milestones['pregnancy_check_date'].isoformat(),
+                'status': log.status,
+            },
+        )
 
     @staticmethod
     def log_insemination(tenant_id: int, data: dict):
+        """Records an insemination and queues its two reminders."""
+        response = BreedingService.record_insemination(tenant_id, data)
+        BreedingReminderService.schedule(BreedingLogRepository.get_by_id_for_tenant(response["id"], tenant_id))
+        return response
+
+    @staticmethod
+    def record_insemination(tenant_id: int, data: dict):
+        """The insemination itself, without reminders (the demo farm has nobody to remind)."""
         cow_identifier = data.get("cow_id", data.get("cowId"))
         semen_identifier = data.get("semen_id", data.get("semenId"))
         if not semen_identifier:
@@ -416,6 +456,22 @@ class BreedingService:
         if not livestock:
             raise ApiError(ErrorCode.NOT_FOUND, "Cow not found.", 404)
 
+        semen = BreedingService._resolve_semen(tenant_id, semen_identifier, provided_by)
+        resolved_external_sire_code = None
+
+        if provided_by == "FARM":
+            if not semen:
+                raise ApiError(ErrorCode.NOT_FOUND, "Semen inventory item not found for this tenant.", 404)
+            if sire_pta_scores_raw in (None, "") and isinstance(semen.traits_to_improve, dict):
+                sire_pta_scores_raw = semen.traits_to_improve
+        else:
+            resolved_external_sire_code = str(external_sire_code or semen_identifier or "").strip()
+            if not resolved_external_sire_code:
+                raise ApiError(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", 400)
+
+        InseminationDuplicateGuard.check(livestock, insemination_date, semen=semen,
+                                         external_sire_code=resolved_external_sire_code, data=data)
+
         heat_observation = None
         heat_observation_id = data.get("heat_observation_id", data.get("heatObservationId"))
         if heat_observation_id not in (None, ""):
@@ -427,23 +483,6 @@ class BreedingService:
                 raise ApiError(ErrorCode.VALIDATION_ERROR, "Heat observation belongs to a different cow.", 400)
             if heat_observation.breeding_log_id is not None:
                 raise ApiError(ErrorCode.CONFLICT, "Heat observation is already linked to an insemination.", 409)
-
-        semen = BreedingService._resolve_semen(tenant_id, semen_identifier, provided_by)
-        resolved_external_sire_code = None
-        stock_level_remaining = None
-
-        if provided_by == "FARM":
-            if not semen:
-                raise ApiError(ErrorCode.NOT_FOUND, "Semen inventory item not found for this tenant.", 404)
-            if semen.stock_level > 0:
-                semen.stock_level -= 1
-            stock_level_remaining = semen.stock_level
-            if sire_pta_scores_raw in (None, "") and isinstance(semen.traits_to_improve, dict):
-                sire_pta_scores_raw = semen.traits_to_improve
-        else:
-            resolved_external_sire_code = str(external_sire_code or semen_identifier or "").strip()
-            if not resolved_external_sire_code:
-                raise ApiError(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", 400)
 
         try:
             sire_pta_scores = BreedingService._parse_sire_pta_scores(sire_pta_scores_raw)
@@ -462,6 +501,7 @@ class BreedingService:
         farm_location = (data.get("farm_location") or data.get("farmLocation") or "").strip() or None
         is_repeat_service = bool(data.get("is_repeat_service", data.get("isRepeatService", False)))
 
+        stock_level_remaining = BreedingService._take_straw(semen)
         milestones = ReproductionService.calculate_milestones(insemination_date)
         log = BreedingLogRepository.create(
             tenant_id=tenant_id,
@@ -486,55 +526,14 @@ class BreedingService:
         if heat_observation is not None:
             heat_observation.breeding_log_id = log.id
 
-        cow_logs = BreedingLogRepository.list_by_cow(livestock.id, tenant_id)
-        latest_log_id = cow_logs[0].id
-        superseded_logs = []
-        for previous_log in cow_logs[1:]:
-            if previous_log.status == "Pending":
-                previous_log.status = "Failed"
-                superseded_logs.append(previous_log)
-
-        if log.id != latest_log_id:
-            log.status = "Failed"
+        ended = InseminationOutcomeService.register(log, livestock)
         db.session.commit()
+        InseminationOutcomeService.announce_ended(ended)
 
-        for superseded_log in superseded_logs:
-            AnimalTimelineService.record_event(
-                tenant_id=tenant_id,
-                cow_id=livestock.id,
-                event_type='breeding_status_update',
-                title='Insemination unsuccessful',
-                description='Superseded by a later insemination.',
-                event_date=superseded_log.insemination_date,
-                event_data={
-                    'breeding_log_id': superseded_log.id,
-                    'status': 'Failed',
-                    'reason': 'Superseded by a later insemination',
-                },
-            )
-
-        sire_label = semen.bull_name if semen else (resolved_external_sire_code or "Unknown sire")
-        AnimalTimelineService.record_event(
-            tenant_id=tenant_id,
-            cow_id=livestock.id,
-            event_type='breeding',
-            title=f'Inseminated with {sire_label}',
-            description=f'Status: {log.status} | Expected calving: {milestones["expected_calving_date"].isoformat()}',
-            event_date=insemination_date,
-            event_data={
-                'breeding_log_id': log.id,
-                'provided_by': log.provided_by,
-                'expected_calving_date': milestones['expected_calving_date'].isoformat(),
-                'pregnancy_check_date': milestones['pregnancy_check_date'].isoformat(),
-                'status': log.status,
-            },
-        )
+        BreedingService.announce_insemination(log)
 
         response = BreedingService._build_insemination_payload(log, milestones)
         response["stock_level_remaining"] = stock_level_remaining
-
-        BreedingReminderService.schedule(log)
-
         return response
 
     @staticmethod
@@ -580,6 +579,9 @@ class BreedingService:
                 raise ApiError(ErrorCode.VALIDATION_ERROR, "external_sire_code is required when provided_by is VET.", 400)
         else:
             external_sire_code = None
+
+        InseminationDuplicateGuard.check(livestock, insemination_date, semen=semen,
+                                         external_sire_code=external_sire_code, data=data, editing=log)
 
         try:
             service_fee = BreedingService._parse_service_fee(data.get("service_fee", data.get("serviceFee", log.service_fee)))
@@ -652,7 +654,7 @@ class BreedingService:
             breeding_log_id=log.id,
             cow_id=livestock.id,
             title=f'Inseminated with {sire_label}',
-            description=f'Status: {log.status} | Expected calving: {milestones["expected_calving_date"].isoformat()}',
+            description=AnimalTimelineService.insemination_description(milestones["expected_calving_date"]),
             event_date=insemination_date,
             event_data={
                 "breeding_log_id": log.id,
@@ -668,80 +670,39 @@ class BreedingService:
         return response
 
     @staticmethod
-    def update_breeding_status(tenant_id: int, log_id: int, data: dict):
+    def update_breeding_status(tenant_id: int, log_id: int, data: dict, user_id=None):
         status = BreedingService._normalize_status_input(data.get("status"))
         if status not in BreedingService.VALID_STATUSES:
             raise ApiError(ErrorCode.VALIDATION_ERROR, "status must be one of Pending, Pregnant, Failed, Calved.", 400)
-
-        log = BreedingLogRepository.get_by_id_for_tenant(log_id, tenant_id)
-        if not log:
-            raise ApiError(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", 404)
-
-        log.status = status
-
-        livestock = CowRepository.get_by_livestock_id(log.cow_id, tenant_id=tenant_id)
-        if livestock:
-            BreedingService._sync_cow_status_with_outcome(livestock, log)
-
-        db.session.commit()
-
-        AnimalTimelineService.record_event(
-            tenant_id=tenant_id,
-            cow_id=log.cow_id,
-            event_type='breeding_status_update',
-            title=f'Breeding status changed to {status}',
-            event_data={'breeding_log_id': log.id, 'status': status},
-        )
-
+        log = BreedingService._record_outcome(tenant_id, log_id, status, data, user_id)
         return {"message": "Breeding status updated.", "id": log.id, "status": log.status,
+                "insemination": insemination_details(log),
                 **ReproductionService.insemination_timing(log.insemination_date, log.status)}
 
     @staticmethod
-    def _sync_cow_status_with_outcome(livestock, log) -> None:
-        """Keeps the herd register's core status fields in step with breeding outcomes."""
-        if log.status == "Pregnant":
-            livestock.pregnancy_status = "Pregnant"
-            livestock.due_date = log.expected_calving_date
-        elif log.status == "Calved":
-            livestock.pregnancy_status = "Open"
-            livestock.due_date = None
-            livestock.status = CowStatus.LACTATING
-            if not livestock.last_calving_date:
-                livestock.last_calving_date = farm_today()
-        elif log.status == "Failed":
-            livestock.pregnancy_status = "Open"
-            livestock.due_date = None
+    def update_insemination_outcome(tenant_id: int, log_id: int, data: dict, user_id=None):
+        status = BreedingService._normalize_status_input(data.get("status"))
+        if status not in BreedingService.VALID_STATUSES - {"Pending"}:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, "Invalid outcome status", 400)
+        log = BreedingService._record_outcome(tenant_id, log_id, status, data, user_id)
+        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status,
+                "insemination": insemination_details(log),
+                **ReproductionService.insemination_timing(log.insemination_date, log.status)}
 
     @staticmethod
-    def update_insemination_outcome(tenant_id: int, log_id: int, data: dict):
-        status = BreedingService._normalize_status_input(data.get("status"))
-        if status not in {"Pregnant", "Failed", "Calved"}:
-            raise ApiError(ErrorCode.VALIDATION_ERROR, "Invalid outcome status", 400)
-
+    def _record_outcome(tenant_id: int, log_id: int, status: str, data: dict, user_id):
+        check = Check.from_request(data)
         log = BreedingLogRepository.get_by_id_for_tenant(log_id, tenant_id)
         if not log:
             raise ApiError(ErrorCode.NOT_FOUND, "Breeding log not found for this tenant.", 404)
-
-        log.status = status
-
-        livestock = CowRepository.get_by_livestock_id(log.cow_id, tenant_id=tenant_id)
+        livestock = CowRepository.lock(log.cow_id, tenant_id)
         if not livestock:
             raise ApiError(ErrorCode.NOT_FOUND, "Livestock not found in registry.", 404)
-
-        BreedingService._sync_cow_status_with_outcome(livestock, log)
-
+        db.session.refresh(log)  # A double tap: the second waits for the lock, then sees the first one's outcome.
+        outcome = InseminationOutcomeService.apply(livestock, log, status, check)
         db.session.commit()
-
-        AnimalTimelineService.record_event(
-            tenant_id=tenant_id,
-            cow_id=log.cow_id,
-            event_type='breeding_status_update',
-            title=f'Breeding status changed to {status}',
-            event_data={'breeding_log_id': log.id, 'status': status},
-        )
-
-        return {"message": f"Insemination marked as {status}", "id": log.id, "status": log.status,
-                **ReproductionService.insemination_timing(log.insemination_date, log.status)}
+        InseminationOutcomeService.announce(outcome, user_id)
+        return log
 
     @staticmethod
     def bull_performance_summary(tenant_id: int):

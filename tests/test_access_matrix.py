@@ -33,8 +33,17 @@ ACTIONS = {
     'milk.hold.record': ('safety', 'safety', [('post', '/api/safety/holds', {'json': {}})]),
     'milk.test.record': ('safety', 'safety', [('post', '/api/safety/milk-tests', {'json': {}})]),
     'ledger.correct': ('finance', 'finance', [('post', '/api/finance/transactions/999/corrections', {'json': {}}),
-                                              ('post', '/api/transactions/999/corrections', {'json': {}})]),
+                                              ('post', '/api/transactions/999/corrections', {'json': {}}),
+                                              ('post', '/api/finance/transactions/999/convert-to-payment', {'json': {}})]),
     'ledger.receipt_photo.add': ('finance', 'finance', [('post', '/api/finance/transactions/999/attachments', {})]),
+    # Recorded while the archive routes still used role_required(FARMER).
+    'herd.animal.archive': ('herd', 'herd', [('delete', '/api/animals/999', {}), ('delete', '/api/herd/999', {})]),
+    # The same people as changing her milking status in the edit form.
+    'herd.animal.dry_off': ('herd', 'herd', [('patch', '/api/animals/999', {'json': {}}),
+                                             ('post', '/api/animals/999/dry-off', {'json': {}}),
+                                             ('post', '/api/animals/999/still-milking', {})]),
+    # The owner's own; given to a person, never with a role or page (tests/test_calving_undo_access.py).
+    'herd.calving.undo': ('herd', 'herd', [('post', '/api/animals/999/calvings/999/undo', {'json': {'reason': 'x'}})]),
     'inventory.item.archive': ('inventory', 'inventory', [('post', '/api/inventory/items/999/archive', {})]),
     'inventory.item.restore': ('inventory', 'inventory', [('post', '/api/inventory/items/999/restore', {})]),
     'staff.onboard': ('member_admin', 'member_admin', [('post', '/api/onboarding/invite', {'json': {}}),
@@ -76,7 +85,11 @@ NEW = {'farm.settings.update': {Role.FARMER, Role.FARM_ADMIN, Role.ADMIN},
        # Added with heat alerts for farm hands: every farm role with default pages but CUSTOMER.
        'breeding.heats_due.view': HEAT_ALERT_ROLES,
        # Added so farm hands can record heats (a cow still in the herd only, without the breeding page).
-       'breeding.heat_observation.create': HEAT_ALERT_ROLES}
+       'breeding.heat_observation.create': HEAT_ALERT_ROLES,
+       'herd.calving.undo': {Role.FARMER, 'FARMER@cooperative'}}
+# Routes added to a recorded action later, so the fixture (the "before") has no answer for them. Each
+# must answer exactly as the action's recorded routes do ("paths disagree" below).
+ADDED_ROUTES = {'ledger.correct': {'POST /api/finance/transactions/999/convert-to-payment'}}
 # Agreed in Phase 1d: the member dashboard (a frontend page of links, no route) opens to every
 # farm member with pages. Before, the frontend showed it to FARMER only.
 MEMBER_DASHBOARD_BEFORE = {Role.FARMER, 'FARMER@cooperative'}
@@ -181,11 +194,17 @@ class AccessMatrixTestCase(BaseTestCase):
                 allowed = {subject for subject in SUBJECTS if any(observed[name][subject]['default'].values())}
                 self.assertEqual(allowed, NEW[name], name)
             elif name not in CHANGED:
-                self.assertEqual(observed[name], recorded[name], f'{name}: what the backend allows changed')
+                self.assertEqual(self._without_added_routes(name, observed[name]), recorded[name], f'{name}: what the backend allows changed')
         self.assertEqual(mismatches, [])
         self._assert_unit_helper_change(observed, recorded)
         self._assert_milk_release_change(observed, recorded)
         self._assert_member_dashboard_change()
+
+    @staticmethod
+    def _without_added_routes(name, answers):
+        added = ADDED_ROUTES.get(name, set())
+        return {subject: {case: {route: allowed for route, allowed in results.items() if route not in added}
+                          for case, results in cases.items()} for subject, cases in answers.items()}
 
     def _assert_unit_helper_change(self, observed, recorded):
         """The agreed change, stated exactly: same answer on both paths, by feeding/feed pages."""

@@ -55,4 +55,4 @@ def all_jobs() -> List[Job]:
 
 def _load_jobs() -> None:
     # Importing the job modules registers them.
-    from app.jobs import demo_refresh, idempotency_cleanup  # noqa: F401
+    from app.jobs import demo_refresh, drying_reminders, idempotency_cleanup  # noqa: F401

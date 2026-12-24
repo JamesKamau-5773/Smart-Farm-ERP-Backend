@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
+
 from app import db
 from app.models.messaging import ChatFlow, ChatStep
 from app.models.tenant import Tenant
@@ -10,8 +12,10 @@ from app.repositories.cow_repo import CowRepository
 from app.services import subscription_service
 from app.services import whatsapp_message_service as messages
 from app.services.audit_service import record_audit
+from app.services.breeding_status_service import BreedingStatusService
 from app.services.production_service import ProductionService
 from app.services.subscription_status import Status
+from app.utils.clock import farm_today, to_farm_date
 
 
 class CommandId:
@@ -78,6 +82,21 @@ def extract_command_id(message: dict) -> str:
     if text in _MENU_TEXT_SYNONYMS:
         return CommandId.OPEN_MENU
     return text
+
+
+def sent_on(message: dict) -> date:
+    """The farm's day on which the person sent this message (Meta's ``timestamp``, in Unix seconds), however
+    late it arrives. Without a readable one: the day it arrives."""
+    try:
+        return to_farm_date(datetime.fromtimestamp(int(message.get('timestamp')), timezone.utc))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return farm_today()
+
+
+def _milk_entry(context: dict) -> str:
+    """The entry in words, as the question and the answer to Confirm both show it."""
+    day = date.fromisoformat(context['milking_date']).strftime('%d %b %Y')
+    return f"{context['amount']}L for {context['tag_number']} ({context['session']}, {day})"
 
 
 def route_command(session, message: dict) -> dict:
@@ -179,13 +198,13 @@ def _handle_awaiting_milk_yield(session, user, command_id: str, message: dict) -
 
     context = dict(session.payload_context or {})
     context['amount'] = amount
+    # The day of this message, not of Confirm, which may come after midnight. The question shows it.
+    context['milking_date'] = sent_on(message).isoformat()
     ChatSessionRepository.advance(
         session, ChatFlow.LOG_MILK, ChatStep.AWAITING_CONFIRM,
         payload_context=context, expected_command_ids=[CommandId.CONFIRM_YES, CommandId.CONFIRM_NO],
     )
-    return messages.build_confirm_buttons_message(
-        f"Save {amount}L for {context.get('tag_number')} ({context.get('session')})?"
-    )
+    return messages.build_confirm_buttons_message(f"Save {_milk_entry(context)}?")
 
 
 def _handle_awaiting_confirm(session, user, command_id: str, message: dict) -> dict:
@@ -201,13 +220,15 @@ def _handle_awaiting_confirm(session, user, command_id: str, message: dict) -> d
     tag_number = context.get('tag_number')
     milk_session = context.get('session')
     amount = context.get('amount')
+    milking_date = context.get('milking_date')
 
-    if not (cow_id and milk_session and amount):
+    if not (cow_id and milk_session and amount and milking_date):
         ChatSessionRepository.reset(session)
         return messages.build_text_message("Something went wrong with that entry. Please start again from the menu.")
 
     response = ProductionService.log_daily_yield(
         cow_id=cow_id, amount=amount, session=milk_session, user_id=user.id, tenant_id=session.tenant_id,
+        milking_date=date.fromisoformat(milking_date),
         source=MilkLog.SOURCE_WHATSAPP,
     )
     body, status_code = response
@@ -225,7 +246,7 @@ def _handle_awaiting_confirm(session, user, command_id: str, message: dict) -> d
     )
     db.session.commit()
 
-    return messages.build_text_message(f"Logged {amount}L for {tag_number} ({milk_session}). Reply MENU for more options.")
+    return messages.build_text_message(f"Logged {_milk_entry(context)}. Reply MENU for more options.")
 
 
 def _handle_view_herd(session, user) -> dict:
@@ -239,7 +260,11 @@ def _handle_view_herd(session, user) -> dict:
     if not cows:
         return messages.build_text_message("No active animals found. Reply MENU for more options.")
 
-    lines = [f"- {cow.tag_number} ({cow.current_status})" for cow in cows[:_MAX_HERD_LIST_ROWS]]
+    lines = [
+        f"- {cow.tag_number}: milking {cow.milking_status or 'not confirmed'}, "
+        f"breeding {BreedingStatusService.compute(cow, session.tenant_id)}"
+        for cow in cows[:_MAX_HERD_LIST_ROWS]
+    ]
     suffix = "\n...and more" if len(cows) > _MAX_HERD_LIST_ROWS else ""
     return messages.build_text_message("Active herd:\n" + "\n".join(lines) + suffix + "\n\nReply MENU for more options.")
 

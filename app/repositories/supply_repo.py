@@ -5,7 +5,7 @@ from typing import Optional
 from datetime import timedelta
 
 from app import db
-from app.utils.clock import farm_day_bounds, farm_timestamp_for, utc_now
+from app.utils.clock import farm_day_bounds, farm_timestamp_for, local_date_sql, utc_now
 from app.utils.context import tenant_scope
 from app.models.supply import InventoryItem, InventoryTransaction, MilkLog, MilkDropAlert
 from app.services.inventory_costing_service import InventoryCostingService
@@ -243,20 +243,46 @@ class MilkRepository:
         return float(avg_yield or 0.0)
 
     @staticmethod
-    def find_session_log(cow_id: int, session: str, milking_date, tenant_id: int) -> Optional[MilkLog]:
+    def get_log(log_id: int, tenant_id: int) -> Optional[MilkLog]:
+        """The record as saved now, whatever this session read before."""
+        return MilkLog.query.filter_by(id=log_id, tenant_id=tenant_id).populate_existing().first()
+
+    @staticmethod
+    def find_session_log(cow_id: int, session: str, milking_date, tenant_id: int,
+                         other_than: Optional[int] = None) -> Optional[MilkLog]:
         """Returns an existing log for this cow, milking session and day, if one was already recorded.
+        ``other_than`` leaves out the record being edited.
 
         The day is the farm-local date of the stored timestamp, exactly as responses
         report it, so it matches the date the farmer saw when the entry was saved.
         """
         day_start, day_end = farm_day_bounds(milking_date)
-        return MilkLog.query.filter(
+        query = MilkLog.query.filter(
             MilkLog.tenant_id == tenant_id,
             MilkLog.cow_id == cow_id,
             func.lower(func.trim(MilkLog.session)) == str(session).strip().lower(),
             MilkLog.timestamp >= day_start,
             MilkLog.timestamp < day_end,
-        ).first()
+        )
+        if other_than is not None:
+            query = query.filter(MilkLog.id != other_than)
+        return query.order_by(MilkLog.id).first()
+
+    @staticmethod
+    def daily_totals(tenant_id: int, cow_ids, start, end) -> list:
+        """``(cow_id, day, litres)`` per cow and farm day with a record, ``start`` to ``end`` included, in order."""
+        day = local_date_sql(MilkLog.timestamp)
+        return db.session.query(MilkLog.cow_id, day.label('day'), func.sum(MilkLog.amount_liters)).filter(
+            MilkLog.tenant_id == tenant_id, MilkLog.cow_id.in_(list(cow_ids)), day >= start, day <= end,
+        ).group_by(MilkLog.cow_id, day).order_by(MilkLog.cow_id, day).all()
+
+    @staticmethod
+    def recorded_days_from(cow_id: int, tenant_id: int, day) -> list:
+        """The farm days on or after ``day`` with milk recorded for this cow, in order."""
+        recorded = local_date_sql(MilkLog.timestamp)
+        rows = db.session.query(recorded.label('day')).filter(
+            MilkLog.tenant_id == tenant_id, MilkLog.cow_id == cow_id, recorded >= day)
+        return [row.day for row in rows.distinct().order_by(recorded)]
 
     @staticmethod
     def create_log(
@@ -267,14 +293,14 @@ class MilkRepository:
         tenant_id: int,
         is_saleable: bool,
         is_anomaly: bool,
-        milking_date=None,
+        milking_date,
         source: str = MilkLog.SOURCE_APP,
         milker_employee_id: Optional[int] = None,
     ) -> MilkLog:
         """Creates a new milk log entry and sets its initial status."""
         now = utc_now()
-        # Preserve the farm's current time-of-day but honor an explicitly submitted milking date.
-        timestamp = farm_timestamp_for(milking_date, now) if milking_date else now
+        # The milking date, at the farm's current time of day.
+        timestamp = farm_timestamp_for(milking_date, now)
         log = MilkLog(
             cow_id=cow_id, amount_liters=Decimal(str(amount)), session=session,
             recorded_by=recorded_by, tenant_id=tenant_id, is_saleable=is_saleable,

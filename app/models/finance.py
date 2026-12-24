@@ -33,6 +33,13 @@ class TransactionCategory(str, enum.Enum):
     BUYER_PAYMENT = 'Buyer Payment'
 
 
+class AdjustmentReason(str, enum.Enum):
+    """Why a buyer's balance was adjusted by hand."""
+    OPENING_BALANCE = 'opening_balance'
+    PAYMENT_ENTERED_WRONGLY = 'payment_entered_wrongly'
+    OTHER = 'other'
+
+
 class PaymentStatus(str, enum.Enum):
     UNPAID = 'UNPAID'
     PAYABLE = 'PAYABLE'
@@ -121,10 +128,19 @@ class BuyerAuditLog(db.Model):
 
 class Customer(db.Model):
     __tablename__ = 'customers'
+
+    ACTIVE = 'Active'
+    INACTIVE = 'Inactive'
+
     id = db.Column(db.Integer, primary_key=True)
     tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id'), nullable=False, index=True)
     name = db.Column(db.String(120), nullable=False)
     phone_number = db.Column(db.String(20), nullable=False)
+    # As given; null when nobody said.
+    contact_person = db.Column(db.String(120), nullable=True)
+    email = db.Column(db.String(120), nullable=True)
+    address = db.Column(db.String(255), nullable=True)
+    customer_type = db.Column(db.String(50), nullable=True)
     daily_contract_liters = db.Column(db.Numeric(10, 2), default=0.0)
     agreed_rate_per_liter = db.Column(db.Numeric(10, 2), default=0.0)
     account_balance = db.Column(db.Numeric(10, 2), default=0.0, nullable=False)
@@ -263,6 +279,10 @@ class Transaction(db.Model):
         index=True,
     )
 
+    # Only on an adjustment of a buyer's balance: an AdjustmentReason value, and what was written with it.
+    adjustment_reason = db.Column(db.String(30), nullable=True)
+    adjustment_note = db.Column(db.String(255), nullable=True)
+
     payment_allocations = db.relationship('PaymentAllocation', backref='transaction', lazy=True, cascade='all, delete-orphan')
     correction_source = db.relationship(
         'Transaction',
@@ -279,10 +299,18 @@ class Transaction(db.Model):
     receipt = db.relationship('Receipt', back_populates='transaction', uselist=False, lazy=True)
 
     __table_args__ = (
-        db.UniqueConstraint('tenant_id', 'reference_code', name='uq_transactions_tenant_reference_code'),
+        # A reference (an M-Pesa code) is used once among entries that are not voided: voiding releases it, so a
+        # corrected payment's replacement keeps the payment's code (migration dfv01a2b3c4d).
+        db.Index('uq_transactions_tenant_reference_code_live', 'tenant_id', 'reference_code', unique=True,
+                 postgresql_where=db.text("status <> 'VOIDED' AND reference_code IS NOT NULL")),
         db.CheckConstraint(
             "(transaction_type = 'PAYMENT') = (category IN ('PAYMENT', 'BUYER_PAYMENT'))",
             name='ck_transactions_payment_classification',
+        ),
+        db.CheckConstraint(
+            "adjustment_reason IS NULL OR (adjustment_reason IN ('opening_balance', 'payment_entered_wrongly', 'other') "
+            "AND transaction_type IN ('DEBIT', 'CREDIT') AND customer_id IS NOT NULL)",
+            name='ck_transactions_adjustment',
         ),
         # Period totals filter and group on the farm-local date (app.utils.clock.local_date_sql).
         db.Index(

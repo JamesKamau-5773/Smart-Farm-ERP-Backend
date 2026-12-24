@@ -8,7 +8,7 @@ from app.models.livestock import Cow
 from app.models.supply import MilkDropAlert, MilkLog
 from app.models.tenant import Tenant
 from app.models.user import Role
-from app.utils.clock import utc_now
+from app.utils.clock import farm_today, utc_now
 from tests.base import BaseTestCase
 
 
@@ -26,7 +26,7 @@ class MilkRowPeopleTestCase(BaseTestCase):
                          content_type='application/json')
 
     def _post(self, **body):
-        body = {'cow_id': self.cow.id, 'amount': 10, 'session': 'Morning', **body}
+        body = {'cow_id': self.cow.id, 'amount': 10, 'session': 'Morning', 'milking_date': farm_today().isoformat(), **body}
         return self.client.post('/api/production/yield', data=json.dumps(body), content_type='application/json')
 
     def _rows(self):
@@ -109,7 +109,8 @@ class MilkersListTestCase(BaseTestCase):
 
     def test_herdsman_can_name_the_milker(self):
         response = self.client.post('/api/production/yield', data=json.dumps(
-            {'cow_id': self.cow.id, 'amount': 10, 'session': 'Morning', 'milker_id': self.on_leave.id}),
+            {'cow_id': self.cow.id, 'amount': 10, 'session': 'Morning', 'milking_date': farm_today().isoformat(),
+             'milker_id': self.on_leave.id}),
             content_type='application/json')
         self.assertEqual(response.status_code, 201, response.get_json())
         row = self.client.get('/api/production/yield').get_json()['items'][0]
@@ -145,7 +146,7 @@ class _MilkAverageBase(BaseTestCase):
 
     def _post(self, amount):
         response = self.client.post('/api/production/yield', data=json.dumps(
-            {'cow_id': self.cow.id, 'amount': amount, 'session': 'Evening'}), content_type='application/json')
+            {'cow_id': self.cow.id, 'amount': amount, 'session': 'Evening', 'milking_date': farm_today().isoformat()}), content_type='application/json')
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()['id']
 
@@ -256,7 +257,7 @@ class MilkRecordCorrectionTestCase(_MilkAverageBase):
         self._seed(1, 20)
         evening = self._post(1.2)
         morning = self.client.post('/api/production/yield', data=json.dumps(
-            {'cow_id': self.cow.id, 'amount': 5, 'session': 'Morning'}), content_type='application/json')
+            {'cow_id': self.cow.id, 'amount': 5, 'session': 'Morning', 'milking_date': farm_today().isoformat()}), content_type='application/json')
         self.assertTrue(morning.get_json()['anomaly_detected'])
         self.assertEqual(MilkDropAlert.query.count(), 2)
         self._patch(evening, amount=12)

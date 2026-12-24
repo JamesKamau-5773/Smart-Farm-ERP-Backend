@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app import db
-from app.models.finance import Transaction, TransactionAttachment, TransactionAuditLog
+from app.models.finance import Transaction, TransactionAttachment, TransactionAuditLog, TransactionStatus
 
 
 class TransactionRepository:
@@ -12,6 +12,13 @@ class TransactionRepository:
         if for_update:
             query = query.with_for_update()
         return query.first()
+
+    @staticmethod
+    def reference_in_use(tenant_id: int, reference_code: str) -> bool:
+        """Whether an entry that is not voided has this reference: a voided entry releases its reference."""
+        return db.session.query(Transaction.query.filter(
+            Transaction.tenant_id == tenant_id, Transaction.reference_code == reference_code,
+            Transaction.status != TransactionStatus.VOIDED.value).exists()).scalar()
 
     @staticmethod
     def get_by_reference(tenant_id: int, reference_code: str) -> Transaction | None:

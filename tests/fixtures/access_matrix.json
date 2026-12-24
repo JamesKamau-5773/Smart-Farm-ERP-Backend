@@ -141,6 +141,320 @@
    }
   }
  },
+ "herd.animal.archive": {
+  "ADMIN": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_granted": {
+    "DELETE /api/animals/999": true,
+    "DELETE /api/herd/999": true
+   },
+   "page_removed": {
+    "DELETE /api/animals/999": false,
+    "DELETE /api/herd/999": false
+   }
+  }
+ },
+ "herd.animal.dry_off": {
+  "ADMIN": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "CUSTOMER": {
+   "default": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "FARMER": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "FARMER@cooperative": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "FARM_ADMIN": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "FARM_HAND": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "FARM_MANAGER": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "FARM_SUPERVISOR": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "SUPER_ADMIN": {
+   "default": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  },
+  "VETERINARY_DOCTOR": {
+   "default": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_granted": {
+    "PATCH /api/animals/999": true,
+    "POST /api/animals/999/dry-off": true,
+    "POST /api/animals/999/still-milking": true
+   },
+   "page_removed": {
+    "PATCH /api/animals/999": false,
+    "POST /api/animals/999/dry-off": false,
+    "POST /api/animals/999/still-milking": false
+   }
+  }
+ },
  "inventory.item.archive": {
   "ADMIN": {
    "default": {

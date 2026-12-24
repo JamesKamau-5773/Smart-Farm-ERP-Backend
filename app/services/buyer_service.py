@@ -8,6 +8,7 @@ from typing import Optional, Dict, Any
 from flask import g
 
 from app import db
+from app.services.archive_filter import list_status
 from app.models.finance import Buyer, BuyerAuditLog, SalesLedger, PaymentStatus, PaymentAllocation, Transaction, TransactionCategory
 from app.services.payment_service import PaymentService
 from app.utils.api_errors import ApiError, ErrorCode
@@ -206,12 +207,8 @@ class BuyerService:
     @staticmethod
     def list_for_tenant(tenant_id: int, status: Optional[str]) -> list:
         """The tenant's buyers by name: active ones (the default), archived ones, or all."""
-        key = (status or 'active').strip().lower()
-        if key not in BuyerService.LIST_STATUSES:
-            raise ApiError(ErrorCode.VALIDATION_ERROR, 'status must be one of active, archived, all.',
-                           fields={'status': 'invalid'})
         return Buyer.query.filter(
-            Buyer.tenant_id == tenant_id, Buyer.is_active.in_(BuyerService.LIST_STATUSES[key]),
+            Buyer.tenant_id == tenant_id, Buyer.is_active.in_(BuyerService.LIST_STATUSES[list_status(status)]),
         ).order_by(Buyer.name).all()
 
     @staticmethod

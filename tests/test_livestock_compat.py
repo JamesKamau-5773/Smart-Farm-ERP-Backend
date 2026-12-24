@@ -1,6 +1,7 @@
 import json
 from datetime import date
 
+from app.utils.clock import farm_today
 from app import db
 from app.models.livestock import Cow
 from app.models.user import Role
@@ -28,7 +29,7 @@ class LivestockCompatibilityTestCase(BaseTestCase):
         with self.client:
             response = self.client.post(
                 f'/api/operations/livestock/{self.cow.id}/milk',
-                data=json.dumps(dict(amount=12.5, session='Morning')),
+                data=json.dumps(dict(amount=12.5, session='Morning', milking_date=farm_today().isoformat())),
                 content_type='application/json'
             )
             self.assertEqual(response.status_code, 201)

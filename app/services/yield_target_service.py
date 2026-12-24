@@ -31,8 +31,8 @@ class YieldTargetService:
 
         # Allow LACTATING and DRY cows (DRY can transition to LACTATING)
         allowed_statuses = {CowStatus.LACTATING, CowStatus.DRY}
-        if cow.current_status not in allowed_statuses:
-            return False, f"Cow {cow.tag_number} is in {cow.current_status} status. Only LACTATING or DRY cows can have targets."
+        if cow.milking_status not in allowed_statuses:
+            return False, f"Cow {cow.tag_number} is in {cow.milking_status or 'unknown'} status. Only LACTATING or DRY cows can have targets."
 
         return True, ""
 
@@ -81,7 +81,7 @@ class YieldTargetService:
                 times_to_feed_daily=times_to_feed_daily,
             )
             # Set is_active based on cow status and persist
-            updated.apply_cow_status(cow.current_status)
+            updated.apply_cow_status(cow.milking_status)
             db.session.merge(updated)  # Re-attach after repository's commit
             db.session.commit()  # Persist is_active change
             
@@ -107,7 +107,7 @@ class YieldTargetService:
                 times_to_feed_daily=times_to_feed_daily,
             )
             # Set is_active based on cow status and persist
-            target.apply_cow_status(cow.current_status)
+            target.apply_cow_status(cow.milking_status)
             db.session.merge(target)  # Re-attach after repository's commit
             db.session.commit()  # Persist is_active change
             
@@ -137,7 +137,8 @@ class YieldTargetService:
             "cow_id": cow_id,
             "cow_tag": cow.tag_number,
             "cow_name": cow.name,
-            "cow_status": cow.current_status,
+            "cow_status": cow.current_status,  # deprecated
+            "milking_status": cow.milking_status,
             "target_liters": float(target.target_liters),
             "base_herd_feed_kg": float(target.base_herd_feed_kg),
             "times_to_feed_daily": target.times_to_feed_daily,
@@ -158,7 +159,8 @@ class YieldTargetService:
                 "cow_id": target.animal_id,
                 "cow_tag": cow.tag_number,
                 "cow_name": cow.name,
-                "cow_status": cow.current_status,
+                "cow_status": cow.current_status,  # deprecated
+                "milking_status": cow.milking_status,
                 "target_liters": float(target.target_liters),
                 "base_herd_feed_kg": float(target.base_herd_feed_kg),
                 "times_to_feed_daily": target.times_to_feed_daily,

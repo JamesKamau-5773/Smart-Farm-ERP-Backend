@@ -51,9 +51,9 @@ class AnimalYieldTargetService:
             raise ValueError(f'Cow {cow_id} not found for this tenant.')
 
         warnings = []
-        if validate_status and cow.current_status != CowStatus.LACTATING:
+        if validate_status and cow.milking_status != CowStatus.LACTATING:
             warnings.append(
-                f'Cow {cow.tag_number} is {cow.current_status}, not LACTATING. '
+                f'Cow {cow.tag_number} is {cow.milking_status or 'of unknown milking status'}, not LACTATING. '
                 'Target will be saved but feeding plan may exclude this cow.'
             )
 
@@ -65,7 +65,7 @@ class AnimalYieldTargetService:
         )
 
         # Set is_active based on cow status and update in database
-        target.apply_cow_status(cow.current_status)
+        target.apply_cow_status(cow.milking_status)
         
         from app import db
         db.session.merge(target)  # Re-attach to session after repository's commit

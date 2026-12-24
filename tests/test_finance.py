@@ -666,6 +666,7 @@ class FinanceTestCase(BaseTestCase):
                     'phone_number': '254700000009',
                     'daily_contract_liters': 12.5,
                     'is_active': False,
+                    'confirm_balance_kept': True,  # the buyer owes 100: archiving keeps it on record
                     'contact_person': '',
                     'email': '',
                     'address': '',

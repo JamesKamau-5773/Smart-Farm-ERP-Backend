@@ -4,7 +4,10 @@ from app.repositories.cow_repo import CowRepository
 from flask import jsonify
 from app import db
 from app.utils.clock import farm_timestamp_for, farm_today, to_farm_date, utc_now
-from app.utils.api_errors import ErrorCode, error_response
+from app.services.drying_question_service import DryingQuestionService
+from app.services.milk_duplicate_guard import MilkDuplicateGuard
+from app.services.milking_status_service import MilkingStatusService
+from app.utils.api_errors import ApiError, ErrorCode, error_response
 
 class ProductionService:
     # Set the anomaly threshold (e.g., a drop > 15% triggers a warning)
@@ -35,6 +38,27 @@ class ProductionService:
             f"{str(session).lower()} average. Health check recommended."
         )
         return True, average, warning
+
+    @staticmethod
+    def refuse_if_future(day) -> None:
+        """Nobody has milked tomorrow's milk yet, by the farm's calendar (Africa/Nairobi)."""
+        if day > farm_today():
+            raise ApiError(ErrorCode.VALIDATION_ERROR, 'milking_date cannot be in the future.', 400,
+                           fields={'milking_date': 'in_future'})
+
+    @staticmethod
+    def refuse_if_dry(cow, day) -> None:
+        """No milk for a day she was dry. Judged by the milking date, so an entry from before she
+        dried off is accepted however late it arrives."""
+        if not MilkingStatusService.was_dry_on(cow, day):
+            return
+        dry_date = MilkingStatusService.dry_date(cow)
+        raise ApiError(
+            ErrorCode.COW_DRY_ON_DATE,
+            f"{cow.name or cow.tag_number} was dry on {day.isoformat()} and should not be milked.",
+            details={'cow_id': cow.id, 'milking_date': day.isoformat(),
+                     'dry_date': dry_date.isoformat() if dry_date else None},
+        )
 
     @staticmethod
     def recheck_drop(log: MilkLog, previous_date, user_id: int | None = None) -> None:
@@ -71,16 +95,52 @@ class ProductionService:
                     alert.investigated_at = utc_now()
 
         if is_drop and (not was_drop or moved):
-            if not MilkRepository.has_drop_alert(log.cow_id, log.tenant_id, new_date):
+            if not MilkRepository.has_drop_alert(log.cow_id, log.tenant_id, new_date) and \
+                    not DryingQuestionService.is_suspected_dry(CowRepository.get_by_id(log.cow_id, log.tenant_id)):
                 MilkRepository.create_drop_alert(
                     cow_id=log.cow_id, tenant_id=log.tenant_id, alert_date=new_date,
                     missing_milk_liters=average - float(log.amount_liters), reason=warning, commit=False,
                 )
 
     @staticmethod
-    def log_daily_yield(cow_id: int, amount: float, session: str, user_id: int, tenant_id: int, milking_date=None,
+    def correct_yield(log_id: int, tenant_id: int, changes: dict, user_id: int | None = None) -> MilkLog:
+        """Applies an edit: any of ``amount``, ``session``, ``milking_date`` and ``milker_employee_id``,
+        already validated. Everything is checked before anything changes, so a refusal changes nothing."""
+        log = MilkRepository.get_log(log_id, tenant_id)
+        cow = CowRepository.lock(log.cow_id, tenant_id) if log else None
+        log = MilkRepository.get_log(log_id, tenant_id)  # Again, now that nobody else can move it.
+        if not log or not cow:
+            raise ApiError(ErrorCode.NOT_FOUND, 'Production record not found.', 404)
+
+        previous = (float(log.amount_liters), log.session, to_farm_date(log.timestamp))
+        amount = changes.get('amount', previous[0])
+        session = changes.get('session', previous[1])
+        day = changes.get('milking_date', previous[2])
+        if 'milking_date' in changes:
+            ProductionService.refuse_if_future(day)
+        if day != previous[2]:
+            ProductionService.refuse_if_dry(cow, day)
+        # A record that stays where it is may be corrected, even one of an old duplicate pair.
+        if (session, day) != previous[1:]:
+            MilkDuplicateGuard.check(cow, session, day, moving=log)
+
+        log.amount_liters, log.session = amount, session
+        if day != previous[2]:
+            log.timestamp = farm_timestamp_for(day, log.timestamp)
+        if 'milker_employee_id' in changes:
+            log.milker_employee_id = changes['milker_employee_id']
+        # A corrected record is judged again by the drop rule, so its flag, status and the day's
+        # milk-drop alert agree with what it now says.
+        if (amount, session, day) != previous:
+            ProductionService.recheck_drop(log, previous_date=previous[2], user_id=user_id)
+        db.session.commit()
+        return log
+
+    @staticmethod
+    def log_daily_yield(cow_id: int, amount: float, session: str, user_id: int, tenant_id: int, milking_date,
                         source: str = MilkLog.SOURCE_APP, milker_employee_id: int | None = None):
-        """Processes the milking entry, applies intelligence, and securely logs it."""
+        """Processes the milking entry, applies intelligence, and securely logs it.
+        ``milking_date`` is always the caller's: there is no fallback to the day it arrived."""
         livestock_id = cow_id
 
         # Sessions are stored and returned as Morning / Midday / Evening only.
@@ -94,18 +154,17 @@ class ProductionService:
         if not livestock:
             return error_response(ErrorCode.NOT_FOUND, "Cow not found.", status=404)
         
-        if not livestock.is_active or livestock.current_status == 'Dry':
-            return error_response(ErrorCode.VALIDATION_ERROR, f"Livestock {livestock.tag_number} is currently flagged as {livestock.current_status} and should not be milked.", status=400)
+        if not livestock.is_active:
+            return error_response(ErrorCode.VALIDATION_ERROR, f"Livestock {livestock.tag_number} is no longer active and should not be milked.", status=400)
 
-        # 1b. One record per cow, milking session and day. Retries of the same submission are
-        # replayed by the idempotency middleware before reaching here, so this only stops a
-        # genuine second entry (e.g. two people recording the same milking).
-        target_date = milking_date or farm_today()
-        existing = MilkRepository.find_session_log(livestock_id, session, target_date, tenant_id)
-        if existing:
-            cow_label = livestock.name or livestock.tag_number
-            return error_response(ErrorCode.DUPLICATE_MILK_ENTRY, f"{cow_label}'s {str(session).strip().lower()} milk for {target_date.isoformat()} is already recorded "
-                    f"({float(existing.amount_liters):g} L). Edit that record instead of adding another.", status=409, extra={'existing_log_id': existing.id})
+        # 1b. Retries of the same submission are replayed by the idempotency middleware before
+        # reaching here, so the guard only stops a genuine second entry.
+        try:
+            ProductionService.refuse_if_future(milking_date)
+            ProductionService.refuse_if_dry(livestock, milking_date)
+            MilkDuplicateGuard.check(livestock, session, milking_date)
+        except ApiError as refusal:
+            return refusal.to_response()  # Callers of this function (WhatsApp included) read its answer.
 
         # 2. Safety First: Inherit the Farmer's Hardlock decision
         # If the livestock is locked for medical reasons, this specific milk log is flagged as NOT saleable.
@@ -113,8 +172,7 @@ class ProductionService:
 
         # 3. Anomaly Detection (same session, 7-day average), anchored to the submitted milking date
         # so backdated entries are compared against the average leading up to that date, not today.
-        now = utc_now()
-        reference_dt = farm_timestamp_for(milking_date, now) if milking_date else now
+        reference_dt = farm_timestamp_for(milking_date)
         is_anomaly, historical_average, warning_msg = ProductionService.evaluate_drop(
             livestock_id, amount, session, tenant_id, reference_dt,
         )
@@ -133,8 +191,9 @@ class ProductionService:
             milker_employee_id=milker_employee_id,
         )
 
-        # 4b. Raise a manager-review alert so the drop actually surfaces in the review queue.
-        if is_anomaly:
+        # 4b. Raise a manager-review alert so the drop actually surfaces in the review queue. Not while the
+        # farm is already asked whether she has dried by herself: that is the same thing.
+        if is_anomaly and not DryingQuestionService.is_suspected_dry(livestock):
             MilkRepository.create_drop_alert(
                 cow_id=livestock_id,
                 tenant_id=tenant_id,

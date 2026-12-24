@@ -110,22 +110,20 @@ def _build_dairy_unit_economics_for_tenant(
     total_revenue = revenue_b2c + revenue_b2b
 
     receivables_net = _safe_float(
+        # Archived buyers included: archiving keeps the balance on record (customer_archive_service).
         db.session.query(func.coalesce(func.sum(Customer.account_balance), 0)).filter(
             Customer.tenant_id == tenant_id,
-            Customer.status == 'Active',
         ).scalar()
     )
     receivables_outstanding = _safe_float(
         db.session.query(func.coalesce(func.sum(Customer.account_balance), 0)).filter(
             Customer.tenant_id == tenant_id,
-            Customer.status == 'Active',
             Customer.account_balance > 0,
         ).scalar()
     )
     customer_credit_total = abs(_safe_float(
         db.session.query(func.coalesce(func.sum(Customer.account_balance), 0)).filter(
             Customer.tenant_id == tenant_id,
-            Customer.status == 'Active',
             Customer.account_balance < 0,
         ).scalar()
     ))

@@ -73,3 +73,21 @@ services:
         fromService: {type: web, name: smart-farm-erp-backend, envVarKey: JWT_SECRET_KEY}
       - key: AUTH_CODE_PEPPER
         fromService: {type: web, name: smart-farm-erp-backend, envVarKey: AUTH_CODE_PEPPER}
+
+  - type: cron
+    name: maziwa-job-send-drying-reminders
+    runtime: python
+    schedule: "0 3 * * *"  # 06:00 East Africa Time
+    buildCommand: pip install -r requirements.txt
+    startCommand: flask --app run:app jobs run send-drying-reminders
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromService: {type: web, name: smart-farm-erp-backend, envVarKey: DATABASE_URL}
+      - key: SECRET_KEY
+        fromService: {type: web, name: smart-farm-erp-backend, envVarKey: SECRET_KEY}
+      - key: JWT_SECRET_KEY
+        fromService: {type: web, name: smart-farm-erp-backend, envVarKey: JWT_SECRET_KEY}
+      - key: AUTH_CODE_PEPPER
+        fromService: {type: web, name: smart-farm-erp-backend, envVarKey: AUTH_CODE_PEPPER}

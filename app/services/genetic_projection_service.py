@@ -33,7 +33,7 @@ class GeneticProjectionService:
         tenant_id: int,
     ) -> GeneticProfile:
         """
-        Calculate and persist preliminary genetic trait scores for a newborn calf.
+        Calculate and stage preliminary genetic trait scores for a newborn calf. The caller commits.
 
         The score for each trait is the average of:
           - the dam's recorded trait value (from GeneticTraitScore)
@@ -98,7 +98,7 @@ class GeneticProjectionService:
                 scored_source=GeneticTraitScore.SCORED_SOURCE_SYSTEM,
             )
 
-        db.session.commit()
+        db.session.flush()
         log.info(
             "Projected %d trait scores for calf cow_id=%d (dam=%d)",
             len(traits_to_project),

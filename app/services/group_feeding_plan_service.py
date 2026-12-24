@@ -3,7 +3,7 @@ from __future__ import annotations
 from app import db
 from app.models.livestock import Cow, CowStatus
 from app.models.supply import FeedRecipe, FeedingGroupProfile
-from app.services.cow_status_service import CowStatusService
+from app.services.milking_status_service import MilkingStatusService
 from app.utils.clock import farm_today
 
 
@@ -108,15 +108,10 @@ class GroupFeedingPlanService:
 
     @classmethod
     def _cow_group(cls, cow: Cow) -> str:
-        # Use the same authoritative status computation as herd list APIs so
-        # group planning and herd screens cannot drift. Any override here based
-        # on age/last_calving_date would silently disagree with what the Herd
-        # Register and Animal Passport already show for the same cow — e.g. a
-        # cow explicitly marked Lactating (with a saved milk goal) but whose
-        # calving was never logged through the calving workflow would get
-        # miscounted as a heifer here while still showing Lactating everywhere
-        # else. Trust the computed status as-is.
-        status = (CowStatusService.compute_current_status(cow) or '').strip().lower()
+        # The milking status decides the ration (a pregnant cow still in milk is fed as a milking
+        # cow), and it comes from its owner so this plan and the herd screens cannot disagree.
+        # An animal whose milking status is unknown stays in the heifer group until it is confirmed.
+        status = (MilkingStatusService.compute(cow) or '').lower()
         age_in_months = cow.age_in_months
 
         # Age buckets are authoritative for calf cohorts, regardless of any

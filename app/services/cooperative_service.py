@@ -191,7 +191,7 @@ class CooperativeService:
             )
             member.set_password(temp_password)
             db.session.add(member)
-            db.session.commit()
+            db.session.flush()  # For the invitation; the account and its invitation are saved together.
 
             invite_token = AccountInvitationService.create_short_invite_token(
                 member,

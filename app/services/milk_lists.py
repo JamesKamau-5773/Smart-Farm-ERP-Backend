@@ -16,6 +16,7 @@ from app import db
 from app.models.livestock import Cow
 from app.models.supply import MilkLog, MilkSession
 from app.repositories.production_query import apply_production_filters, milk_local_date, milk_status_sql
+from app.repositories.supply_repo import MilkRepository
 from app.services.milk_row_context import milk_row_context
 from app.services.production_service import ProductionService
 from app.utils.clock import to_farm_date
@@ -186,17 +187,9 @@ def _daily_averages(tenant_id: int, keys: list) -> dict[tuple, Decimal]:
     """Per (day, cow): the cow's average daily total over the window's days before ``day`` that
     have records; missing when there are none."""
     window = timedelta(days=ProductionService.ANOMALY_WINDOW_DAYS)
-    day = milk_local_date()
     first: date = min(d for d, _ in keys) - window
     last: date = max(d for d, _ in keys)
-    totals = (
-        db.session.query(MilkLog.cow_id, day.label('day'), func.sum(MilkLog.amount_liters))
-        .filter(MilkLog.tenant_id == tenant_id, MilkLog.cow_id.in_({cow for _, cow in keys}),
-                day >= first, day < last)
-        .group_by(MilkLog.cow_id, day)
-        .order_by(MilkLog.cow_id, day)
-        .all()
-    )
+    totals = MilkRepository.daily_totals(tenant_id, {cow for _, cow in keys}, first, last - timedelta(days=1))
     history: dict[int, tuple[list, list]] = {}
     for cow_id, total_day, amount in totals:
         days, sums = history.setdefault(cow_id, ([], [Decimal('0')]))

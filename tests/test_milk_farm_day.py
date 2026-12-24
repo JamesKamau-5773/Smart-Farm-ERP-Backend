@@ -50,7 +50,7 @@ class MilkFarmDayTestCase(BaseTestCase):
         self._log(50, 'Morning', farm_clock(FARM_DAY - timedelta(days=8), 2))   # before the seven days
         payload = self._get(now, f'/api/animals/{self.cow.id}')
         self.assertEqual(payload['yesterday_yield_liters'], 4.0)
-        self.assertAlmostEqual(payload['seven_day_average_liters'], round(16 / 7, 2))
+        self.assertAlmostEqual(payload['seven_day_average_liters'], round(16 / 3, 2))
 
     def test_recent_yield_after_midnight_nairobi(self):
         self._assert_recent_yield(NAIROBI_0130)
@@ -78,7 +78,7 @@ class MilkFarmDayTestCase(BaseTestCase):
         self._log(5, 'Morning', farm_clock(FARM_DAY - timedelta(days=1), 23, 30))   # the evening before
         with at_farm_moment(now):
             headers = self.get_auth_headers(Role.FARMER)
-            body = {'cow_id': self.cow.id, 'amount': 7, 'session': 'Morning'}
+            body = {'cow_id': self.cow.id, 'amount': 7, 'session': 'Morning', 'milking_date': FARM_DAY.isoformat()}
             first = self.client.post('/api/production/yield', headers=headers, json=body)
             second = self.client.post('/api/production/yield', headers=headers, json=body)
         self.assertEqual(first.status_code, 201, first.get_json())

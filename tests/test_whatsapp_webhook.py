@@ -10,7 +10,8 @@ from app.models.user import Role
 from tests.base import BaseTestCase
 
 
-def _whatsapp_payload(phone: str, message_id: str = 'm-1', text: str = 'menu') -> bytes:
+def _whatsapp_payload(phone: str, message_id: str = 'm-1', text: str = 'menu', sent_at=None) -> bytes:
+    """``sent_at``: when the person sent it, as Meta reports it (Unix seconds, as text)."""
     return json.dumps({
         'entry': [{
             'changes': [{
@@ -18,6 +19,7 @@ def _whatsapp_payload(phone: str, message_id: str = 'm-1', text: str = 'menu') -
                     'messages': [{
                         'id': message_id,
                         'from': phone,
+                        **({'timestamp': str(int(sent_at.timestamp()))} if sent_at else {}),
                         'type': 'text',
                         'text': {'body': text},
                     }],

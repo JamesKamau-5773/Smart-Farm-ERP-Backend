@@ -16,6 +16,12 @@ class Farm(db.Model):
     # The phone printed on customer receipts (E.164), chosen by the owner; NULL prints none.
     # Set by PATCH /api/farm/settings; copied into each receipt's snapshot when it is issued.
     receipt_phone = db.Column(db.String(20), nullable=True)
+    # How many days before calving a cow is dried (app/services/drying_rules.py has the limits).
+    days_to_dry_before_calving = db.Column(db.Integer, nullable=False, default=60, server_default='60')
+
+    __table_args__ = (
+        db.CheckConstraint('days_to_dry_before_calving BETWEEN 30 AND 90', name='ck_farms_days_to_dry_valid'),
+    )
 
     @property
     def sessions(self) -> list:

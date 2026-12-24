@@ -17,9 +17,10 @@ from app.models.finance import (
 )
 from app.models.livestock import BreedingLog
 from app.repositories.breeding_repo import BreedingLogRepository, HeatObservationRepository
-from app.services.animal_timeline_service import AnimalTimelineService
 from app.services.audit_service import record_audit
 from app.services.breeding_service import BreedingService
+from app.services.insemination_duplicate_guard import InseminationDuplicateGuard
+from app.services.insemination_outcome_service import InseminationOutcomeService
 from app.services.breeding_reminder_service import BreedingReminderService
 from app.services.reproduction_service import ReproductionService
 from app.utils.clock import utc_now
@@ -152,6 +153,21 @@ class BreedingAccountingService:
         if cow is None:
             raise ValueError('Cow not found.')
 
+        semen = BreedingService._resolve_semen(tenant_id, semen_identifier, provided_by)
+        resolved_external_sire_code = None
+        if provided_by == 'FARM':
+            if semen is None:
+                raise ValueError('Semen inventory item not found for this tenant.')
+            if sire_pta_scores_raw in (None, '') and isinstance(semen.traits_to_improve, dict):
+                sire_pta_scores_raw = semen.traits_to_improve
+        else:
+            resolved_external_sire_code = str(external_sire_code or semen_identifier or '').strip()
+            if not resolved_external_sire_code:
+                raise ValueError('external_sire_code is required when provided_by is VET.')
+
+        InseminationDuplicateGuard.check(cow, insemination_date, semen=semen,
+                                         external_sire_code=resolved_external_sire_code, data=data)
+
         heat_observation = None
         heat_observation_id = data.get('heat_observation_id', data.get('heatObservationId'))
         if heat_observation_id not in (None, ''):
@@ -164,22 +180,6 @@ class BreedingAccountingService:
             if heat_observation.breeding_log_id is not None:
                 raise ValueError('Heat observation is already linked to an insemination.')
 
-        semen = BreedingService._resolve_semen(tenant_id, semen_identifier, provided_by)
-        resolved_external_sire_code = None
-        stock_level_remaining = None
-        if provided_by == 'FARM':
-            if semen is None:
-                raise ValueError('Semen inventory item not found for this tenant.')
-            if semen.stock_level > 0:
-                semen.stock_level -= 1
-            stock_level_remaining = semen.stock_level
-            if sire_pta_scores_raw in (None, '') and isinstance(semen.traits_to_improve, dict):
-                sire_pta_scores_raw = semen.traits_to_improve
-        else:
-            resolved_external_sire_code = str(external_sire_code or semen_identifier or '').strip()
-            if not resolved_external_sire_code:
-                raise ValueError('external_sire_code is required when provided_by is VET.')
-
         try:
             sire_pta_scores = BreedingService._parse_sire_pta_scores(sire_pta_scores_raw)
         except ValueError as exc:
@@ -190,6 +190,7 @@ class BreedingAccountingService:
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
 
+        stock_level_remaining = BreedingService._take_straw(semen)
         milestones = ReproductionService.calculate_milestones(insemination_date)
         log = BreedingLogRepository.create(
             tenant_id=tenant_id,
@@ -213,32 +214,8 @@ class BreedingAccountingService:
         if heat_observation is not None:
             heat_observation.breeding_log_id = log.id
 
-        cow_logs = BreedingLogRepository.list_by_cow(cow.id, tenant_id)
-        latest_log_id = cow_logs[0].id
-        superseded_logs = []
-        for previous_log in cow_logs[1:]:
-            if previous_log.status == 'Pending':
-                previous_log.status = 'Failed'
-                superseded_logs.append(previous_log)
-        if log.id != latest_log_id:
-            log.status = 'Failed'
-
-        AnimalTimelineService.record_event(
-            tenant_id=tenant_id,
-            cow_id=cow.id,
-            event_type='breeding',
-            title=f"Inseminated with {semen.bull_name if semen else log.external_sire_code or 'Unknown sire'}",
-            description=f"Status: {log.status} | Expected calving: {milestones['expected_calving_date'].isoformat()}",
-            event_date=insemination_date,
-            event_data={
-                'breeding_log_id': log.id,
-                'provided_by': log.provided_by,
-                'expected_calving_date': milestones['expected_calving_date'].isoformat(),
-                'pregnancy_check_date': milestones['pregnancy_check_date'].isoformat(),
-                'status': log.status,
-            },
-        )
-        return log, stock_level_remaining, superseded_logs
+        ended = InseminationOutcomeService.register(log, cow)
+        return log, stock_level_remaining, ended
 
     @classmethod
     def create_with_expense(
@@ -255,7 +232,7 @@ class BreedingAccountingService:
         if provider not in BreedingService.VALID_SEMEN_PROVIDERS:
             raise ValueError('provided_by must be FARM or VET.')
 
-        log, stock_level_remaining, superseded_logs = cls._create_breeding_log(tenant_id, user_id, data)
+        log, stock_level_remaining, ended = cls._create_breeding_log(tenant_id, user_id, data)
         transaction = None
         if fee is not None and fee > 0:
             transaction = cls._build_transaction(
@@ -269,20 +246,8 @@ class BreedingAccountingService:
             )
         db.session.commit()
         BreedingReminderService.schedule(log)
-        for superseded_log in superseded_logs:
-            AnimalTimelineService.record_event(
-                tenant_id=tenant_id,
-                cow_id=log.cow_id,
-                event_type='breeding_status_update',
-                title='Insemination unsuccessful',
-                description='Superseded by a later insemination.',
-                event_date=superseded_log.insemination_date,
-                event_data={
-                    'breeding_log_id': superseded_log.id,
-                    'status': 'Failed',
-                    'reason': 'Superseded by a later insemination',
-                },
-            )
+        BreedingService.announce_insemination(log)
+        InseminationOutcomeService.announce_ended(ended)
         response = BreedingService._build_insemination_payload(
             log,
             ReproductionService.calculate_milestones(log.insemination_date),

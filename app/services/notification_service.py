@@ -1,8 +1,7 @@
 """Farm notifications: written at most once per farm, kind, subject and date; read state per user;
 emailed to each recipient through the existing email task.
 
-Recipients are the farm's active users the ``notifications.view`` action allows (owner and farm
-admins, and staff with the breeding page): the same rule decides who may list them.
+Who is told, and who may list, count or mark each kind, is one rule: notification_audience.
 """
 from __future__ import annotations
 
@@ -12,14 +11,13 @@ from dataclasses import asdict
 from datetime import date
 from typing import Optional
 
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import and_, func, literal, null, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app import db
 from app.models.notification import Notification, NotificationKind, NotificationRead
-from app.models.user import User
-from app.services.access_policy import NOTIFICATIONS_VIEW, role_allows
 from app.services.email_sender import EmailMessage
+from app.services.notification_audience import may_see, recipients, visible_kinds
 from app.utils.api_errors import ApiError, ErrorCode
 from app.utils.clock import utc_now
 from app.utils.language import DEFAULT_LANGUAGE, LANGUAGES
@@ -33,6 +31,7 @@ TITLES = {
     NotificationKind.PREGNANCY_CHECK_DUE: ('Pregnancy check due', 'Wakati wa kupima mimba'),
     NotificationKind.HEAT_WINDOW_OPENS_TOMORROW: ('Heat expected tomorrow', 'Joto linatarajiwa kesho'),
     NotificationKind.HEAT_WINDOW_OPENS_TODAY: ('Heat window opens today', 'Kipindi cha joto kinaanza leo'),
+    NotificationKind.DRYING_REMINDER: ('Cows to dry', "Ng'ombe wa kukaushwa"),
 }
 
 
@@ -48,24 +47,19 @@ class NotificationService:
 
     @classmethod
     def create_once(cls, *, tenant_id: int, kind: str, subject_id: int, due_date: date, message_en: str,
-                    message_sw: str, cow_id: Optional[int] = None) -> Optional[int]:
+                    message_sw: str, cow_id: Optional[int] = None, details: Optional[dict] = None) -> Optional[int]:
         """The new notification's id, or None when the farm already has this kind for this subject
         and date. The unique key decides inside one INSERT, so two concurrent tasks cannot both write.
         A new notification is then emailed; that can never undo or block the notification."""
         statement = insert(Notification).values(
             tenant_id=tenant_id, kind=kind, subject_id=subject_id, cow_id=cow_id, due_date=due_date,
-            message_en=message_en, message_sw=message_sw, created_at=utc_now(),
+            message_en=message_en, message_sw=message_sw, details=null() if details is None else details, created_at=utc_now(),
         ).on_conflict_do_nothing(constraint='uq_notifications_tenant_kind_subject_date').returning(Notification.id)
         new_id = db.session.execute(statement).scalar()
         db.session.commit()
         if new_id is not None:
             cls.queue_emails(new_id)
         return new_id
-
-    @staticmethod
-    def recipients(tenant_id: int) -> list:
-        users = User.query.filter(User.tenant_id == tenant_id, User.is_active.is_(True)).order_by(User.id).all()
-        return [user for user in users if role_allows(user, NOTIFICATIONS_VIEW)]
 
     @classmethod
     def queue_emails(cls, notification_id: int) -> int:
@@ -76,7 +70,7 @@ class NotificationService:
             from app.tasks.notification_tasks import send_email_task
 
             notification = db.session.get(Notification, notification_id)
-            for user in cls.recipients(notification.tenant_id):
+            for user in recipients(notification.tenant_id, notification.kind):
                 if not user.email:
                     continue
                 try:
@@ -107,10 +101,14 @@ class NotificationService:
     def _read_join(user_id: int):
         return and_(NotificationRead.notification_id == Notification.id, NotificationRead.user_id == user_id)
 
+    @staticmethod
+    def _visible_to(user):
+        return Notification.kind.in_(visible_kinds(user))
+
     @classmethod
-    def unread_count(cls, tenant_id: int, user_id: int) -> int:
-        return db.session.query(func.count(Notification.id)).outerjoin(NotificationRead, cls._read_join(user_id)).filter(
-            Notification.tenant_id == tenant_id, NotificationRead.id.is_(None),
+    def unread_count(cls, tenant_id: int, user) -> int:
+        return db.session.query(func.count(Notification.id)).outerjoin(NotificationRead, cls._read_join(user.id)).filter(
+            Notification.tenant_id == tenant_id, cls._visible_to(user), NotificationRead.id.is_(None),
         ).scalar() or 0
 
     @classmethod
@@ -119,14 +117,14 @@ class NotificationService:
         language = user_language(user)
         query = db.session.query(Notification, NotificationRead.read_at).outerjoin(
             NotificationRead, cls._read_join(user.id),
-        ).filter(Notification.tenant_id == tenant_id).order_by(
+        ).filter(Notification.tenant_id == tenant_id, cls._visible_to(user)).order_by(
             NotificationRead.id.isnot(None), Notification.created_at.desc(), Notification.id.desc(),
         )
         total = query.order_by(None).count()
         rows = query.limit(per_page).offset((page - 1) * per_page).all()
         return {
             'items': [cls.serialize(notification, read_at, language) for notification, read_at in rows],
-            'unread_count': cls.unread_count(tenant_id, user.id),
+            'unread_count': cls.unread_count(tenant_id, user),
             'language': language,
             'meta': {'page': page, 'per_page': per_page, 'total': total, 'pages': -(-total // per_page)},
         }
@@ -137,6 +135,7 @@ class NotificationService:
             'id': notification.id,
             'kind': notification.kind,
             'message': notification.message(language),
+            'details': notification.details,
             'cow_id': notification.cow_id,
             'breeding_log_id': notification.breeding_log_id,
             'related_date': notification.due_date.isoformat(),
@@ -150,7 +149,7 @@ class NotificationService:
     @classmethod
     def mark_read(cls, tenant_id: int, user, notification_id: int) -> dict:
         notification = Notification.query.filter_by(id=notification_id, tenant_id=tenant_id).first()
-        if notification is None:
+        if notification is None or not may_see(user, notification.kind):
             raise ApiError(ErrorCode.NOT_FOUND, 'Notification not found.')
         db.session.execute(insert(NotificationRead).values(
             notification_id=notification.id, user_id=user.id, read_at=utc_now(),
@@ -159,15 +158,15 @@ class NotificationService:
         read_at = db.session.query(NotificationRead.read_at).filter_by(
             notification_id=notification.id, user_id=user.id).scalar()
         return {**cls.serialize(notification, read_at, user_language(user)),
-                'unread_count': cls.unread_count(tenant_id, user.id)}
+                'unread_count': cls.unread_count(tenant_id, user)}
 
     @classmethod
     def mark_all_read(cls, tenant_id: int, user) -> dict:
         unread = select(Notification.id, literal(user.id), literal(utc_now())).outerjoin(
             NotificationRead, cls._read_join(user.id),
-        ).where(Notification.tenant_id == tenant_id, NotificationRead.id.is_(None))
+        ).where(Notification.tenant_id == tenant_id, cls._visible_to(user), NotificationRead.id.is_(None))
         marked = db.session.execute(insert(NotificationRead).from_select(
             ['notification_id', 'user_id', 'read_at'], unread,
         ).on_conflict_do_nothing(constraint='uq_notification_reads_notification_user').returning(NotificationRead.id)).all()
         db.session.commit()
-        return {'marked_read': len(marked), 'unread_count': cls.unread_count(tenant_id, user.id)}
+        return {'marked_read': len(marked), 'unread_count': cls.unread_count(tenant_id, user)}

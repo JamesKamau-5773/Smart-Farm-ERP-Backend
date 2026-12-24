@@ -1,10 +1,10 @@
 """Public demo account: login, read-only enforcement, isolation, rate limits, seed."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import count
 from unittest import mock
 
-from flask_jwt_extended import decode_token
+from flask_jwt_extended import create_access_token, decode_token
 from sqlalchemy import func
 
 from app import db
@@ -19,7 +19,7 @@ from app.models.user import Role, User
 from app.services.demo_access_policy import denial_for
 from app.services.demo_account import DemoAccount
 from app.services.demo_seed_service import DemoDataPurger, DemoSeedService
-from app.utils.clock import farm_day_bounds, farm_timezone, farm_today
+from app.utils.clock import farm_day_bounds, farm_timezone, farm_today, utc_now
 from tests.base import BaseTestCase
 
 _ips = count(1)
@@ -82,6 +82,32 @@ class DemoLoginTests(DemoTestCase):
         claims = decode_token(token)
         self.assertEqual(claims['exp'] - claims['iat'], 45 * 60)
         self.assertEqual(claims['amr'], 'demo')
+
+    def test_a_fresh_demo_session_lasts_its_full_time(self):
+        body = self.start_demo().get_json()
+        headers = {'Authorization': f"Bearer {body['access_token']}"}
+        ends = datetime.fromisoformat(body['session_expires_at'].replace('Z', '+00:00'))
+        self.assertAlmostEqual((ends - utc_now()).total_seconds(), 45 * 60, delta=10)
+        for seconds_before_the_end, status in ((45 * 60 - 1, 200), (5, 200), (-1, 401)):
+            with self.subTest(seconds_before_the_end=seconds_before_the_end), \
+                    mock.patch('jwt.api_jwt.datetime', wraps=datetime) as clock:
+                clock.now.side_effect = lambda tz=None: ends - timedelta(seconds=seconds_before_the_end)
+                self.assertEqual(self.client.get('/api/auth/me', headers=headers).status_code, status)
+
+    def test_an_ended_session_on_the_device_does_not_shorten_the_new_one(self):
+        """Its token and its cookie are still sent with the start, also when the demo's data is rebuilt then."""
+        ended = create_access_token(identity=str(DemoAccount.owner().id), expires_delta=timedelta(minutes=-1))
+        for rebuilt in (False, True):
+            with self.subTest(rebuilt=rebuilt), mock.patch.object(DemoSeedService, 'is_stale', return_value=rebuilt):
+                browser = self.app.test_client()
+                browser.set_cookie('access_token_cookie', ended)
+                body = browser.post('/api/auth/demo', headers={'Authorization': f'Bearer {ended}'},
+                                    environ_base={'REMOTE_ADDR': _fresh_ip()}).get_json()
+                by_token = self.client.get('/api/auth/me', headers={'Authorization': f"Bearer {body['access_token']}"})
+                by_cookie = browser.get('/api/auth/me')
+                for me in (by_token, by_cookie):
+                    self.assertEqual(me.status_code, 200, me.get_json())
+                    self.assertEqual(me.get_json()['session_expires_at'], body['session_expires_at'])
 
     def test_normal_users_are_not_flagged(self):
         headers = self.get_auth_headers(Role.FARMER)
@@ -304,7 +330,7 @@ class DemoSeedTests(DemoTestCase):
         DemoSeedService.seed()
         db.session.expire_all()
         self.assertEqual(self._counts(), first)
-        self.assertEqual(first['cows'], 15)
+        self.assertEqual(first['cows'], 17)
         self.assertEqual(first['tenants'], 1)
 
     def test_seed_never_touches_other_tenants(self):

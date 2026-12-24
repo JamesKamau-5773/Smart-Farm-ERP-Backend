@@ -87,8 +87,8 @@ def _normalize_vet_visit_payload(tenant_id, data):
         payload['visit_date'] = visit_date
 
     reason = payload.get('reason_for_visit') or payload.get('reason')
-    if reason is not None:
-        payload['reason_for_visit'] = reason
+    if {'reason_for_visit', 'reason'} & payload.keys():
+        payload['reason_for_visit'] = reason  # also when emptied: it is optional
 
     meds = payload.get('medications')
     if meds is None:
@@ -162,6 +162,13 @@ def list_vet_visits_workflow():
     tenant_id = require_tenant_id()
 
     return VetVisitService.list_visits(tenant_id)
+
+
+@clinical_bp.route('/vet-visits/summary', methods=['GET'])
+@jwt_required()
+@role_required(Role.VET, Role.FARMER)  # As the records themselves.
+def summarize_vet_visits():
+    return jsonify(VetVisitService.summary(require_tenant_id())), 200
 
 
 @clinical_bp.route('/vet-visits/<int:visit_id>/follow-up/schedule', methods=['PUT'])

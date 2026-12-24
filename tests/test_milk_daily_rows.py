@@ -130,7 +130,7 @@ class FarmSettingsTestCase(BaseTestCase):
         headers = self.get_auth_headers(Role.FARMER)
         self.assertEqual(self.client.get('/api/farm/settings', headers=headers).get_json(),
                          {'farm_id': f'farm_{self.farm.id}', 'milking_sessions': ['Morning', 'Evening'],
-                          'receipt_phone': None})
+                          'receipt_phone': None, 'days_to_dry_before_calving': 60, 'warnings': []})
         self.assertEqual(self.client.get('/api/auth/me', headers=headers).get_json()['milking_sessions'], ['Morning', 'Evening'])
         self.client.patch('/api/farm/settings', headers=headers, json={'milking_sessions': ['Morning']})
         self.assertEqual(self.client.get('/api/auth/me', headers=headers).get_json()['milking_sessions'], ['Morning'])

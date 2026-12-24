@@ -1,6 +1,7 @@
 from app.repositories.medical_repo import MedicalRepository
 from app.repositories.cow_repo import CowRepository
 from app.services.animal_timeline_service import AnimalTimelineService
+from app.services import medicine
 from app.services.audit_service import record_audit
 from app.services.milk_hold_service import MilkHoldService
 from app.services.milk_withdrawal_service import MilkWithdrawalService
@@ -40,7 +41,7 @@ class MedicalService:
             event_date=record.visit_date,
             event_data={
                 'medical_record_id': record.id,
-                'medication': medication,
+                'medications': medicine.as_list(medication),
                 'withdrawal_days_recommended': withdrawal_days,
             },
             created_by=vet_id,
@@ -55,7 +56,7 @@ class MedicalService:
                 "vet_id": record.vet_id,
                 "visit_date": record.visit_date.isoformat() if record.visit_date else None,
                 "diagnosis": record.diagnosis,
-                "medication": record.medication,
+                "medications": medicine.as_list(record.medication),
                 "withdrawal_days_recommended": record.withdrawal_days_recommended,
                 "remarks": record.remarks,
                 "created_at": record.visit_date.isoformat() if record.visit_date else None,

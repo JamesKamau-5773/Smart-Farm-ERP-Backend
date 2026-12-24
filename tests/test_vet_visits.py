@@ -42,6 +42,7 @@ class VetVisitTestCase(BaseTestCase):
                         severity='High',
                         follow_up_required=True,
                         follow_up_date='2026-05-31',
+                        follow_up_status='Scheduled',
                     )
                 ),
                 content_type='application/json'
@@ -71,6 +72,7 @@ class VetVisitTestCase(BaseTestCase):
                         diagnosis='Healthy',
                         follow_up_required=True,
                         follow_up_date='2026-06-02',
+                        follow_up_status='Scheduled',
                     )
                 ),
                 content_type='application/json'
@@ -100,6 +102,7 @@ class VetVisitTestCase(BaseTestCase):
                         'reason': 'Routine check',
                         'diagnosis': 'initial',
                         'meds': ['vitamin'],
+                        'follow_up_status': 'Not Required',
                     }
                 ),
                 content_type='application/json'
@@ -133,7 +136,7 @@ class VetVisitTestCase(BaseTestCase):
             self.assertEqual(payload['visit']['medications'], ['antibiotic'])
             self.assertEqual(payload['visit']['severity'], 'Low')
             self.assertEqual(payload['visit']['follow_up_date'], '2026-07-13')
-            self.assertEqual(payload['visit']['reason_for_visit'], 'Routine check')
+            self.assertIsNone(payload['visit']['reason_for_visit'])  # emptied in the form: it is optional
 
     def test_due_status_requires_follow_up_date(self):
         self._login('vet')

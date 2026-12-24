@@ -33,12 +33,13 @@ class LedgerCorrectionServiceTestCase(BaseTestCase):
         original_receipt = ReceiptService.issue(original, issued_by=user.id, farm_id=self.farm.id)
         db.session.commit()
 
-        replacement = LedgerCorrectionService.reclassify_customer_revenue_as_payment(
+        _, replacement = LedgerCorrectionService.reclassify_customer_revenue_as_payment(
             tenant_id=self.tenant.id,
             transaction_id=original.id,
             payment_reference='LEGACY-CUSTOMER-PAYMENT-1',
             corrected_by=user.id,
         )
+        db.session.commit()
 
         db.session.refresh(customer)
         db.session.refresh(original)

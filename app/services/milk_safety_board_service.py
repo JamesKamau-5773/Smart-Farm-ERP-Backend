@@ -5,6 +5,7 @@ from app.models.livestock import Cow, MilkTestResult
 from app.repositories.cow_repo import CowRepository
 from app.repositories.medical_repo import MedicalRepository
 from app.repositories.milk_test_repo import MilkTestRepository
+from app.services import medicine
 from app.services.milk_safety_serializers import MilkTestSerializer
 from app.services.milk_withdrawal_service import MilkWithdrawalService
 from app.utils.datetimes import as_utc, iso
@@ -52,7 +53,8 @@ class MilkSafetyBoardService:
             'withdrawal_active': withdrawal.is_active,
             'can_release': not withdrawal.is_active and not failed_test,
             'section': 'clinical',
-            'medication': treatment.medication if treatment else None,
+            'medications': medicine.as_list(treatment.medication if treatment else None),
+            'medication': treatment.medication if treatment else None,  # older name, one text: the app reads it
             'treated_at': iso(as_utc(treatment.visit_date)) if treatment else None,
             'vet_id': treatment.vet_id if treatment else None,
             'vet_name': vet_name,

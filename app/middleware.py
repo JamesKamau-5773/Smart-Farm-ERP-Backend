@@ -211,7 +211,7 @@ def enforce_subscription_read_only():
 
 
 def begin_idempotent_request():
-    g.idempotency_record_id = None
+    g.idempotency_record = None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'} or not request.is_json:
         return None
 
@@ -236,16 +236,16 @@ def begin_idempotent_request():
             path=request.full_path.rstrip('?'),
             body=request.get_data(cache=True),
         )
+    except IdempotencyConflictError as error:  # A ValueError too, so it must come first.
+        return error_response(ErrorCode.IDEMPOTENCY_KEY_REUSED, str(error), status=422, extra={'message': str(error)})
     except ValueError as error:
         return error_response(ErrorCode.INVALID_IDEMPOTENCY_KEY, str(error), status=422, extra={'message': str(error)})
-    except IdempotencyConflictError as error:
-        return error_response(ErrorCode.IDEMPOTENCY_KEY_REUSED, str(error), status=422, extra={'message': str(error)})
     except IdempotencyInProgressError as error:
         return error_response(ErrorCode.IDEMPOTENCY_IN_PROGRESS, str(error), status=409, extra={'message': str(error)})
 
     if replay is not None:
         return replay
-    g.idempotency_record_id = record.id
+    g.idempotency_record = record
     return None
 
 
@@ -312,16 +312,22 @@ def enforce_phone_verification():
     return None
 
 
-def complete_idempotent_request(response):
-    record_id = getattr(g, 'idempotency_record_id', None)
-    if record_id is not None:
-        from app.services.idempotency_service import IdempotencyService
-        if response.status_code >= 500:
-            # A failed endpoint may have left the scoped session in a
-            # PendingRollbackError state. Reset it before persisting the
-            # idempotency failure cleanup in a fresh transaction.
-            db.session.rollback()
-        IdempotencyService.complete(record_id, response)
+def finish_request(response):
+    """The end of every request's transaction: an answer of 400 or above saves nothing.
+
+    What a service keeps on purpose when it refuses (a failed sign-in step on the audit trail, a
+    payment M-Pesa refused) it commits itself, before refusing. Everything else is rolled back here,
+    before the answer is stored for its Idempotency-Key: storing it commits the session.
+    """
+    from app.services.idempotency_service import IdempotencyService
+
+    record = g.pop('idempotency_record', None)
+    stores_answer = record is not None and IdempotencyService.is_held(record)  # Asked before the rollback.
+    if response.status_code >= 400:
+        db.session.rollback()
+    if stores_answer:
+        IdempotencyService.complete(record, response)
+    if record is not None:
         response.headers['Idempotency-Replayed'] = 'false'
     return response
 

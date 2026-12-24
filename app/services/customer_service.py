@@ -1,8 +1,8 @@
-"""Customer (milk delivery account) changes: update and delete.
+"""Customer (milk delivery account) changes: create, update and delete.
 
 A customer is deleted only when nothing refers to it: no deliveries, payments or other
 ledger rows, and no balance. History is never deleted; a customer with history can be
-archived instead (``is_active: false``).
+archived instead (app/services/customer_archive_service.py).
 """
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from sqlalchemy import func, select
 
 from app import db
 from app.models.finance import Customer
+from app.services.customer_archive_service import CustomerArchive
+from app.services.customer_request import parse_details, refuse_balance
 from app.utils.api_errors import ApiError
 
-ACTIVE = 'Active'
-INACTIVE = 'Inactive'
 _UPDATABLE_FIELDS = ('name', 'phone_number', 'daily_contract_liters', 'agreed_rate_per_liter')
 
 
@@ -28,13 +28,27 @@ class CustomerService:
         return customer
 
     @staticmethod
+    def new(tenant_id: int, data: dict) -> Customer:
+        """A new customer, who owes nothing yet. The caller has checked name and phone, and commits."""
+        refuse_balance(data, 0)
+        customer = Customer(
+            tenant_id=tenant_id, name=data['name'], phone_number=data['phone_number'],
+            daily_contract_liters=data.get('daily_contract_liters'), agreed_rate_per_liter=data.get('agreed_rate_per_liter'),
+            account_balance=0, status=Customer.ACTIVE, **parse_details(data))
+        db.session.add(customer)
+        return customer
+
+    @staticmethod
     def apply_update(customer: Customer, data: dict) -> Customer:
-        """Applies frontend keys to the customer. The caller commits."""
+        """Applies frontend keys to the customer, or none of them when one is refused. The caller commits."""
+        refuse_balance(data, customer.account_balance)
+        if 'is_active' in data:  # archive or restore, by the one rule (balance confirmation)
+            CustomerArchive.set_archived(customer, not bool(data['is_active']), data)
+        for field, value in parse_details(data).items():
+            setattr(customer, field, value)
         for field in _UPDATABLE_FIELDS:
             if field in data:
                 setattr(customer, field, data[field])
-        if 'is_active' in data:
-            customer.status = ACTIVE if bool(data['is_active']) else INACTIVE
         return customer
 
     @staticmethod

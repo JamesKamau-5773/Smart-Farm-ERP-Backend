@@ -76,13 +76,13 @@ def create_app(config_class=Config):
     # Register the middleware
     from app.middleware import (
         begin_idempotent_request,
-        complete_idempotent_request,
         enforce_demo_read_only,
         enforce_page_access,
         enforce_phone_verification,
         enforce_platform_session,
         enforce_required_password_reset,
         enforce_subscription_read_only,
+        finish_request,
         set_tenant_context,
     )
     from app.utils.context import check_tenant_header
@@ -95,7 +95,7 @@ def create_app(config_class=Config):
     app.before_request(enforce_page_access)
     app.before_request(enforce_subscription_read_only)
     app.before_request(begin_idempotent_request)
-    app.after_request(complete_idempotent_request)
+    app.after_request(finish_request)
 
 
     # --- Model Imports for Alembic Autodiscovery ---
@@ -108,6 +108,7 @@ def create_app(config_class=Config):
     from app.models.auth import AccountDataIssue, SocialAccount, VerificationChallenge
     from app.models.account_invitation import AccountInvitation
     from app.models.finance import Buyer, Customer, Delivery, Receipt, SalesLedger, Transaction
+    from app.services import ledger_farm  # noqa: F401  registers the guard: no ledger entry without its farm
     from app.models.supply import MilkDisposition, MilkLog # Inferred from finance API
     # The following modules are also imported for model discovery by Alembic.
     # The Cow model is imported from livestock.py as per the diagnosis.
@@ -152,9 +153,12 @@ def create_app(config_class=Config):
     from app.api.auth_verification import auth_verification_bp
     from app.api.operations import operations_bp, operations_alias_bp
     from app.api.breeding import breeding_bp
+    from app.api.calvings import calvings_bp
+    from app.api.drying import drying_bp
     from app.api.notifications import notifications_bp
     from app.api.export import export_bp
     from app.api.inventory import inventory_bp
+    from app.api.delivery_batches import delivery_batches_bp
     from app.api.finance import finance_bp
     from app.api.period_totals import period_totals_bp
     from app.api.farm_settings import farm_settings_bp
@@ -190,11 +194,14 @@ def create_app(config_class=Config):
     app.register_blueprint(clinical_bp, url_prefix='/api/clinical')
     app.register_blueprint(operations_bp, url_prefix='/api/operations')
     app.register_blueprint(operations_alias_bp)
+    app.register_blueprint(calvings_bp)
+    app.register_blueprint(drying_bp)
     app.register_blueprint(breeding_bp, url_prefix='/api/v1/breeding')
     app.register_blueprint(notifications_bp, url_prefix='/api/v1/notifications')
     app.register_blueprint(export_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(finance_bp, url_prefix='/api/finance')
+    app.register_blueprint(delivery_batches_bp)
     app.register_blueprint(finance_bp, url_prefix='/api', name='finance_legacy')
     app.register_blueprint(webhooks_bp)
     app.register_blueprint(whatsapp_bp)
