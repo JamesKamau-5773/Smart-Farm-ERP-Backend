@@ -7,9 +7,13 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from flask import has_request_context
+
 from app.models.hr import EMPLOYEE_STATUTORY_FIELDS, EMPLOYER_STATUTORY_FIELDS, STATUTORY_FIELDS, EmployeeLoanMovement, PayrollRun
 from app.repositories.hr_repo import PayrollRepository
+from app.services.calving_undo_access import CalvingUndoAccess
 from app.services.employee_status_policy import EmployeeStatusPolicy
+from app.utils.current_user import live_user
 from app.utils.numbers import to_decimal
 from app.utils.person_name import person_name
 from app.utils.user_display import name_for_employee
@@ -43,6 +47,11 @@ def period_id(year: int, month: int) -> str:
     return f'{year:04d}-{month:02d}'
 
 
+def _viewer():
+    """The signed-in user reading the record; None outside a request (commands, jobs)."""
+    return live_user() if has_request_context() else None
+
+
 class EmployeeSerializer:
     @staticmethod
     def serialize(employee) -> dict:
@@ -57,6 +66,7 @@ class EmployeeSerializer:
             'status': EmployeeStatusPolicy.current_status(employee),
             'page_access': user.page_access if user else None,
             'accountRole': user.role if user else None,
+            **CalvingUndoAccess.describe(user, _viewer()),
             **_fields(
                 user_id=employee.user_id,
                 account_status=employee.onboarding_status,

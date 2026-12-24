@@ -1,14 +1,16 @@
 from __future__ import annotations
 from flask import Blueprint, request, jsonify, g, current_app, Response
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from app.services.livestock_service import LivestockService
 from app.services.production_service import ProductionService
 from app.services.breeding_service import BreedingService
 from app.services.finance_service import FinanceService
 from app.services.genetic_projection_service import GeneticProjectionService
 from app.services.breeding_accounting_service import BreedingAccountingService
+from app.repositories.cow_constraints import cow_save_error, tag_taken
 from app.repositories.cow_repo import CowRepository
 from app.repositories.breeding_repo import BreedingLogRepository
+from app.repositories.calving_repo import CalvingRepository
+from app.repositories.lactation_cycle_repo import LactationCycleRepository
 from app.services.reproduction_service import ReproductionService
 from app.services.animal_timeline_service import AnimalTimelineService
 from app.models.supply import MilkLog, MilkSession
@@ -18,16 +20,25 @@ from app import db
 from sqlalchemy import func, case, exc
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timezone
 from decimal import Decimal
-import time
-from app.services.access_policy import PRODUCTION_YIELD_VERIFY, role_allows
+from app.services.access_policy import HERD_ANIMAL_ARCHIVE, PRODUCTION_YIELD_VERIFY, role_allows
 from app.utils.current_user import live_user
-from app.utils.decorators import role_required
+from app.utils.decorators import requires, role_required
 from app.models.user import Role
 from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticTraitScore
-from app.models.livestock import AnimalTimelineEvent, LactationCycle, Cow
+from app.models.livestock import AnimalTimelineEvent, CowStatus, Cow
+from app.services.animal_archive_service import AnimalArchiveService
+from app.services.animal_identity import breed_from, name_from
+from app.services.animal_status_update import (
+    apply_breeding_fields, apply_drying_fields, apply_milking_fields, apply_new_animal_fields,
+)
+from app.services.animal_timeline_view import serialize_events
 from app.services.cow_status_service import CowStatusService
+from app.services.drying_board_service import DryingBoardService
+from app.services.insemination_outcome_service import InseminationOutcomeService
+from app.services.milking_status_service import MilkingStatusService
+from app.services.timeline_categories import in_category, parse_category
 from app.repositories.milk_disposition_repo import MilkInventoryRepository
 from app.repositories.supply_repo import MilkRepository
 from app.api.period_totals import production_period_summary
@@ -38,11 +49,13 @@ from app.services.milk_row_context import milk_row_context
 from app.schemas.production_filters import ProductionFilters
 from app.services.period_resolver import bucket_keys
 from app.services.milk_lists import cow_day_status, daily_page, list_summary
+from app.services.recent_milk_service import RecentMilkService
 from app.services.request_scope import FarmScope
-from app.utils.clock import farm_day_bounds, farm_timestamp_for, farm_today, to_farm_date, utc_now
-from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_response
+from app.utils.clock import farm_day_bounds, farm_today, to_farm_date, utc_now
+from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ApiError, ErrorCode, error_response
 from app.utils.context import require_tenant_id
 from app.utils.pagination import page_params
+from app.utils.text import optional_text
 from app.utils.user_display import name_for_employee
 
 operations_bp = Blueprint('operations', __name__)
@@ -201,9 +214,7 @@ def _parse_history_date_bounds(start_date_raw, end_date_raw):
 
 
 def _compute_daily_average_and_peak(log_rows):
-    if not log_rows:
-        return 0.0, 0.0
-
+    """(average a recorded day, highest day), or None for both when no milk is recorded."""
     daily_totals = {}
     for row in log_rows:
         if row.timestamp is None:
@@ -212,39 +223,20 @@ def _compute_daily_average_and_peak(log_rows):
         daily_totals[day_key] = daily_totals.get(day_key, 0.0) + float(row.amount_liters or 0)
 
     if not daily_totals:
-        return 0.0, 0.0
+        return None, None
 
     totals = list(daily_totals.values())
     return (sum(totals) / len(totals)), max(totals)
 
 
-def _compute_recent_cow_yield(cow_id, tenant_id, today=None):
-    today = today or farm_today()
-    seven_day_start = today - timedelta(days=7)
-    window_start, window_end = farm_day_bounds(seven_day_start)[0], farm_day_bounds(today)[1]
-    rows = (
-        MilkLog.query.filter(
-            MilkLog.tenant_id == tenant_id,
-            MilkLog.cow_id == cow_id,
-            MilkLog.timestamp >= window_start,
-            MilkLog.timestamp < window_end,
-        )
-        .all()
-    )
-
-    daily_totals = {}
-    for row in rows:
-        if row.timestamp is None:
-            continue
-        log_date = to_farm_date(row.timestamp)
-        daily_totals[log_date] = daily_totals.get(log_date, 0.0) + float(row.amount_liters or 0)
-
-    yesterday = today - timedelta(days=1)
-    seven_day_total = sum(daily_totals.get(today - timedelta(days=offset), 0.0) for offset in range(1, 8))
+def _recent_milk_fields(cow_id, tenant_id):
+    recent = RecentMilkService.for_cow(tenant_id, cow_id)
     return {
-        'yesterday_yield_liters': round(daily_totals.get(yesterday, 0.0), 2),
-        'seven_day_average_liters': round(seven_day_total / 7, 2),
+        'yesterday_yield_liters': recent.yesterday,
+        'seven_day_average_liters': recent.average,
+        'seven_day_recorded_days': recent.recorded_days,
     }
+
 
 def _augment_yield_response(response_data, status_code, tenant_id):
     """
@@ -282,18 +274,20 @@ def _augment_yield_response(response_data, status_code, tenant_id):
 
     return jsonify(data), status_code
 
-def _parse_milking_date(data):
-    """Extract and validate an optional milking date (milking_date/milkingDate) from a request body.
+def _parse_milking_date(data, *, required=False):
+    """The milking date (milking_date/milkingDate) of a request body, as ``(date, error_response)``.
 
-    Returns a (date, error_response) tuple; error_response is None on success.
+    Recording milk requires it; an edit may leave it out to keep the record's own date.
     """
     raw = data.get('milking_date') or data.get('milkingDate')
     if not raw:
-        return None, None
+        return None, error_response(ErrorCode.VALIDATION_ERROR, 'milking_date is required.', status=400,
+                                    extra={'fields': {'milking_date': 'required'}}) if required else None
     try:
         return datetime.strptime(raw, '%Y-%m-%d').date(), None
     except (ValueError, TypeError):
-        return None, error_response(ErrorCode.VALIDATION_ERROR, 'milking_date must be in YYYY-MM-DD format.', status=400)
+        return None, error_response(ErrorCode.VALIDATION_ERROR, 'milking_date must be in YYYY-MM-DD format.', status=400,
+                                    extra={'fields': {'milking_date': 'invalid'}})
 
 
 def _serialize_animal_summary(cow, tenant_id=None):
@@ -309,8 +303,6 @@ def _serialize_animal_summary(cow, tenant_id=None):
         # Use the raw status here; it will be overwritten by compute_status_fields if tenant_id is provided.
         'status': cow.status,
         'current_status': cow.status,
-        'last_calving_date': cow.last_calving_date.isoformat() if cow.last_calving_date else None,
-        'last_calved': cow.last_calving_date.isoformat() if cow.last_calving_date else None,
         'pregnancy_status': cow.pregnancy_status,
         'due_date': cow.due_date.isoformat() if cow.due_date else None,
         'dam_id': cow.dam_id,
@@ -322,23 +314,22 @@ def _serialize_animal_summary(cow, tenant_id=None):
     }
     if tenant_id is not None:
         payload.update(CowStatusService.compute_status_fields(cow, tenant_id))
-        payload.update(_compute_recent_cow_yield(cow.id, tenant_id))
+        payload.update(_recent_milk_fields(cow.id, tenant_id))
     return payload
 
 
-def _serialize_animal_event(event):
-    return {
-        'id': event.id,
-        'cow_id': event.cow_id,
-        'tenant_id': event.tenant_id,
-        'event_type': event.event_type,
-        'title': event.title,
-        'description': event.description,
-        'event_date': event.event_date.isoformat() if event.event_date else None,
-        'event_data': event.event_data or {},
-        'created_by': event.created_by,
-        'created_at': event.created_at.isoformat() if event.created_at else None,
-    }
+def _filter_by_status(cows_query, args):
+    """``milking_status`` (and the deprecated combined ``status``) are derived, so the matching
+    animals are worked out first and the query is narrowed to them."""
+    milking_status, combined = args.get('milking_status'), args.get('status')
+    if milking_status:
+        MilkingStatusService.parse(milking_status)
+        matching = [cow.id for cow in cows_query if cow.milking_status == milking_status]
+        cows_query = cows_query.filter(Cow.id.in_(matching))
+    if combined:
+        matching = [cow.id for cow in cows_query if cow.current_status == combined]
+        cows_query = cows_query.filter(Cow.id.in_(matching))
+    return cows_query
 
 
 @operations_bp.route('/cows/<int:cow_id_or_tag>/milk', methods=['POST'])
@@ -364,7 +355,7 @@ def log_milk(cow_id_or_tag):
     except ValueError:
         return error_response(ErrorCode.VALIDATION_ERROR, "Amount must be a valid number.", status=400)
 
-    milking_date, date_error = _parse_milking_date(data)
+    milking_date, date_error = _parse_milking_date(data, required=True)
     if date_error:
         return date_error
 
@@ -460,7 +451,7 @@ def update_insemination_status(log_id):
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data)), 200
+    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data, get_jwt_identity())), 200
 
 
 @operations_bp.route('/breeding/performance', methods=['GET'])
@@ -477,28 +468,25 @@ def get_bull_performance_summary():
 @role_required(Role.FARMER, Role.FARM_HAND, Role.VET)
 def list_herd():
     tenant_id = require_tenant_id()
-    status = request.args.get('status')
     search = (request.args.get('q') or '').strip()
     # Allow clients to request inactive animals if needed for archival views.
     include_inactive = str(request.args.get('include_inactive', 'false')).lower() == 'true'
 
-    from app.models.livestock import Cow
-    cows_query = Cow.query.filter(Cow.tenant_id == tenant_id)
-
+    herd_query = Cow.query.filter(Cow.tenant_id == tenant_id)
     if not include_inactive:
-        cows_query = cows_query.filter(Cow.is_active.is_(True))
-
-    if status:
-        cows_query = cows_query.filter(Cow.current_status == status)
+        herd_query = herd_query.filter(Cow.is_active.is_(True))
     if search:
         search_like = f"%{search}%"
-        cows_query = cows_query.filter((Cow.name.ilike(search_like)) | (Cow.tag_number.ilike(search_like)))
-    cows_query = cows_query.order_by(Cow.id.desc())
-    paginated = _paginate_query(cows_query)
+        herd_query = herd_query.filter((Cow.name.ilike(search_like)) | (Cow.tag_number.ilike(search_like)))
+    herd_query = _filter_by_status(herd_query, request.args)
+    paginated = _paginate_query(herd_query.order_by(Cow.id.desc()))
 
+    drying_rows = DryingBoardService.rows(tenant_id)
+    drying_questions = {row.cow.id: row.question for row in drying_rows}
+    recent_milk = RecentMilkService.for_cows(tenant_id, [cow.id for cow in paginated.items])
     rows = []
     for cow in paginated.items:
-        computed_fields = CowStatusService.compute_status_fields(cow, tenant_id)
+        computed_fields = CowStatusService.compute_status_fields(cow, tenant_id, drying_questions=drying_questions)
         row_data = {
             'id': cow.id,
             'name': cow.name,
@@ -509,8 +497,10 @@ def list_herd():
             'ageMonths': _age_months(cow.date_of_birth),
             'date_of_birth': cow.date_of_birth.isoformat(),
             'dob': cow.date_of_birth.isoformat(),
-            'lastCalved': None,
-            'milk': None,
+            'sire_name': cow.sire_name,
+            # The average of GET /api/animals/<id> (seven_day_average_liters), and the days it is over.
+            'milk_per_day_liters': recent_milk[cow.id].average,
+            'milk_per_day_recorded_days': recent_milk[cow.id].recorded_days,
             'createdAt': cow.created_at.isoformat() if cow.created_at else None,
             'updatedAt': cow.updated_at.isoformat() if cow.updated_at else None,
             'updatedBy': None,
@@ -521,30 +511,15 @@ def list_herd():
         row_data['status'] = row_data['current_status']
         rows.append(row_data)
 
-    summary_query = Cow.query.filter(Cow.tenant_id == tenant_id)
-
-    if not include_inactive:
-        summary_query = summary_query.filter(Cow.is_active.is_(True))
-
-    if status:
-        summary_query = summary_query.filter(Cow.current_status == status)
-    if search:
-        search_like = f"%{search}%"
-        summary_query = summary_query.filter((Cow.name.ilike(search_like)) | (Cow.tag_number.ilike(search_like)))
-
-    summary_cows = summary_query.all()
+    summary_cows = herd_query.all()
     total_count = len(summary_cows)
-    milking_count = sum(1 for cow in summary_cows if (cow.current_status or '').lower() == 'lactating')
-    dry_count = sum(1 for cow in summary_cows if (cow.current_status or '').lower() == 'dry')
+    milking_count = sum(1 for cow in summary_cows if cow.milking_status == CowStatus.LACTATING)
+    dry_count = sum(1 for cow in summary_cows if cow.milking_status == CowStatus.DRY)
     age_months = [_age_months(cow.date_of_birth) for cow in summary_cows if cow.date_of_birth]
     average_age_months = (sum(age_months) / len(age_months)) if age_months else 0.0
 
-    latest_calved_date = (
-        db.session.query(func.max(LactationCycle.actual_calving_date))
-        .join(Cow, LactationCycle.cow_id == Cow.id)
-        .filter(Cow.tenant_id == tenant_id)
-        .scalar()
-    )
+    latest_calved_date = LactationCycleRepository.latest_calving_on_farm(tenant_id)
+    last_updated = CowRepository.last_updated(tenant_id)
 
     summary = {
         'total_count': total_count,
@@ -552,6 +527,9 @@ def list_herd():
         'dry_count': dry_count,
         'average_age_months': average_age_months,
         'latest_calved': latest_calved_date.isoformat() if latest_calved_date else None,
+        'last_updated': last_updated.isoformat() if last_updated else None,
+        # The whole farm's, whatever was searched: the counts of GET /api/herd/drying.
+        'drying': DryingBoardService.count(drying_rows),
     }
 
     return jsonify({'items': rows, 'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages}, 'summary': summary}), 200
@@ -594,19 +572,22 @@ def create_herd_member():
         tenant_id=tenant_id, tag_number=tag_number, is_active=True
     ).first()
     if existing_cow:
-        return error_response(ErrorCode.CONFLICT, 'An active cow with this tag_number already exists for this tenant.', status=409)
+        raise tag_taken()
 
     try:
         cow = CowRepository.create_livestock(
             tag_number=tag_number,
             date_of_birth=dob,
-            name=data.get('name'),
-            breed_status=data.get('breed_status') or 'Foundation',
+            name=name_from(data),
+            breed_status=breed_from(data),
             tenant_id=tenant_id,
             dam_id=dam_id,
+            sire_name=optional_text(data.get('sire_name')),
+            prepare=lambda new_cow: apply_new_animal_fields(new_cow, data),
         )
-    except ValueError as exc:
-        return error_response(ErrorCode.CONFLICT, str(exc), status=409)
+    except ApiError:
+        db.session.rollback()
+        raise
 
     # Wire genetic projection if dam_id is provided
     if dam_id and cow.id:
@@ -630,6 +611,7 @@ def create_herd_member():
                     sire_pta_scores=sire_pta_scores,
                     tenant_id=tenant_id,
                 )
+                db.session.commit()
                 current_app.logger.info(f"Auto-projected genetic scores for calf {cow.id} from dam {dam_id}")
         except Exception as e:
             # Log the error but don't fail calf registration
@@ -640,10 +622,13 @@ def create_herd_member():
         'tag': cow.tag_number,
         'tag_number': cow.tag_number,
         'name': cow.name,
+        'breed': cow.breed_status,
+        'breed_status': cow.breed_status,
         'dob': cow.date_of_birth.isoformat(),
         'date_of_birth': cow.date_of_birth.isoformat(),
-        'current_status': cow.current_status,
         'dam_id': cow.dam_id,
+        'sire_name': cow.sire_name,
+        **CowStatusService.compute_status_fields(cow, tenant_id),
     }), 201
 
 
@@ -674,13 +659,11 @@ def get_herd_member(cow_id=None, animal_id=None):
         'sire_name': cow.sire_name,
         'birth_weight_kg': float(cow.birth_weight_kg) if cow.birth_weight_kg is not None else None,
         'photo_url': cow.photo_url,
-        'last_calving_date': cow.last_calving_date.isoformat() if cow.last_calving_date else None,
-        'last_calved': cow.last_calving_date.isoformat() if cow.last_calving_date else None,
         'genetic_score': cow.genetic_score,
         'is_hardlocked': cow.is_hardlocked,
         'is_active': cow.is_active,
         **computed_fields,
-        **_compute_recent_cow_yield(cow.id, tenant_id),
+        **_recent_milk_fields(cow.id, tenant_id),
     }
     payload['status'] = payload['current_status']
     return jsonify(payload), 200
@@ -708,21 +691,18 @@ def update_herd_member(cow_id=None, animal_id=None):
                 tenant_id=tenant_id, tag_number=tag_number, is_active=True
             ).filter(Cow.id != cow.id).first()
             if duplicate:
-                return error_response(ErrorCode.CONFLICT, 'An active cow with this tag_number already exists for this tenant.', status=409)
+                raise tag_taken()
         cow.tag_number = tag_number
     if 'name' in data:
-        cow.name = data.get('name')
+        cow.name = name_from(data)
     if 'breed_status' in data or 'breed' in data:
-        cow.breed_status = data.get('breed_status', data.get('breed'))
+        cow.breed_status = breed_from(data)
     date_of_birth_raw = data.get('date_of_birth') or data.get('dob') or data.get('dateOfBirth')
     if date_of_birth_raw:
         try:
             cow.date_of_birth = datetime.strptime(date_of_birth_raw, '%Y-%m-%d').date()
         except ValueError:
             return error_response(ErrorCode.VALIDATION_ERROR, 'date_of_birth must be in YYYY-MM-DD format.', status=400)
-    if 'current_status' in data:
-        # FIX: Update the 'status' database column, not the 'current_status' property
-        cow.status = data.get('current_status')
     if 'is_active' in data:
         cow.is_active = bool(data.get('is_active'))
     if 'is_hardlocked' in data:
@@ -749,8 +729,6 @@ def update_herd_member(cow_id=None, animal_id=None):
             cow.last_calving_date = datetime.strptime(data['last_calving_date'], '%Y-%m-%d').date()
         except ValueError:
             return error_response(ErrorCode.VALIDATION_ERROR, 'last_calving_date must be in YYYY-MM-DD format.', status=400)
-    if 'pregnancy_status' in data:
-        cow.pregnancy_status = data.get('pregnancy_status')
     if 'due_date' in data and data['due_date'] is not None:
         try:
             cow.due_date = datetime.strptime(data['due_date'], '%Y-%m-%d').date()
@@ -758,10 +736,19 @@ def update_herd_member(cow_id=None, animal_id=None):
             return error_response(ErrorCode.VALIDATION_ERROR, 'due_date must be in YYYY-MM-DD format.', status=400)
 
     try:
+        # Last, because they are checked against the dates above.
+        apply_milking_fields(cow, data)
+        breeding_outcome = apply_breeding_fields(cow, data)
+        apply_drying_fields(cow, data)
         db.session.commit()
-    except IntegrityError:
+    except ApiError:
         db.session.rollback()
-        return error_response(ErrorCode.CONFLICT, 'An active cow with this tag_number already exists for this tenant.', status=409)
+        raise
+    except IntegrityError as exc:
+        db.session.rollback()
+        raise cow_save_error(exc)
+    if breeding_outcome is not None:
+        InseminationOutcomeService.announce(breeding_outcome, get_jwt_identity())
 
     # Return a comprehensive payload consistent with GET /api/animals/<cow_id>
     computed_fields = CowStatusService.compute_status_fields(cow, tenant_id)
@@ -774,8 +761,7 @@ def update_herd_member(cow_id=None, animal_id=None):
         'birth_weight_kg': float(cow.birth_weight_kg) if cow.birth_weight_kg is not None else None,
         'photo_url': cow.photo_url,
         'genetic_score': cow.genetic_score, 'is_hardlocked': cow.is_hardlocked, 'is_active': cow.is_active,
-        'last_calving_date': cow.last_calving_date.isoformat() if cow.last_calving_date else None,
-        'pregnancy_status': cow.pregnancy_status, 'due_date': cow.due_date.isoformat() if cow.due_date else None,
+        'due_date': cow.due_date.isoformat() if cow.due_date else None,
         **computed_fields,
     }
     payload['status'] = payload['current_status'] # Alias for frontend compatibility
@@ -875,6 +861,7 @@ def get_herd_genetic_progress():
             Cow.tenant_id == tenant_id,
             mother.tenant_id == tenant_id,
             Cow.date_of_birth.isnot(None),
+            Cow.id.notin_(CalvingRepository.undone_calf_ids(tenant_id)),
         ).group_by(
             func.extract('year', Cow.date_of_birth)
         ).order_by(
@@ -909,7 +896,7 @@ def get_herd_genetic_progress():
 @operations_bp.route('/api/animals/<int:cow_id>', methods=['DELETE'])
 @operations_bp.route('/api/animals/<string:animal_id>', methods=['DELETE'])
 @jwt_required()
-@role_required(Role.FARMER)
+@requires(HERD_ANIMAL_ARCHIVE)
 def delete_herd_member(cow_id=None, animal_id=None):
     tenant_id = require_tenant_id()
     identifier = cow_id if cow_id is not None else animal_id
@@ -917,14 +904,7 @@ def delete_herd_member(cow_id=None, animal_id=None):
     if not cow:
         return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
-    # Soft delete: mark the cow as inactive instead of deleting the record.
-    cow.is_active = False
-
-    # Free up the tag number for reuse by suffixing the archived record's tag.
-    # This preserves the unique constraint on (tenant_id, tag_number) for active cows.
-    timestamp = int(time.time())
-    cow.tag_number = f"{cow.tag_number}_archived_{timestamp}"
-
+    AnimalArchiveService.archive(cow)
     db.session.commit()
 
     return jsonify({'message': 'Animal successfully archived and tag number freed.', 'id': cow.id}), 200
@@ -958,7 +938,7 @@ def animal_milk_history(cow_id_or_tag):
 
     summary_logs = query.all()
     session_count = len(summary_logs)
-    total_logged = sum(float(log.amount_liters or 0) for log in summary_logs)
+    total_logged = sum(float(log.amount_liters or 0) for log in summary_logs) if summary_logs else None
     average_yield, peak_yield = _compute_daily_average_and_peak(summary_logs)
 
     query = query.order_by(MilkLog.timestamp.desc())
@@ -1010,12 +990,16 @@ def animal_events(animal_id):
         return error_response(ErrorCode.NOT_FOUND, 'Animal not found.', status=404)
 
     if request.method == 'GET':
-        query = AnimalTimelineEvent.query.filter_by(tenant_id=tenant_id, cow_id=cow.id).order_by(
+        query = AnimalTimelineEvent.query.filter_by(tenant_id=tenant_id, cow_id=cow.id)
+        category = parse_category(request.args.get('category'))
+        if category:
+            query = query.filter(in_category(category))
+        query = query.order_by(
             AnimalTimelineEvent.event_date.desc(),
             AnimalTimelineEvent.id.desc(),
         )
         paginated = _paginate_query(query)
-        rows = [_serialize_animal_event(event) for event in paginated.items]
+        rows = serialize_events(paginated.items, tenant_id)
         return jsonify({'items': rows, 'meta': {'page': paginated.page, 'per_page': paginated.per_page, 'total': paginated.total, 'pages': paginated.pages}}), 200
 
     data = request.get_json(silent=True) or {}
@@ -1062,22 +1046,12 @@ def animal_events(animal_id):
         parsed = (date.fromisoformat(raw) if len(raw) == 10 else datetime.fromisoformat(raw)) if raw else None
     except ValueError:
         return error_response(ErrorCode.VALIDATION_ERROR, 'event_date must be ISO format.', status=400)
-    event_date = AnimalTimelineService.event_timestamp(parsed)
-
-    event = AnimalTimelineEvent(
-        tenant_id=tenant_id,
-        cow_id=cow.id,
-        event_type=event_type,
-        title=title,
-        description=description,
-        event_date=event_date,
-        event_data=event_data,
-        created_by=created_by,
-    )
-    db.session.add(event)
+    event = AnimalTimelineService.add_event(
+        tenant_id=tenant_id, cow_id=cow.id, event_type=event_type, title=title, description=description,
+        event_date=parsed, event_data=event_data, created_by=created_by)
     db.session.commit()
 
-    return jsonify(_serialize_animal_event(event)), 201
+    return jsonify(serialize_events([event], tenant_id)[0]), 201
 
 
 @operations_bp.route('/api/animals/<string:animal_id>/calving', methods=['POST'])
@@ -1182,7 +1156,7 @@ def production_yield_legacy(log_id=None):
                 return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be greater than 0.', status=400)
         except ValueError:
             return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be a valid number.', status=400)
-        milking_date, date_error = _parse_milking_date(data)
+        milking_date, date_error = _parse_milking_date(data, required=True)
         if date_error:
             return date_error
         milker_id, milker_error = _parse_milker(data, tenant_id)
@@ -1224,39 +1198,31 @@ def production_yield_legacy(log_id=None):
             ],
         }), 200
     if request.method == 'PATCH':
-        log = db.session.query(MilkLog).filter_by(id=log_id, tenant_id=tenant_id).first()
-        if not log:
+        if not MilkRepository.get_log(log_id, tenant_id):
             return error_response(ErrorCode.NOT_FOUND, 'Production record not found.', status=404)
         data = request.get_json() or {}
-        previous = (float(log.amount_liters), log.session, to_farm_date(log.timestamp))
+        changes = {}
         if 'amount' in data and data.get('amount') is not None:
             try:
-                amount_float = float(data['amount'])
-                if amount_float <= 0:
+                changes['amount'] = float(data['amount'])
+                if changes['amount'] <= 0:
                     return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be greater than 0.', status=400)
             except (TypeError, ValueError):
                 return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be a valid number.', status=400)
-            log.amount_liters = amount_float
         if data.get('session'):
-            new_session = MilkSession.normalize(data['session'])
-            if new_session is None:
+            changes['session'] = MilkSession.normalize(data['session'])
+            if changes['session'] is None:
                 return error_response(ErrorCode.VALIDATION_ERROR, 'session must be Morning, Midday or Evening.', status=400, extra={'fields': {'session': 'invalid'}})
-            log.session = new_session
         milking_date, date_error = _parse_milking_date(data)
         if date_error:
             return date_error
         if milking_date:
-            log.timestamp = farm_timestamp_for(milking_date, log.timestamp or utc_now())
+            changes['milking_date'] = milking_date
         if 'milker_id' in data:
-            milker_id, milker_error = _parse_milker(data, tenant_id)
+            changes['milker_employee_id'], milker_error = _parse_milker(data, tenant_id)
             if milker_error:
                 return milker_error
-            log.milker_employee_id = milker_id
-        # A corrected record is judged again by the drop rule, so its flag, status and the day's
-        # milk-drop alert agree with what it now says.
-        if (float(log.amount_liters), log.session, to_farm_date(log.timestamp)) != previous:
-            ProductionService.recheck_drop(log, previous_date=previous[2], user_id=get_jwt_identity())
-        db.session.commit()
+        log = ProductionService.correct_yield(log_id, tenant_id, changes, user_id=get_jwt_identity())
         return jsonify({
             'id': log.id,
             'cow_id': log.cow_id,
@@ -1595,7 +1561,7 @@ def breeding_alias_create():
 def breeding_alias_update(log_id):
     tenant_id = require_tenant_id()
     data = request.get_json() or {}
-    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data)), 200
+    return jsonify(BreedingService.update_breeding_status(tenant_id, log_id, data, get_jwt_identity())), 200
 
 
 @operations_bp.route('/api/lab/entries', methods=['GET'])
@@ -1643,7 +1609,7 @@ def create_lab_or_clerk_entry():
             return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be greater than 0.', status=400)
     except ValueError:
         return error_response(ErrorCode.VALIDATION_ERROR, 'Amount must be a valid number.', status=400)
-    milking_date, date_error = _parse_milking_date(data)
+    milking_date, date_error = _parse_milking_date(data, required=True)
     if date_error:
         return date_error
     milker_id, milker_error = _parse_milker(data, tenant_id)

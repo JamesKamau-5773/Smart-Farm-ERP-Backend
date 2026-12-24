@@ -27,11 +27,13 @@ def _expense_today(tenant, user, amount, category=TransactionCategory.FEED_PURCH
     ))
 
 
-def test_dashboard_summary_returns_data_for_tenant(client, tenant_factory, user_factory):
+def test_dashboard_summary_returns_data_for_tenant(client, tenant_factory, farm_factory, user_factory):
     # Today's feed cost is the day's FEED_PURCHASE ledger expenses (FinanceService, the same rule
     # as the ledger cards), so the data is a feed purchase; Farm B's must not be counted.
     tenant = tenant_factory(name='Farm A')
     other = tenant_factory(name='Farm B')
+    for account in (tenant, other):  # every ledger entry names its farm
+        farm_factory(tenant=account, name=account.name)
     user = user_factory(tenant=tenant, username='farmer_a', role=Role.FARMER)
     other_user = user_factory(tenant=other, username='farmer_b', role=Role.FARMER)
     _expense_today(tenant, user, 90)
@@ -51,8 +53,9 @@ def test_dashboard_summary_returns_data_for_tenant(client, tenant_factory, user_
     assert payload['net_margin_kes'] <= payload['today_revenue_kes']
 
 
-def test_production_summary_uses_jwt_scope_without_tenant_query(client, tenant_factory, user_factory):
+def test_production_summary_uses_jwt_scope_without_tenant_query(client, tenant_factory, farm_factory, user_factory):
     tenant = tenant_factory(name='Farm A')
+    farm_factory(tenant=tenant, name='Farm A')  # every ledger entry names its farm
     user = user_factory(tenant=tenant, username='farmer_a', role=Role.FARMER)
     cow = Cow(tenant_id=tenant.id, tag_number='C-100', name='Mrembo', date_of_birth=datetime(2024, 1, 1, tzinfo=timezone.utc).date())
     db.session.add(cow)

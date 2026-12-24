@@ -15,10 +15,18 @@ from app.models.user import Role
 from app.services.payment_service import PaymentService
 from app.services import ledger_category_policy
 from app.services.ledger_correction_service import LedgerCorrectionService
+from app.services.payment_correction_service import PaymentCorrectionService
 from app.services.ledger_correction_policy import LedgerCorrectionPolicy
-from app.services import customer_balances
+from app.services import balance_adjustment_view, customer_balances
+from app.services.balance_adjustment_service import BalanceAdjustmentService
 from app.services.buyer_service import BuyerService, DuplicateBuyerError
 from app.services.customer_service import CustomerService
+from app.services.delivery_confirmation import (
+    CONFIRM_OVER_AVAILABLE, CONFIRM_REPEAT, ProposedDelivery, ask_first, is_confirmed,
+)
+from app.services.delivery_form import DeliveryForm
+from app.services.delivery_preview import DeliveryPreview
+from app.services.delivery_service import DeliveryPrice, DeliveryService
 from app.services.animal_cost_allocation_service import AnimalCostAllocationService
 from app.services import receipt_document_store, receipt_renderer
 from app.services.receipt_service import ReceiptService
@@ -33,10 +41,15 @@ from app.services.period_resolver import bucket_keys
 from app.services.period_totals_serializer import one_dp
 from app.services.request_scope import FarmScope
 from app.utils.clock import farm_timestamp_for, to_farm_date, utc_now
-from app.services.access_policy import FINANCE_RECEIPT_VIEW, LEDGER_CORRECT, LEDGER_RECEIPT_PHOTO_ADD
+from app.services.access_policy import (
+    CUSTOMERS_ARCHIVE, CUSTOMERS_BALANCE_ADJUST, FINANCE_RECEIPT_VIEW, LEDGER_CORRECT, LEDGER_RECEIPT_PHOTO_ADD,
+)
+from app.repositories.customer_repo import CustomerRepository
+from app.services import customer_archive_record, customer_permissions
+from app.services.customer_archive_service import CustomerArchive
 from app.utils.decorators import role_required, requires
 from app.utils.jwt_payload import parse_public_int_id
-from app.utils.api_errors import ErrorCode, error_response
+from app.utils.api_errors import ApiError, ErrorCode, error_response
 from app.utils.context import require_tenant_id
 
 
@@ -68,21 +81,31 @@ def _parse_optional_integer(value, field_name: str) -> int | None:
 # SERIALIZERS
 # ==========================================
 
-def _serialize_customer(customer: Customer) -> dict:
-    """Serializes a Customer object for API responses, matching frontend keys."""
+def _serialize_customer(customer: Customer, archive_change=False) -> dict:
+    """Serializes a Customer object for API responses, matching frontend keys. A list passes each one's
+    ``archive_change`` (customer_archive_record.latest_changes) so it is looked up once for all."""
+    if archive_change is False:
+        archive_change = customer_archive_record.latest_changes([customer])[customer.id]
     return {
         'id': customer.id,
         'name': customer.name,
         'phone_number': customer.phone_number,
+        'contact_person': customer.contact_person,
+        'email': customer.email,
+        'address': customer.address,
+        'customer_type': customer.customer_type,
         'daily_contract_liters': float(getattr(customer, 'daily_contract_liters', 0.0) or 0.0),
         'agreed_rate_per_liter': float(getattr(customer, 'agreed_rate_per_liter', 0.0) or 0.0),
         'account_balance': float(getattr(customer, 'account_balance', 0.0) or 0.0),
         'is_active': (getattr(customer, 'status', None) or 'Active') == 'Active',
+        # Who archived or restored the buyer last, and when; null when never recorded.
+        'archive_change': archive_change,
     }
 
 def _serialize_delivery(delivery: Delivery) -> dict:
     """Serializes a Delivery object for API responses."""
     delivery_date = getattr(delivery, 'date', None)
+    amount = float(getattr(delivery, 'total_price', 0.0) or 0.0)
     return {
         'id': delivery.id,
         'liters_delivered': float(getattr(delivery, 'liters_delivered', 0.0) or 0.0),
@@ -90,7 +113,9 @@ def _serialize_delivery(delivery: Delivery) -> dict:
         'date': delivery_date.isoformat() if delivery_date else None,
         'billable_liters': float(getattr(delivery, 'billable_liters', 0.0) or 0.0),
         'price_per_liter': float(getattr(delivery, 'price_per_liter', 0.0) or 0.0),
-        'total_price': float(getattr(delivery, 'total_price', 0.0) or 0.0),
+        'total_price': amount,
+        # What the buyer owes for it, under the name the bulk answer and the ledger use.
+        'amount': amount,
         'notes': getattr(delivery, 'notes', ''),
     }
 
@@ -136,6 +161,8 @@ def _serialize_transaction(transaction_tuple) -> dict:
         'replacement_transaction_id': transaction.correction_replacement.id if transaction.correction_replacement else None,
         'farm_id': transaction.farm_id,
         'amount': float(getattr(transaction, 'amount', 0.0) or 0.0),
+        # Why, how much (signed) and by whom, on an adjustment of a buyer's balance; null on every other entry.
+        'adjustment': balance_adjustment_view.serialize(transaction),
         'amount_correctable': amount_lock_reason is None,
         'amount_lock_reason': amount_lock_reason,
         # Farm-local calendar buckets, so clients group without date maths.
@@ -164,11 +191,15 @@ def _serialize_transaction(transaction_tuple) -> dict:
 @jwt_required()
 @role_required(Role.FARMER, Role.FARM_HAND)
 def get_customers():
-    """Returns a paginated list of all customers for the tenant."""
+    """The tenant's buyers: ``status=active`` (default), ``archived`` or ``all``. ``permissions``: what the signed-in
+    user may do to them (BR-067)."""
     tenant_id = require_tenant_id()
 
-    customers = db.session.query(Customer).filter_by(tenant_id=tenant_id).order_by(Customer.name).all()
-    items = [_serialize_customer(c) for c in customers]
+    customers = db.session.query(Customer).filter(
+        Customer.tenant_id == tenant_id, CustomerArchive.list_filter(request.args.get('status')),
+    ).order_by(Customer.name).all()
+    archive_changes = customer_archive_record.latest_changes(customers)
+    items = [_serialize_customer(c, archive_changes[c.id]) for c in customers]
 
     return jsonify({
         "items": items,
@@ -178,8 +209,9 @@ def get_customers():
             "per_page": len(items) if len(items) > 0 else 20,
             "total": len(items)
         },
-        # Totals over the listed customers, decided here (BR-002).
-        "summary": customer_balances.summary(customers),
+        # Totals decided here (BR-002); what is owed counts archived buyers whatever the filter.
+        "summary": customer_balances.summary(customers, CustomerRepository.list_all(tenant_id)),
+        "permissions": customer_permissions.for_current_user(),
     }), 200
 
 
@@ -258,6 +290,54 @@ def record_customer_payment(customer_id):
         'customer': _serialize_customer(customer),
         'transaction': _serialize_transaction(transaction),
     }), 201
+
+
+@finance_bp.route('/customers/<int:customer_id>/adjustments/preview', methods=['GET'])
+@jwt_required()
+@requires(CUSTOMERS_BALANCE_ADJUST)
+def preview_customer_balance_adjustment(customer_id):
+    """The balance now and after an adjustment (``amount``, optional ``direction``), by the rule saving uses. Saves nothing."""
+    return jsonify(BalanceAdjustmentService.preview(
+        tenant_id=require_tenant_id(), customer_id=customer_id, data=request.args.to_dict())), 200
+
+
+@finance_bp.route('/customers/<int:customer_id>/archive', methods=['POST'])
+@jwt_required()
+@requires(CUSTOMERS_ARCHIVE)
+def archive_customer(customer_id):
+    """Hides the buyer from lists and new deliveries; history and balance stay. A balance needs ``confirm_balance_kept``."""
+    return _set_customer_archived(customer_id, archived=True)
+
+
+@finance_bp.route('/customers/<int:customer_id>/restore', methods=['POST'])
+@jwt_required()
+@requires(CUSTOMERS_ARCHIVE)
+def restore_customer(customer_id):
+    """Lists the archived buyer again and lets them take deliveries."""
+    return _set_customer_archived(customer_id, archived=False)
+
+
+def _set_customer_archived(customer_id: int, *, archived: bool):
+    customer = CustomerService.get_for_tenant(require_tenant_id(), customer_id)
+    CustomerArchive.set_archived(customer, archived, request.get_json(silent=True) or {})
+    db.session.commit()
+    return jsonify(_serialize_customer(customer)), 200
+
+
+@finance_bp.route('/customers/<int:customer_id>/adjustments', methods=['POST'])
+@jwt_required()
+@requires(CUSTOMERS_BALANCE_ADJUST)  # The people who may record a payment from a buyer, above.
+def adjust_customer_balance(customer_id):
+    """Corrects a buyer's balance, or enters an opening one, with a ledger entry that says why."""
+    try:
+        customer, transaction = BalanceAdjustmentService.post(
+            tenant_id=require_tenant_id(), farm_id=_current_farm_id(), customer_id=customer_id,
+            data=request.get_json(silent=True), user_id=int(get_jwt_identity()), ip_address=request.remote_addr)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return jsonify({'customer': _serialize_customer(customer), 'transaction': _serialize_transaction(transaction)}), 201
 
 
 @finance_bp.route('/buyers/<int:buyer_id>/payments', methods=['POST'])
@@ -435,6 +515,24 @@ def get_deliveries():
             "total": len(items)
         }
     }), 200
+
+
+@finance_bp.route('/deliveries/form', methods=['GET'])
+@jwt_required()
+@role_required(Role.FARMER, Role.FARM_HAND)
+def single_delivery_form():
+    """What the single delivery form shows for one buyer and day, before saving."""
+    return jsonify(DeliveryForm.for_one(
+        require_tenant_id(), request.args.get('customer_id'), request.args.get('date'))), 200
+
+
+@finance_bp.route('/deliveries/preview', methods=['GET'])
+@jwt_required()
+@role_required(Role.FARMER, Role.FARM_HAND)
+def preview_delivery():
+    """The amount and the new balance of one delivery, without saving it."""
+    return jsonify(DeliveryPreview.of(require_tenant_id(), request.args)), 200
+
 
 @finance_bp.route('/ledger', methods=['GET'])
 @jwt_required()
@@ -708,12 +806,23 @@ def create_ledger_entry():
     return jsonify(_serialize_transaction(transaction)), 201
 
 
+def _correction_refused(exc):
+    """The answer to a ledger correction that was not made; nothing of it is kept."""
+    db.session.rollback()
+    if isinstance(exc, IntegrityError):
+        return error_response(ErrorCode.CONFLICT, 'The transaction was corrected concurrently. Refresh and try again.', status=409)
+    if str(exc) == 'Transaction not found.':
+        return error_response(ErrorCode.NOT_FOUND, str(exc), status=404)
+    return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
+
+
 @finance_bp.route('/transactions/<int:transaction_id>/void-and-replace', methods=['POST'])
 @finance_bp.route('/transactions/<int:transaction_id>/corrections', methods=['POST'])
 @jwt_required()
 @requires(LEDGER_CORRECT)
 def void_and_replace_expense_transaction(transaction_id):
-    """Correct an income or expense entry (category, cost class, amount) without deleting the posted record."""
+    """Correct an income or expense entry (category, cost class, amount), or a buyer's payment (amount, date,
+    reference), without deleting the posted record."""
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
@@ -731,21 +840,56 @@ def void_and_replace_expense_transaction(transaction_id):
             category=replacement_data.get('category'),
             cost_class=replacement_data.get('cost_class'),
             amount=replacement_data.get('amount'),
+            day=replacement_data.get('date'),
+            reference_code=replacement_data.get('reference_code'),
             ip_address=request.remote_addr,
         )
         db.session.commit()
-    except ValueError as exc:
-        db.session.rollback()
-        if str(exc) == 'Transaction not found.':
-            return error_response(ErrorCode.NOT_FOUND, str(exc), status=404)
-        return error_response(ErrorCode.UNPROCESSABLE, str(exc), status=422)
-    except IntegrityError:
-        db.session.rollback()
-        return error_response(ErrorCode.CONFLICT, 'The transaction was corrected concurrently. Refresh and try again.', status=409)
+    except (ValueError, IntegrityError) as exc:
+        return _correction_refused(exc)
 
+    answer = {
+        'voided_transaction': _serialize_transaction(original),
+        'replacement_transaction': _serialize_transaction(replacement),
+    }
+    if replacement.customer_id is not None and replacement.transaction_type == TransactionType.PAYMENT:
+        answer['customer'] = _serialize_customer(replacement.customer)
+    return jsonify(answer), 201
+
+
+@finance_bp.route('/transactions/<int:transaction_id>/cancel', methods=['POST'])
+@jwt_required()
+@requires(LEDGER_CORRECT)
+def cancel_customer_payment(transaction_id):
+    """A buyer's payment that never happened: voided with the reason, and the buyer owes its amount again."""
+    data = request.get_json(silent=True) or {}
+    try:
+        original, customer = PaymentCorrectionService.cancel(
+            tenant_id=require_tenant_id(), transaction_id=transaction_id, void_reason=data.get('void_reason'),
+            cancelled_by=int(get_jwt_identity()), ip_address=request.remote_addr)
+        db.session.commit()
+    except (ValueError, IntegrityError) as exc:
+        return _correction_refused(exc)
+    return jsonify({'voided_transaction': _serialize_transaction(original), 'customer': _serialize_customer(customer)}), 200
+
+
+@finance_bp.route('/transactions/<int:transaction_id>/convert-to-payment', methods=['POST'])
+@jwt_required()
+@requires(LEDGER_CORRECT)
+def convert_income_to_customer_payment(transaction_id):
+    """Income that names a buyer becomes that buyer's payment: the entry is voided and the balance goes down."""
+    data = request.get_json(silent=True) or {}
+    try:
+        original, replacement = LedgerCorrectionService.reclassify_customer_revenue_as_payment(
+            tenant_id=require_tenant_id(), transaction_id=transaction_id, payment_reference=data.get('reference_code'),
+            corrected_by=int(get_jwt_identity()), ip_address=request.remote_addr)
+        db.session.commit()
+    except (ValueError, IntegrityError) as exc:
+        return _correction_refused(exc)
     return jsonify({
         'voided_transaction': _serialize_transaction(original),
         'replacement_transaction': _serialize_transaction(replacement),
+        'customer': _serialize_customer(replacement.customer),
     }), 201
 
 
@@ -946,18 +1090,12 @@ def create_customer():
         return error_response(ErrorCode.CONFLICT, f'A customer with phone number {phone_number} already exists.', status=409)
 
     try:
-        new_customer = Customer(
-            tenant_id=tenant_id,
-            name=name,
-            phone_number=phone_number,
-            daily_contract_liters=data.get('daily_contract_liters'),
-            agreed_rate_per_liter=data.get('agreed_rate_per_liter'),
-            account_balance=data.get('account_balance', 0),
-            status='Active'  # Default to Active
-        )
-        db.session.add(new_customer)
+        new_customer = CustomerService.new(tenant_id, data)
         db.session.commit()
         return jsonify(_serialize_customer(new_customer)), 201
+    except ApiError:
+        db.session.rollback()
+        raise
     except IntegrityError:
         db.session.rollback()
         return error_response(ErrorCode.CONFLICT, 'A customer with this phone number already exists.', status=409)
@@ -965,6 +1103,12 @@ def create_customer():
         db.session.rollback()
         current_app.logger.exception('An unexpected error occurred.')
         return error_response(ErrorCode.INTERNAL_ERROR, 'An unexpected error occurred.', status=500)
+
+def _ask_first(customer, day, liters, data, *, replaces=None):
+    """The bulk route's questions, for the one delivery of this request."""
+    ask_first(customer.tenant_id, day, [ProposedDelivery(customer, liters, is_confirmed(data, CONFIRM_REPEAT))],
+              over_available_confirmed=is_confirmed(data, CONFIRM_OVER_AVAILABLE), replaces=replaces)
+
 
 @finance_bp.route('/deliveries', methods=['POST'])
 @jwt_required()
@@ -1015,42 +1159,19 @@ def create_delivery():
     customer = db.session.query(Customer).filter_by(id=customer_id, tenant_id=tenant_id).with_for_update().first()
     if not customer:
         return error_response(ErrorCode.NOT_FOUND, 'Customer not found.', status=404)
+    CustomerArchive.refuse_new_delivery(customer)
 
-    # Calculate billable liters and total price
-    billable_liters = liters_delivered - personal_consumption_liters
-    price_per_liter = customer.agreed_rate_per_liter or Decimal('0.0')
-    if billable_liters > 0 and price_per_liter <= 0:
-        return error_response(ErrorCode.VALIDATION_ERROR, 'Customer must have a positive agreed_rate_per_liter before recording a billable delivery.', status=400)
-    total_price = billable_liters * price_per_liter
-
-    # Create Delivery record
-    delivery = Delivery(
-        tenant_id=tenant_id, customer_id=customer_id, date=delivery_date,
-        liters_delivered=liters_delivered, personal_consumption_liters=personal_consumption_liters,
-        billable_liters=billable_liters, price_per_liter=price_per_liter,
-        total_price=total_price, notes=notes
-    )
-    db.session.add(delivery)
-
-    # Create Transaction record for the delivery (customer owes money, so it's a DEBIT)
-    transaction = Transaction(
-        tenant_id=tenant_id,
-        customer_id=customer_id,
-        transaction_type=TransactionType.DEBIT,
-        category=TransactionCategory.MILK_SALE,
-        amount=total_price,
-        description=f"Milk delivery on {delivery_date.isoformat()} ({liters_delivered}L delivered, {billable_liters}L billed)",
-        timestamp=utc_now(),
-        recorded_by=current_user_id
-    )
-    db.session.add(transaction)
-
-    # Update customer's account balance
-    customer.account_balance = (customer.account_balance or Decimal('0.0')) + total_price
+    price = DeliveryPrice.of(customer, liters_delivered, personal_consumption_liters)
 
     try:
+        _ask_first(customer, delivery_date, liters_delivered, data)
+        delivery = DeliveryService.record(customer, price, day=delivery_date, notes=notes, user_id=current_user_id,
+                                          farm_id=_current_farm_id())
         db.session.commit()
         return jsonify(_serialize_delivery(delivery)), 201
+    except ApiError:
+        db.session.rollback()  # Also frees the Idempotency-Key for the confirmed request.
+        raise
     except IntegrityError:
         db.session.rollback()
         return error_response(ErrorCode.CONFLICT, 'Database integrity error.', status=409)
@@ -1089,36 +1210,42 @@ def update_delivery(delivery_id):
 
             old_total_price = delivery.total_price
 
-            # Update fields from payload
+            # What the delivery would become; nothing is changed until it is accepted and confirmed.
+            day, liters, personal_liters = delivery.date, delivery.liters_delivered, delivery.personal_consumption_liters
             if 'date' in data and data['date']:
                 try:
-                    delivery.date = datetime.fromisoformat(data['date']).date()
+                    day = datetime.fromisoformat(data['date']).date()
                 except ValueError:
                     raise ValueError('date must be in YYYY-MM-DD format.')
 
             if 'liters_delivered' in data:
-                delivery.liters_delivered = Decimal(str(data['liters_delivered']))
+                liters = Decimal(str(data['liters_delivered']))
 
             if 'personal_consumption_liters' in data:
-                delivery.personal_consumption_liters = Decimal(str(data['personal_consumption_liters']))
+                personal_liters = Decimal(str(data['personal_consumption_liters']))
 
-            if 'notes' in data:
-                delivery.notes = data.get('notes', '')
-
-            # Validation after updating
-            if delivery.liters_delivered <= 0:
+            if liters <= 0:
                 raise ValueError('liters_delivered must be greater than 0.')
-            if delivery.personal_consumption_liters < 0:
+            if personal_liters < 0:
                 raise ValueError('personal_consumption_liters cannot be negative.')
-            if delivery.personal_consumption_liters > delivery.liters_delivered:
+            if personal_liters > liters:
                 raise ValueError('personal_consumption_liters cannot exceed liters_delivered.')
 
-            # Recalculate financial values
-            delivery.billable_liters = delivery.liters_delivered - delivery.personal_consumption_liters
-            if delivery.billable_liters > 0 and delivery.price_per_liter <= 0:
+            billable_liters = liters - personal_liters
+            if billable_liters > 0 and delivery.price_per_liter <= 0:
                 raise ValueError('Billable deliveries must have a positive price_per_liter.')
-            new_total_price = delivery.billable_liters * delivery.price_per_liter
+
+            if (day, liters) != (delivery.date, delivery.liters_delivered):
+                _ask_first(customer, day, liters, data, replaces=delivery)
+
+            new_total_price = billable_liters * delivery.price_per_liter
+            delivery.date = day
+            delivery.liters_delivered = liters
+            delivery.personal_consumption_liters = personal_liters
+            delivery.billable_liters = billable_liters
             delivery.total_price = new_total_price
+            if 'notes' in data:
+                delivery.notes = data.get('notes', '')
 
             price_adjustment = new_total_price - old_total_price
 
@@ -1126,7 +1253,7 @@ def update_delivery(delivery_id):
                 customer.account_balance = (customer.account_balance or Decimal('0.0')) + price_adjustment
 
                 adjustment_transaction = Transaction(
-                    tenant_id=tenant_id, customer_id=customer.id,
+                    tenant_id=tenant_id, farm_id=_current_farm_id(), customer_id=customer.id,
                     transaction_type=TransactionType.DEBIT if price_adjustment > 0 else TransactionType.CREDIT,
                     category=TransactionCategory.MILK_SALE, amount=abs(price_adjustment),
                     description=f"Adjustment for delivery #{delivery.id} on {delivery.date.isoformat()}",
@@ -1137,6 +1264,9 @@ def update_delivery(delivery_id):
         db.session.commit()
         return jsonify(_serialize_delivery(delivery)), 200
 
+    except ApiError:
+        db.session.rollback()
+        raise
     except FileNotFoundError as e:
         db.session.rollback()
         return error_response(ErrorCode.NOT_FOUND, str(e), status=404)
@@ -1185,7 +1315,7 @@ def delete_delivery(delivery_id):
                 customer.account_balance = (customer.account_balance or Decimal('0.0')) - reversal_amount
 
                 reversal_transaction = Transaction(
-                    tenant_id=tenant_id, customer_id=customer.id,
+                    tenant_id=tenant_id, farm_id=_current_farm_id(), customer_id=customer.id,
                     transaction_type=TransactionType.CREDIT,
                     category=TransactionCategory.MILK_SALE, amount=reversal_amount,
                     description=f"Reversal for deleted delivery #{delivery.id} on {delivery.date.isoformat()}",
@@ -1201,6 +1331,9 @@ def delete_delivery(delivery_id):
     except FileNotFoundError as e:
         db.session.rollback()
         return error_response(ErrorCode.NOT_FOUND, str(e), status=404)
+    except ApiError:
+        db.session.rollback()
+        raise
     except IntegrityError:
         db.session.rollback()
         return error_response(ErrorCode.CONFLICT, 'Database integrity error during reversal.', status=409)

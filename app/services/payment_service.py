@@ -6,6 +6,7 @@ from decimal import Decimal
 from app import db
 from app.models.finance import Customer, Transaction, TransactionCategory, TransactionType
 from app.models.finance import TransactionStatus
+from app.repositories.ledger_repo import TransactionRepository
 from app.services.receipt_service import ReceiptService
 from app.utils.clock import utc_now
 
@@ -43,10 +44,7 @@ class PaymentService:
             raise ValueError('payment must identify exactly one customer or buyer')
         if category not in (TransactionCategory.PAYMENT, TransactionCategory.BUYER_PAYMENT):
             raise ValueError('invalid payment category')
-        if reference_code and Transaction.query.filter_by(
-            tenant_id=tenant_id,
-            reference_code=reference_code,
-        ).first():
+        if reference_code and TransactionRepository.reference_in_use(tenant_id, reference_code):
             raise ValueError('reference_code has already been recorded')
 
         posted_at = posted_at or utc_now()
@@ -72,6 +70,14 @@ class PaymentService:
         return transaction
 
     @staticmethod
+    def checked_reference(reference_code, payment_method) -> str | None:
+        """The payment's reference; only cash may go without one."""
+        reference = str(reference_code or '').strip() or None
+        if reference is None and str(payment_method or '').strip().lower() != 'cash':
+            raise ValueError('reference_code is required')
+        return reference
+
+    @staticmethod
     def record_customer_payment(
         *,
         tenant_id: int,
@@ -84,10 +90,7 @@ class PaymentService:
         payment_method: str | None = None,
         timestamp: datetime | None = None,
     ) -> tuple[Customer, Transaction]:
-        normalized_reference = str(reference_code or '').strip()
-        normalized_method = str(payment_method or '').strip().lower()
-        if not normalized_reference and normalized_method != 'cash':
-            raise ValueError('reference_code is required')
+        normalized_reference = PaymentService.checked_reference(reference_code, payment_method)
 
         customer = Customer.query.filter_by(
             id=customer_id,
@@ -102,7 +105,7 @@ class PaymentService:
             amount=amount,
             category=TransactionCategory.PAYMENT,
             income_category=income_category,
-            reference_code=normalized_reference or None,
+            reference_code=normalized_reference,
             recorded_by=recorded_by,
             description=description or f'Payment from {customer.name}',
             payment_method=payment_method,

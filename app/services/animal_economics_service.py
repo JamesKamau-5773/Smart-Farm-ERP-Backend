@@ -62,7 +62,7 @@ class AnimalEconomicsService:
                 'definition': 'Directly attributed costs before first calving.',
             },
             'lifetime_milk_contribution': {
-                'saleable_milk_liters': round(total_saleable_liters, 2),
+                'saleable_milk_liters': round(total_saleable_liters, 2) if animal_milk_by_day else None,
                 'allocated_milk_revenue_kes': round(allocated_revenue, 2),
                 'post_calving_cost_kes': round(post_calving_cost, 2),
                 'amount_kes': round(allocated_revenue - post_calving_cost, 2),

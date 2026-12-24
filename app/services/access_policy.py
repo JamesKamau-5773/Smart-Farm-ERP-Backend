@@ -121,6 +121,14 @@ def _single_farm_owner_or_admin(user, session_jti=None) -> bool:
     return normalize_role(user.role) != Role.FARMER or _tenant_type(user) == 'single'
 
 
+def is_farm_owner(user) -> bool:
+    return normalize_role(user.role) == Role.FARMER
+
+
+def has_calving_undo(user, session_jti=None) -> bool:
+    return is_farm_owner(user) or bool(user.can_undo_calvings)
+
+
 def _member_admin_rank(user, session_jti=None) -> bool:
     if rank(user) < MIN_MEMBER_ADMIN_RANK:
         return False
@@ -139,6 +147,12 @@ def _has_farm_pages(user, session_jti=None) -> bool:
     return normalize_role(user.role) != Role.SUPER_ADMIN and bool(page_access_of(user))
 
 
+def _sees_a_notification(user, session_jti=None) -> bool:
+    from app.services.notification_audience import visible_kinds  # It asks this module about each kind.
+
+    return bool(visible_kinds(user))
+
+
 MILK_RELEASE = _action(
     name='milk.release', description="Lock or release a cow's milk for sale (the safety hard lock).",
     roles=frozenset({Role.FARMER, Role.FARM_ADMIN, Role.ADMIN, Role.VET}), page='medical', inherit=False)
@@ -151,6 +165,14 @@ MILK_TEST_RECORD = _action(
 LEDGER_CORRECT = _action(
     name='ledger.correct', description='Void a ledger entry and post its replacement.',
     roles=frozenset({Role.FARMER}), page='finance')
+CUSTOMERS_BALANCE_ADJUST = _action(
+    name='customers.balance.adjust',
+    description="Correct a buyer's balance, or enter an opening one, with a ledger entry that says why (and preview it).",
+    roles=frozenset({Role.FARMER}), page='customers')
+CUSTOMERS_ARCHIVE = _action(
+    name='customers.archive',
+    description='Archive a buyer (hidden from lists and new deliveries; history and balance kept), or restore one.',
+    roles=frozenset({Role.FARMER}), page='customers')
 LEDGER_RECEIPT_PHOTO_ADD = _action(
     name='ledger.receipt_photo.add', description='Attach a receipt photo to a ledger entry.',
     roles=frozenset({Role.FARMER, Role.FARM_HAND}), page='finance')
@@ -162,8 +184,11 @@ REPORTS_FINANCIAL = _action(
     roles=frozenset({Role.FARMER}), page='reports', grant_page='finance', writes=False)
 NOTIFICATIONS_VIEW = _action(
     name='notifications.view',
-    description="See the farm's notifications (breeding reminders, heat alerts), mark them read and get them by email.",
-    roles=frozenset({Role.FARMER}), page='breeding', writes=False)
+    description="See the farm's notifications (breeding reminders, heat alerts, drying reminders), mark them read and "
+                'get them by email. Each person sees only the kinds they can act on.',
+    inherit=False, condition=_sees_a_notification, writes=False, path_page_gate=False,
+    condition_text='anyone who may see at least one kind: drying reminders for those who can confirm drying '
+                   '(`herd.animal.dry_off`), the others for FARMER and whoever has the breeding page')
 BREEDING_HEATS_DUE_VIEW = _action(
     name='breeding.heats_due.view',
     description='See the cows whose predicted heat window is open or opens soon (heat alerts), read-only.',
@@ -173,6 +198,20 @@ BREEDING_HEAT_OBSERVATION_CREATE = _action(
     name='breeding.heat_observation.create',
     description='Record a heat observation for a cow still in the herd (rolls its predicted heat window forward).',
     roles=frozenset({Role.FARMER, Role.FARM_HAND, Role.VET}), grant_page='breeding', path_page_gate=False)
+HERD_ANIMAL_ARCHIVE = _action(
+    name='herd.animal.archive', description='Archive an animal.',
+    roles=frozenset({Role.FARMER}), page='herd')
+HERD_ANIMAL_DRY_OFF = _action(
+    name='herd.animal.dry_off',
+    description='Confirm that a cow is dried, or that she is still milked. The same people as changing her milking status.',
+    roles=frozenset({Role.FARMER}), page='herd')
+HERD_CALVING_UNDO = _action(
+    name='herd.calving.undo', description='Undo a calving recorded by mistake (which archives its calves).',
+    page='herd', inherit=False, condition=has_calving_undo,
+    condition_text='the farm owner (FARMER), or a person the owner gave it to (`can_undo_calvings`)')
+STAFF_CALVING_UNDO_GRANT = _action(
+    name='staff.calving_undo.grant', description='Give or remove the permission to undo a calving.',
+    roles=frozenset({Role.FARMER}), page='staff', inherit=False)
 INVENTORY_ITEM_ARCHIVE = _action(
     name='inventory.item.archive', description='Archive an inventory item.',
     roles=frozenset({Role.FARMER}), page='inventory')

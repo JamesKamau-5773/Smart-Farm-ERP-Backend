@@ -1,7 +1,7 @@
 """The farm's notifications for the signed-in user: list, mark one read, mark all read.
 
-Read state is per user. Access: action ``notifications.view`` (owner and farm admins, and staff
-with the breeding page).
+Read state is per user. Access: action ``notifications.view``; each person gets only the kinds they can
+act on (app/services/notification_audience.py).
 """
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required

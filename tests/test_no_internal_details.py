@@ -53,9 +53,9 @@ class NoInternalDetailsTestCase(BaseTestCase):
         db.session.add(cow)
         db.session.commit()
         headers = self.get_auth_headers(Role.FARMER)
-        with mock.patch('app.services.calving_service.LactationCycle', side_effect=RuntimeError(INTERNAL)):
+        with mock.patch('app.services.milking_status_service.LactationCycle', side_effect=RuntimeError(INTERNAL)):
             response = self.client.post(f'/api/animals/{cow.id}/calving', headers=headers,
-                                        json={'calving_date': '2026-09-12', 'calf_sex': 'Female'})
+                                        json={'calving_date': '2026-09-12', 'delivery_outcome': 'Live Birth', 'calf_sex': 'Female'})
         self._assert_generic_500(response)
 
     def test_insemination_with_expense_failure(self):

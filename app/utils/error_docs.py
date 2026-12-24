@@ -28,8 +28,15 @@ Every error response has this shape:
 - `fields` is optional and the single place for per-field errors on validation failures: it maps
   each request field to a reason code (not a sentence), for example
   `{ "full_name": "required" }`. Reason codes sent today: `required`, `invalid`, `too_long`,
-  `too_large`, `is_phone`; the app also words `too_short`, `too_small`, `must_be_positive`,
-  `in_future`, `duplicate` and `not_found` for later use.
+  `too_large`, `is_phone`, `in_future`, `not_found`, `read_only` (a value the server decides, such as a
+  buyer's `account_balance`, which changes by an adjustment, see docs/contracts/deliveries.md: leave it out),
+  `use_payment_correction` (a balance adjustment's `reason` `payment_entered_wrongly`, no longer accepted: correct the
+  payment itself, docs/contracts/deliveries.md); the app also words `too_short` and `too_small`
+  for later use. Animal records have more of their own (`before_calving`, `not_dry`,
+  `not_before_calving`, `before_last_calving`, `not_milking_and_pregnant`, ...), each listed with its
+  field in docs/contracts/animal-status.md. A new health record answers `required` for `cow_id`, `visit_date` and
+  `follow_up_status` (the treatment status), and for nothing else. Each row of a bulk delivery has its own reason in `details.rows`
+  (docs/contracts/deliveries.md).
 - Some older responses also carry other extra top-level fields (`violations`, `can_archive`,
   `demo`, `loan_balance`, `shortages`, `existing_log_id`, `message`, ...). They stay for
   compatibility; any other new field goes in `details`.

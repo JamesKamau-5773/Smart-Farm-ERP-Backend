@@ -99,13 +99,31 @@ routes, and Google sign-up.
 
 ## Data
 
-- One demo farm with 15 cows. About 75 days of milk records, averaging 40–50
+- One demo farm with 17 cows. About 75 days of milk records, averaging 40–50
   L a day. Also breeding and heat records, vet visits, one cow under a
   mastitis withdrawal, feed recipes and yield targets, stock with one item
   below its reorder level, buyers and customers with outstanding balances,
   income and expenses, three staff with payroll, and daily routine logs.
-- Every date is relative to today. The data is rebuilt automatically by the
-  first demo start of each day, so the frontend never needs to handle stale
-  demo data.
+- The herd's calvings, dryings, heats, inseminations and checks are recorded by the app's own services
+  (`app/services/demo_herd_diary.py`) from the plan in `app/services/demo_herd_plan.py`, so statuses and
+  timeline events are what the app itself saves. What to look at:
+
+  | Feature | Animal |
+  |---|---|
+  | Lactating and Pregnant, on the milking list | Zawadi, Imani, Rehema, Upendo |
+  | To be dried in 5 days / 6 days overdue | Upendo / Rehema |
+  | Dry, with a dry date | Amani (planned), Furaha (dried by herself) |
+  | Pregnant heifer, not on the milking list | Nuru |
+  | Pregnancy check due, result can be recorded | Neema |
+  | Calving nothing stops from being undone | Subira, calved yesterday (calf Zuri) |
+  | Calving blocked because the calf has records | Malkia (calf Tamu) |
+  | Usual litres; delivered today / still to deliver | Mama Atieno, Bwana Kariuki / St. Monica Day School |
+
+- A demo visitor may change nothing, so `calving_details.can_undo` is false even for Subira: her
+  `blocked_by` is empty. `can_record_result` does not depend on the visitor and is true for Neema.
+- Every date is relative to today. The `refresh-demo-data` job rebuilds the data
+  just after midnight (EAT). If a run is missed, the first demo start of the day
+  rebuilds it instead and takes several seconds longer. Either way the frontend
+  never needs to handle stale demo data.
 - All names and figures are invented. Demo customers' phone numbers are
   placeholders such as `DEMO-0001`, not real numbers.

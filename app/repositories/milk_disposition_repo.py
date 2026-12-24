@@ -60,7 +60,7 @@ class MilkDispositionRepository:
             MilkLog.timestamp >= start,
             MilkLog.timestamp < end,
             MilkLog.is_saleable.is_(True),
-        ).with_for_update().all()
+        ).order_by(MilkLog.id).with_for_update().all()
         return sum((Decimal(str(log.amount_liters)) for log in logs), Decimal('0'))
 
     @staticmethod

@@ -68,6 +68,7 @@ class ClinicalTestCase(BaseTestCase):
                     'meds': 'antibiotic',
                     'recommendations': 'apply for 1 week',
                     'followUp': '2026-07-24',
+                    'follow_up_status': 'Scheduled',
                 }),
                 content_type='application/json',
             )
@@ -92,6 +93,7 @@ class ClinicalTestCase(BaseTestCase):
                     'reason': 'poor feeding',
                     'diagnosis': 'milk fever',
                     'meds': ['calcium'],
+                    'follow_up_status': 'Not Required',
                 }),
                 content_type='application/json',
             )

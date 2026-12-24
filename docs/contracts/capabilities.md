@@ -25,8 +25,13 @@ How an action is decided:
 |---|---|---|---|---|---|---|
 | `breeding.heat_observation.create` | Record a heat observation for a cow still in the herd (rolls its predicted heat window forward). | FARMER, FARM_HAND, VETERINARY_DOCTOR | — (own gate) | breeding | — | yes |
 | `breeding.heats_due.view` | See the cows whose predicted heat window is open or opens soon (heat alerts), read-only. | FARMER, FARM_HAND, VETERINARY_DOCTOR | — (own gate) | breeding | — | no |
+| `customers.archive` | Archive a buyer (hidden from lists and new deliveries; history and balance kept), or restore one. | FARMER | customers | customers | — | yes |
+| `customers.balance.adjust` | Correct a buyer's balance, or enter an opening one, with a ledger entry that says why (and preview it). | FARMER | customers | customers | — | yes |
 | `farm.settings.update` | Change the farm's settings (the milking sessions it milks). | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace | yes |
 | `finance.receipt.view` | See, preview and download customer receipts. | FARMER, FARM_HAND | finance | finance | — | no |
+| `herd.animal.archive` | Archive an animal. | FARMER | herd | herd | — | yes |
+| `herd.animal.dry_off` | Confirm that a cow is dried, or that she is still milked. The same people as changing her milking status. | FARMER | herd | herd | — | yes |
+| `herd.calving.undo` | Undo a calving recorded by mistake (which archives its calves). | any role meeting the condition | herd | — | the farm owner (FARMER), or a person the owner gave it to (`can_undo_calvings`) | yes |
 | `inventory.item.archive` | Archive an inventory item. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.data_fix` | Apply the suggested fix to an inventory item's data warning. | FARMER | inventory | inventory | — | yes |
 | `inventory.item.restore` | Restore an archived inventory item. | FARMER | inventory | inventory | — | yes |
@@ -38,9 +43,10 @@ How an action is decided:
 | `milk.hold.record` | Put a cow's milk on hold. | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
 | `milk.release` | Lock or release a cow's milk for sale (the safety hard lock). | exactly ADMIN, FARMER, FARM_ADMIN, VETERINARY_DOCTOR | medical | — | — | yes |
 | `milk.test.record` | Record a milk test (a FAIL puts the milk on hold). | FARMER, FARM_HAND, VETERINARY_DOCTOR | safety | safety | — | yes |
-| `notifications.view` | See the farm's notifications (breeding reminders, heat alerts), mark them read and get them by email. | FARMER | breeding | breeding | — | no |
+| `notifications.view` | See the farm's notifications (breeding reminders, heat alerts, drying reminders), mark them read and get them by email. Each person sees only the kinds they can act on. | any role meeting the condition | — (own gate) | — | anyone who may see at least one kind: drying reminders for those who can confirm drying (`herd.animal.dry_off`), the others for FARMER and whoever has the breeding page | no |
 | `production.yield.verify` | Mark a milk record as verified. | exactly ADMIN, FARMER, FARM_ADMIN, FARM_MANAGER | production | — | — | yes |
 | `reports.financial` | View and download buyer statements and the farm performance report. | FARMER | reports | finance | — | no |
+| `staff.calving_undo.grant` | Give or remove the permission to undo a calving. | exactly FARMER | staff | — | — | yes |
 | `staff.onboard` | Invite or set up a login for a staff member's employee record. | FARMER | member_admin | member_admin | — | yes |
 | `staff.password_reset` | Issue a one-time password reset link for a lower-ranked user. | any role meeting the condition | — | — | member-administration rank 70 or more (FARM_ADMIN, ADMIN, a single-farm FARMER, or the platform admin after two-factor authentication) | yes |
 | `subscription.pay` | Pay for the farm's subscription. | exactly ADMIN, FARMER, FARM_ADMIN | — | — | a FARMER only on a single-farm workspace; only once subscriptions have started and the farm's trial has started (not NOT_STARTED), never in the demo or for the platform admin | no |

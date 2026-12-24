@@ -5,6 +5,7 @@ from io import BytesIO
 from app.models.user import Role
 from app.services.access_policy import staff_roles_assignable_by
 from app.services.account_invitation_service import AccountInvitationService
+from app.services.calving_undo_access import FIELD as UNDO_ACCESS_FIELD, CalvingUndoAccess
 from app.services.employee_advance_service import EmployeeAdvanceService
 from app.services.employee_offboarding_service import EmployeeOffboardingService
 from app.services.hr_serializers import EmployeeSerializer, LoanMovementSerializer
@@ -103,19 +104,28 @@ def update_staff_page_access(staff_id):
         return error_response(ErrorCode.NOT_FOUND, 'Linked staff account not found.', status=404)
 
     data = request.get_json(silent=True) or {}
-    if 'page_access' not in data:
+    changes_pages, changes_undo = 'page_access' in data, UNDO_ACCESS_FIELD in data
+    if not changes_pages and not changes_undo:
         return error_response(ErrorCode.VALIDATION_ERROR, 'page_access is required.', status=400)
+    # Everything is checked before anything changes, so a refusal leaves both as they were.
+    user, actor = employee.user, require_current_user()
+    can_undo = CalvingUndoAccess.check(user, data[UNDO_ACCESS_FIELD], actor) if changes_undo else None
     try:
-        employee.user.page_access = normalize_page_access(data['page_access'], employee.user.role)
+        pages = normalize_page_access(data['page_access'], user.role) if changes_pages else None
     except ValueError as error:
         return error_response(ErrorCode.VALIDATION_ERROR, str(error), status=400)
+    if changes_pages:
+        user.page_access = pages
+    if changes_undo:
+        CalvingUndoAccess.save(user, can_undo)
 
     from app import db
     db.session.commit()
     return jsonify({
         'employee_id': employee.id,
         'user_id': employee.user_id,
-        'page_access': employee.user.page_access,
+        'page_access': user.page_access,
+        **CalvingUndoAccess.describe(user, actor),
     }), 200
 
 

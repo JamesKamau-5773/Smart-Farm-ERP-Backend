@@ -38,9 +38,9 @@ class ReminderSchedulingTests(BaseTestCase):
 
     def test_both_create_routes_schedule_both_reminders(self):
         ai_date = farm_today() - timedelta(days=3)
-        payload = {'cow_id': self.cow.id, 'provided_by': 'VET', 'external_sire_code': 'FR-1',
-                   'insemination_date': ai_date.isoformat()}
-        for path in ('/api/breeding', '/api/operations/breeding-logs'):
+        payload = {'cow_id': self.cow.id, 'provided_by': 'VET', 'insemination_date': ai_date.isoformat()}
+        for path, sire in (('/api/breeding', 'FR-1'), ('/api/operations/breeding-logs', 'FR-2')):
+            payload['external_sire_code'] = sire
             with self.subTest(path=path), mock.patch.object(_tasks().send_breeding_reminder, 'apply_async') as apply_async:
                 response = self.client.post(path, headers=self.headers, json=payload)
                 self.assertEqual(response.status_code, 201, response.get_json())

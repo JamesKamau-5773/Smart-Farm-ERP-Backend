@@ -17,8 +17,15 @@ Every error response has this shape:
 - `fields` is optional and the single place for per-field errors on validation failures: it maps
   each request field to a reason code (not a sentence), for example
   `{ "full_name": "required" }`. Reason codes sent today: `required`, `invalid`, `too_long`,
-  `too_large`, `is_phone`; the app also words `too_short`, `too_small`, `must_be_positive`,
-  `in_future`, `duplicate` and `not_found` for later use.
+  `too_large`, `is_phone`, `in_future`, `not_found`, `read_only` (a value the server decides, such as a
+  buyer's `account_balance`, which changes by an adjustment, see docs/contracts/deliveries.md: leave it out),
+  `use_payment_correction` (a balance adjustment's `reason` `payment_entered_wrongly`, no longer accepted: correct the
+  payment itself, docs/contracts/deliveries.md); the app also words `too_short` and `too_small`
+  for later use. Animal records have more of their own (`before_calving`, `not_dry`,
+  `not_before_calving`, `before_last_calving`, `not_milking_and_pregnant`, ...), each listed with its
+  field in docs/contracts/animal-status.md. A new health record answers `required` for `cow_id`, `visit_date` and
+  `follow_up_status` (the treatment status), and for nothing else. Each row of a bulk delivery has its own reason in `details.rows`
+  (docs/contracts/deliveries.md).
 - Some older responses also carry other extra top-level fields (`violations`, `can_archive`,
   `demo`, `loan_balance`, `shortages`, `existing_log_id`, `message`, ...). They stay for
   compatibility; any other new field goes in `details`.
@@ -120,13 +127,21 @@ Every error response has this shape:
 
 | Code | Status | When |
 |---|---|---|
-| `DUPLICATE_MILK_ENTRY` | 409 | This cow already has a record for that session (`existing_log_id`). |
+| `DUPLICATE_MILK_ENTRY` | 409 | This cow already has a record for that milking date and session, when saving one or moving one there (`existing_log_id`). |
+| `CONFIRMATION_REQUIRED` | 409 | Nothing was saved: a delivery, an edit that changes its day or litres, or a bulk batch needs a confirmation first (`details.reasons`: `repeat`, `over_available`; `details.repeat`: the buyers who already have a delivery that day; `details.over_available`: `available_liters`, `day_liters`). Send it again with `confirm_repeat: true` (in a batch, on those rows), or `confirm_over_available: true`. |
+| `CALVING_UNDO_BLOCKED` | 409 | Other records depend on this calving, so it cannot be undone (`details.blocked_by`: `calf_has_records`, `calf_left_herd`, `later_breeding`, `later_milk`). |
+| `DUPLICATE_INSEMINATION` | 409 | This cow already has an insemination that day with the same bull or straw, when recording one or editing one to match it; send confirm_repeat: true for a genuine second service (`details`: `existing_id`, `date`). |
+| `COW_DRY_ON_DATE` | 400 | The cow was dry on the milking date (`details`: `cow_id`, `milking_date`, `dry_date`, null when not recorded). |
+| `COW_NOT_LACTATING` | 409 | Confirming that a cow is dried, or still milked, is only for a cow in the herd whose milking status is Lactating (`details`: `cow_id`, `milking_status`). |
+| `MILK_AFTER_DRY_DATE` | 409 | Milk is recorded on or after the dry date, so she was not dried then (`details`: `cow_id`, `dry_date`, `milk_dates`). |
+| `LEDGER_FARM_REQUIRED` | 422 | Nothing was saved: every money entry (a delivery, payment, cost, income or adjustment) belongs to one of the account's farms, and none could be decided (`details.reason`: `no_farm`: the account has no active farm; `several_farms`: it has more than one and the session names none, so sign in to one; `other_farm`: the farm named is not this account's). |
 | `WITHDRAWAL_ACTIVE` | 409 | The cow is in a milk withdrawal period; send override_reason to release it. |
 | `INSUFFICIENT_STOCK` | 400 | Not enough stock for the batch (`shortages`). |
 | `STOCK_CHANGE_REQUIRES_MOVEMENT` | 400 | Stock changes only through restock, use or stock count. |
 | `ITEM_IN_USE` | 409 | The inventory item has history; archive it instead. |
-| `CUSTOMER_HAS_HISTORY` | 409 | The customer has deliveries or payments; archive instead (`can_archive`). |
+| `CUSTOMER_HAS_HISTORY` | 409 | The customer has deliveries, payments or adjustments; archive instead (`can_archive`; `POST /api/finance/customers/<id>/archive`). Checked before `CUSTOMER_HAS_BALANCE`, so a buyer with history gets this code whatever the balance. |
 | `CUSTOMER_HAS_BALANCE` | 409 | The customer still has a balance; settle it first. |
+| `CUSTOMER_ARCHIVE_CONFIRM_BALANCE` | 409 | Nothing was saved: the buyer still has a balance (`details.balance`, KES; above 0 the buyer owes the farm). Archiving keeps it on record, and in `total_outstanding_kes` of the Buyer List (also `archived_outstanding_kes`); send the archive again with `confirm_balance_kept: true`. |
 | `STATEMENT_LINK_INVALID` | 404 | Shared statement links are disabled. |
 | `ATTACHMENT_LIMIT` | 409 | The ledger entry already has the maximum number of attachments. |
 

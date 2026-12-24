@@ -11,7 +11,7 @@ from app.models.user import Role
 from app.services.demo_access_policy import UNAVAILABLE, denial_for
 from app.utils.clock import farm_today
 from tests.base import BaseTestCase
-from tests.factories import make_buyer, make_cow, make_customer, make_delivery, make_milk_log, make_tenant
+from tests.factories import make_buyer, make_cow, make_customer, make_delivery, make_farm, make_milk_log, make_tenant
 
 CONTENT_TYPES = {
     'pdf': 'application/pdf',
@@ -198,6 +198,7 @@ class FarmPerformanceTests(ReportExportTestCase):
                   when=_utc(2026, 4, 15))
         # Another farm's records never show.
         other = make_tenant(name='Other farm')
+        make_farm(tenant=other, name='Other farm')  # every ledger entry names its farm
         other_cow = make_cow(tenant=other, tag_number='X-1')
         make_milk_log(tenant=other, cow_id=other_cow.id, amount_liters=5000, timestamp=_utc(2026, 4, 10))
         self._txn(tenant=other, kind=TransactionType.EXPENSE, category=TransactionCategory.FEED_PURCHASE,

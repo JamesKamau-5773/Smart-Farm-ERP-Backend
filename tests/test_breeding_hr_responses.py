@@ -92,6 +92,15 @@ class BreedingResponsesTestCase(_Case):
              err(400, 'VALIDATION_ERROR', 'stock_level must be an integer.')),
         ])
 
+    def test_semen_inventory_gives_the_total_straws_of_this_farm_only(self):
+        other = make_tenant(name='Other Farm')
+        for tenant, code, stock in ((self.tenant, 'A-1', 4), (self.tenant, 'B-2', 0), (self.tenant, 'C-3', 7), (other, 'X-9', 50)):
+            db.session.add(SemenInventory(tenant_id=tenant.id, bull_name=code, straw_code=code, breed='Jersey', stock_level=stock))
+        db.session.commit()
+        body = self.client.get('/api/operations/semen-inventory', headers=self.headers).get_json()
+        self.assertEqual([(row['straw_code'], row['stock_level']) for row in body['items']], [('C-3', 7), ('B-2', 0), ('A-1', 4)])
+        self.assertEqual(body['summary'], {'total_straws': 11})
+
     def test_log_insemination_success_shape(self):
         semen = self._semen()
         body = self._log(provided_by='FARM', semen_id=semen.id, external_sire_code=None)
@@ -325,7 +334,8 @@ class ServiceContractTestCase(BaseTestCase):
         from app.services.hr_service import HRService
 
         self.assertEqual(HRService.list_employees(self.tenant.id), [])
-        self.assertEqual(BreedingService.list_semen_inventory(self.tenant.id), [])
+        self.assertEqual(BreedingService.list_semen_inventory(self.tenant.id),
+                         {'items': [], 'summary': {'total_straws': 0}})
         self.assertEqual(BreedingService.list_heat_observations(self.tenant.id), {'items': []})
 
     def test_errors_are_api_errors(self):

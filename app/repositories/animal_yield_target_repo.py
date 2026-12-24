@@ -38,11 +38,11 @@ class AnimalYieldTargetRepository:
         """Get all active yield targets for a tenant, restricted to currently-lactating cows."""
         resolved_tenant_id = tenant_scope(tenant_id)
 
-        # `Cow.current_status` is a plain @property (derived via CowStatusService, not a
-        # DB column), so it cannot be compared in a SQL filter — `Cow.current_status == X`
+        # The milking status is derived (MilkingStatusService, not a DB column), so it
+        # cannot be compared in a SQL filter — `Cow.milking_status == X`
         # silently evaluates to a Python bool and gets coerced into `WHERE false`. Filter
         # on the real `is_active` column in SQL, then apply the derived status in Python.
-        from app.services.cow_status_service import CowStatusService
+        from app.services.milking_status_service import MilkingStatusService
 
         candidates = (
             AnimalYieldTarget.query
@@ -53,7 +53,7 @@ class AnimalYieldTargetRepository:
         )
         return [
             target for target in candidates
-            if CowStatusService.compute_current_status(target.cow) == CowStatus.LACTATING
+            if MilkingStatusService.compute(target.cow) == CowStatus.LACTATING
         ]
 
     @staticmethod

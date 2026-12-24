@@ -103,6 +103,24 @@ class BreedingLogRepository:
         return BreedingLog.query.filter_by(id=log_id, tenant_id=tenant_id).first()
 
     @staticmethod
+    def by_ids(log_ids, tenant_id: int) -> dict:
+        if not log_ids:
+            return {}
+        rows = BreedingLog.query.filter(BreedingLog.id.in_(log_ids), BreedingLog.tenant_id == tenant_id)
+        return {row.id: row for row in rows}
+
+    @staticmethod
+    def latest_pending_on(cow_id: int, tenant_id: int, day: date) -> Optional[BreedingLog]:
+        """Her latest insemination still waiting for its outcome, done on or before ``day``."""
+        return (
+            BreedingLog.query
+            .filter_by(cow_id=cow_id, tenant_id=tenant_id, status="Pending")
+            .filter(BreedingLog.insemination_date <= day)
+            .order_by(BreedingLog.insemination_date.desc(), BreedingLog.id.desc())
+            .first()
+        )
+
+    @staticmethod
     def get_most_recent_pregnant_for_cow(cow_id: int, tenant_id: int) -> BreedingLog:
         """Fetch the most recent breeding log with status='Pregnant' or 'Calved' for a given dam cow."""
         return (

@@ -77,6 +77,22 @@ class BreedingListTimingTests(BaseTestCase):
         self.assertEqual(page['summary'], body['summary'])
         self.assertEqual(len(page['items']), 1)
 
+    def test_the_pending_list_is_filtered_with_a_true_total_past_one_page(self):
+        pending = {self._log(days).id for days in range(1, 24)}  # 23: more than one page of 20
+        for days in (50, 60, 70):
+            self._log(days, 'Pregnant')
+            self._log(days, 'Failed')
+        self._log(5, tenant=make_tenant(name='Other farm'))  # another farm's: never listed or counted
+        db.session.commit()
+
+        for url in ('/api/breeding', '/api/operations/breeding-logs'):
+            with self.subTest(url=url):
+                pages = [self.client.get(f'{url}?status=pending&per_page=20&page={page}', headers=self.headers).get_json()
+                         for page in (1, 2)]
+                self.assertEqual([len(page['items']) for page in pages], [20, 3])
+                self.assertEqual([page['meta']['total'] for page in pages], [23, 23])
+                self.assertEqual({row['id'] for page in pages for row in page['items']}, pending)
+
     def test_create_and_outcome_responses_carry_the_fields(self):
         cow = make_cow(tenant=self.tenant, tag_number='AI-1')
         db.session.commit()

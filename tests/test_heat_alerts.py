@@ -7,6 +7,7 @@ from app.models.livestock import BreedingLog, HeatObservation
 from app.models.notification import Notification, NotificationKind
 from app.models.user import Role
 from app.services.heat_alert_service import HeatAlertService, predict_window
+from app.services.notification_audience import visible_kinds
 from app.services.page_access import stored_page_access
 from app.utils.clock import farm_today
 from tests.base import BaseTestCase
@@ -98,7 +99,7 @@ class HeatsDueTests(HeatsDueTestCase):
 
 class HeatsDueAccessTests(HeatsDueTestCase):
     """breeding.heats_due.view: farm hands see heats due without the breeding page; every other
-    breeding route stays behind that page, and the bell stays closed to them."""
+    breeding route stays behind that page, and the bell shows them only drying reminders."""
 
     def test_farm_hand_sees_heats_due_and_nothing_else_of_breeding(self):
         self._heat(13, tag='SOON')
@@ -110,11 +111,11 @@ class HeatsDueAccessTests(HeatsDueTestCase):
         self.assertEqual([item['tag_number'] for item in response.get_json()['items']], ['SOON'])
         capabilities = self.client.get('/api/auth/me', headers=hand).get_json()['capabilities']
         self.assertIn('breeding.heats_due.view', capabilities)
-        self.assertNotIn('notifications.view', capabilities)
+        self.assertIn('notifications.view', capabilities)
+        self.assertEqual(visible_kinds(self.auth_user), ['DRYING_REMINDER'])
         for method, path, kwargs in [('get', '/api/breeding', {}), ('post', '/api/breeding', {'json': {}}),
                                      ('get', '/api/v1/breeding/heat-observations', {}),
-                                     ('patch', '/api/v1/breeding/insemination/1/outcome', {'json': {}}),
-                                     ('get', '/api/v1/notifications', {})]:
+                                     ('patch', '/api/v1/breeding/insemination/1/outcome', {'json': {}})]:
             with self.subTest(f'{method.upper()} {path}'):
                 self.assertEqual(getattr(self.client, method)(path, headers=hand, **kwargs).status_code, 403)
 

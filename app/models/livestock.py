@@ -8,7 +8,6 @@ from app.utils.clock import farm_today, naive_utc_now, utc_now
 
 # --- Configuration Constants for Cow Status Derivation ---
 CALF_AGE_THRESHOLD_MONTHS = 12
-DRY_OFF_PERIOD_DAYS = 60
 LACTATION_PERIOD_DAYS = 305
 
 class BreedStatus:
@@ -30,7 +29,8 @@ class Cow(db.Model):
     tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False, index=True)
     tag_number = db.Column(db.String(50), nullable=False, index=True)
     name = db.Column(db.String(100))
-    breed_status = db.Column(db.String(50), default=BreedStatus.FOUNDATION, nullable=False)
+    # No default: a default would also replace the null of a cow whose breed nobody gave.
+    breed_status = db.Column(db.String(50), nullable=True)
     date_of_birth = db.Column(db.Date, nullable=False)
 
     # Genetic Tracking (Self-referential foreign key for lineage)
@@ -43,9 +43,14 @@ class Cow(db.Model):
     # --- Fields for Status Derivation ---
     # This should be updated after each successful calving event.
     last_calving_date = db.Column(db.Date)
-    # These fields are updated during pregnancy management.
-    pregnancy_status = db.Column(db.String(50))  # e.g., 'Open', 'In-calf', 'Confirmed Pregnant'
+    # What the farmer stated on Add Cow; null when not stated. MilkingStatusService.has_calved reads it.
+    has_calved = db.Column(db.Boolean, nullable=True)
+    # Saved only through BreedingStatusService.
+    pregnancy_status = db.Column(db.String(50))  # 'Pregnant' while confirmed pregnant, else 'Open'
     due_date = db.Column(db.Date)
+    # Her own date to dry, for this pregnancy only: cleared when it ends or she is dried. Read it
+    # through DryingScheduleService.
+    planned_dry_date = db.Column(db.Date, nullable=True)
 
     # Operational State
     is_hardlocked = db.Column(db.Boolean, default=False)
@@ -122,7 +127,15 @@ class Cow(db.Model):
         return delta.years * 12 + delta.months
 
     @property
+    def milking_status(self):
+        """Calf, Heifer, Lactating, Dry, or None while unknown (MilkingStatusService owns it)."""
+        from app.services.milking_status_service import MilkingStatusService
+
+        return MilkingStatusService.compute(self)
+
+    @property
     def current_status(self):
+        """Deprecated: one value for two facts. Use ``milking_status`` and the breeding status."""
         from app.services.cow_status_service import CowStatusService
 
         return CowStatusService.compute_current_status(self)
@@ -298,6 +311,8 @@ class LactationCycle(db.Model):
 
     actual_calving_date = db.Column(db.Date, nullable=True)
     is_active = db.Column(db.Boolean, default=True)
+    # Its calving was undone: kept, never counted (read cycles through LactationCycleRepository).
+    is_undone = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
 
     @property
     def cow(self):
@@ -374,16 +389,17 @@ class VetVisit(db.Model):
     animal_id = db.Column(db.Integer, db.ForeignKey('cows.id'), nullable=False, index=True)
     vet_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
     visit_date = db.Column(db.Date, nullable=False)
-    reason_for_visit = db.Column(db.Text, nullable=False)
+    vet_name = db.Column(db.String(120), nullable=True)  # as given; null when nobody said
+    reason_for_visit = db.Column(db.Text, nullable=True)  # the app's signs of sickness; null when none were given
     diagnosis = db.Column(db.Text, nullable=True)
-    medications = db.Column(db.JSON, nullable=True)
+    medications = db.Column(db.JSON(none_as_null=True), nullable=True)
     recommendations = db.Column(db.Text, nullable=True)
     remarks = db.Column(db.Text, nullable=True)
     observations = db.Column(db.Text, nullable=True)
-    severity = db.Column(db.String(10), nullable=False, default='Medium', server_default='Medium')
+    severity = db.Column(db.String(10), nullable=True)  # as chosen; null when nobody did
     follow_up_required = db.Column(db.Boolean, nullable=False, default=False)
     follow_up_date = db.Column(db.Date, nullable=True)
-    follow_up_status = db.Column(db.String(20), nullable=False, default='Not Required')
+    follow_up_status = db.Column(db.String(20), nullable=True)  # as sent; null when none was
     follow_up_completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
 

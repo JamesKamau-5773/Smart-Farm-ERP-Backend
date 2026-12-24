@@ -193,7 +193,17 @@ class Config:
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Database errors must not carry the bound values (phones, emails, names, hashes) into logs.
-    SQLALCHEMY_ENGINE_OPTIONS = {'hide_parameters': True}
+    # Neon suspends the database after ~5 idle minutes and closes its connections; a pooled
+    # connection it closed fails the first request after a quiet spell (demo start, login).
+    # pool_pre_ping checks a connection before handing it out and replaces a dead one;
+    # pool_recycle replaces any connection older than the given seconds, below Neon's 5 minutes.
+    DATABASE_POOL_PRE_PING = (os.environ.get('DATABASE_POOL_PRE_PING') or 'true').strip().lower() != 'false'
+    DATABASE_POOL_RECYCLE_SECONDS = int(os.environ.get('DATABASE_POOL_RECYCLE_SECONDS') or 240)
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        'hide_parameters': True,
+        'pool_pre_ping': DATABASE_POOL_PRE_PING,
+        'pool_recycle': DATABASE_POOL_RECYCLE_SECONDS,
+    }
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', 5 * 1024 * 1024))
 
     # Uploaded file storage (certificates, animal photos, etc.)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import importlib
 import pkgutil
+import sys
 from pathlib import Path
 
 import app.models
@@ -55,8 +56,7 @@ ALLOWLIST: dict[str, str] = {
     'app/services/account_invitation_service.py::AccountInvitationService.create_short_invite_token':
         "supersedes earlier invites of the same account",
 
-    # Idempotency records: by the record's own id, or the cross-farm purge job.
-    'app/services/idempotency_service.py::IdempotencyService.complete': 'the record this request just created',
+    # Idempotency records: the cross-farm purge job.
     'app/services/idempotency_service.py::IdempotencyService.purge_created_before':
         'scheduled purge of expired records across every farm',
 
@@ -75,6 +75,12 @@ ALLOWLIST: dict[str, str] = {
     # Subscriptions: M-Pesa callbacks, operator commands and the reconcile job span every farm.
     'app/services/subscription_admin_service.py::backfill_trials': "operator command: each farm's own owner",
     'app/services/subscription_admin_service.py::plan_revoke': 'operator command: entries revoking a given entry',
+    'app/services/subscription_payment_claims.py::_code_claimed':
+        'M-Pesa codes are unique across every farm; answers yes or no only, never whose claim it is',
+    'app/services/subscription_payment_claims.py::queue':
+        "the platform admin's list of claims from every farm; its route admits only the verified platform admin",
+    'app/services/subscription_payment_claims.py::_locked_pending':
+        'the claim a platform admin approves or rejects, by its id; its routes admit only the verified platform admin',
     'app/services/subscription_payments.py::reference_taken': 'M-Pesa receipt codes are unique across every farm',
     'app/services/subscription_reconciliation.py::reconcile': 'reconcile job over pending payments of every farm',
     'app/services/subscription_reconciliation.py::unmatched_payments': 'operator report across every farm',
@@ -229,3 +235,16 @@ def test_allowlist_has_no_stale_entries():
 
 def test_allowlist_entries_give_a_reason():
     assert all(reason.strip() for reason in ALLOWLIST.values())
+
+
+def test_a_new_unscoped_query_is_caught_even_beside_reviewed_ones(tmp_path, monkeypatch):
+    """Exceptions are per function: a reviewed file gets no pass for its next query."""
+    claims = 'services/subscription_payment_claims.py'
+    target = tmp_path / 'app' / claims
+    target.parent.mkdir(parents=True)
+    target.write_text((APP_DIR / claims).read_text() + (
+        '\n\ndef newest():\n    return SubscriptionPaymentClaim.query.first()\n'))
+    monkeypatch.setattr(sys.modules[__name__], 'APP_DIR', tmp_path / 'app')
+    found = set(unscoped_queries())
+    assert found - set(ALLOWLIST) == {f'app/{claims}::newest'}
+    assert {key for key in found if key in ALLOWLIST} == {key for key in ALLOWLIST if claims in key}

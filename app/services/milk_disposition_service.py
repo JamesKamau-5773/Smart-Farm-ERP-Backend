@@ -45,7 +45,7 @@ class MilkDispositionService:
         calf = CowRepository.get_by_id(calf_id, tenant_id=tenant_id)
         if not calf or not calf.is_active:
             raise MilkDispositionValidationError('Active calf not found for this tenant.')
-        if calf.current_status != CowStatus.CALF:
+        if calf.milking_status != CowStatus.CALF:
             raise MilkDispositionValidationError('Selected animal must have Calf status.')
 
         try:

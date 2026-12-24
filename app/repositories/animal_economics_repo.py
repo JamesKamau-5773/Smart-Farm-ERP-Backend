@@ -32,6 +32,7 @@ class AnimalEconomicsRepository:
         return db.session.query(func.min(LactationCycle.actual_calving_date)).filter(
             LactationCycle.cow_id == cow_id,
             LactationCycle.actual_calving_date.isnot(None),
+            LactationCycle.is_undone.is_(False),
         ).scalar()
 
     @staticmethod

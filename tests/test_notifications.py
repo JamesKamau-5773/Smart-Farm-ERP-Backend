@@ -84,7 +84,7 @@ class ReadStateTests(NotificationTestCase):
         self.assertEqual(body['meta'], {'page': 2, 'per_page': 2, 'total': 3, 'pages': 2})
         self.assertEqual(body['unread_count'], 3)
         item = body['items'][0]
-        self.assertEqual(set(item), {'id', 'kind', 'message', 'cow_id', 'breeding_log_id', 'related_date',
+        self.assertEqual(set(item), {'id', 'kind', 'message', 'details', 'cow_id', 'breeding_log_id', 'related_date',
                                      'created_at', 'read', 'read_at'})
         self.assertEqual((item['kind'], item['breeding_log_id'], item['related_date'], item['message']),
                          (KIND, 3, '2026-12-01', 'Check 3'))
@@ -100,8 +100,10 @@ class ScopeAndAccessTests(NotificationTestCase):
         result = self.client.patch('/api/v1/notifications/read-all', headers=self.headers).get_json()
         self.assertEqual(result['marked_read'], 1)
 
-    def test_staff_without_the_breeding_page_are_refused(self):
+    def test_staff_with_neither_the_breeding_nor_the_herd_page_are_refused(self):
         hand_headers = self.get_auth_headers(role=Role.FARM_HAND)
+        self.auth_user.page_access = ['production']
+        db.session.commit()
         self.assertEqual(self.client.get('/api/v1/notifications', headers=hand_headers).status_code, 403)
         self.assertEqual(self.client.patch('/api/v1/notifications/read-all', headers=hand_headers).status_code, 403)
 
@@ -111,8 +113,8 @@ class LanguageTests(NotificationTestCase):
         self._notify(1, 1)
         self.assertEqual(user_language(self.owner), 'en')  # no language is stored for users yet
         self.assertEqual(self._list()['items'][0]['message'], 'Check 1')
-        reader = SimpleNamespace(id=self.owner.id, language='sw')
-        body = NotificationService.list_for(self.tenant.id, reader, 1, 20)
+        self.owner.language = 'sw'  # As if the setting existed.
+        body = NotificationService.list_for(self.tenant.id, self.owner, 1, 20)
         self.assertEqual((body['language'], body['items'][0]['message']), ('sw', 'Kagua 1'))
         self.assertEqual(user_language(SimpleNamespace(language='fr')), 'en')
         notification = Notification.query.one()
@@ -121,6 +123,10 @@ class LanguageTests(NotificationTestCase):
 
 
 class EmailTests(NotificationTestCase):
+    def test_queueing_does_not_wait_for_a_result_store(self):
+        # Production has no Redis: waiting for one held the daily job about 19 seconds per recipient.
+        self.assertTrue(_email_task().ignore_result)
+
     def test_one_email_per_recipient_with_an_address_and_none_for_a_duplicate(self):
         self.get_auth_headers(role=Role.FARM_HAND)  # no breeding page: not a recipient
         no_email = make_user(tenant=self.tenant, username='supervisor', role=Role.FARM_SUPERVISOR)

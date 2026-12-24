@@ -36,7 +36,8 @@ class OperationsTestCase(BaseTestCase):
                 f'/api/operations/cows/{self.cow.id}/milk',
                 data=json.dumps(dict(
                     amount=20.5,
-                    session='Morning'
+                    session='Morning',
+                    milking_date=farm_today().isoformat(),
                 )),
                 content_type='application/json'
             )
@@ -91,6 +92,16 @@ class OperationsTestCase(BaseTestCase):
         self.assertEqual(replay.headers.get('Idempotency-Replayed'), 'true')
         self.assertEqual(first.get_json(), replay.get_json())
         self.assertEqual(MilkLog.query.count(), 1)
+
+    def test_a_key_reused_for_different_content_is_refused_by_its_own_code(self):
+        self._login('farmer', 'password')
+        headers = {'Idempotency-Key': 'offline:reused'}
+        payload = {'cow_id': self.cow.tag_number, 'amount': 6.6, 'session': 'morning', 'milking_date': '2026-08-26'}
+        self.assertEqual(self.client.post('/api/production/yield', json=payload, headers=headers).status_code, 201)
+        reused = self.client.post('/api/production/yield', json={**payload, 'amount': 7}, headers=headers)
+        self.assertEqual((reused.status_code, reused.get_json()['code']), (422, 'IDEMPOTENCY_KEY_REUSED'))
+        too_long = self.client.post('/api/production/yield', json=payload, headers={'Idempotency-Key': 'k' * 201})
+        self.assertEqual((too_long.status_code, too_long.get_json()['code']), (422, 'INVALID_IDEMPOTENCY_KEY'))
 
     def test_canonical_herd_alias_route(self):
         """Canonical frontend path should work without /api/operations/api duplication."""
@@ -313,7 +324,7 @@ class OperationsTestCase(BaseTestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
         self.assertEqual(payload['yesterday_yield_liters'], 11.5)
-        self.assertAlmostEqual(payload['seven_day_average_liters'], 18.5 / 7, places=2)
+        self.assertAlmostEqual(payload['seven_day_average_liters'], 18.5 / 2, places=2)
 
     def test_animal_summary_uses_lactation_cycle_for_days_in_milk(self):
         self.cow.status = 'Lactating'
@@ -377,6 +388,7 @@ class OperationsTestCase(BaseTestCase):
                     'cow_id': self.cow.id,
                     'amount': 12.0,
                     'session': 'Morning',
+                    'milking_date': farm_today().isoformat(),
                 }),
                 content_type='application/json',
             )
@@ -649,7 +661,7 @@ class OperationsTestCase(BaseTestCase):
         with self.client:
             response = self.client.post(
                 f'/api/operations/cows/{self.cow.id}/milk',
-                data=json.dumps({'amount': 10.0, 'session': 'Evening'}),
+                data=json.dumps({'amount': 10.0, 'session': 'Evening', 'milking_date': farm_today().isoformat()}),
                 content_type='application/json',
             )
             self.assertEqual(response.status_code, 201)
@@ -701,6 +713,7 @@ class OperationsTestCase(BaseTestCase):
             is_active=True,
         )
         db.session.add(cycle)
+        self.cow.pregnancy_status = 'Pregnant'
         db.session.add(BreedingLog(
             tenant_id=self.tenant.id,
             cow_id=self.cow.id,
@@ -723,7 +736,7 @@ class OperationsTestCase(BaseTestCase):
         with self.client:
             response = self.client.post(
                 f'/api/operations/cows/{self.cow.id}/milk',
-                data=json.dumps(dict(amount=12.5, session='Midday')),
+                data=json.dumps(dict(amount=12.5, session='Midday', milking_date=farm_today().isoformat())),
                 content_type='application/json',
             )
             self.assertEqual(response.status_code, 201)

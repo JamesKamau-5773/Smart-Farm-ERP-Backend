@@ -74,6 +74,16 @@ class WhatsAppReadOnlyTestCase(BaseTestCase):
         self.assertNotEqual(self._reply_text(mock_send), SUBSCRIPTION_READ_ONLY_REPLY)
 
     @mock.patch(SEND)
+    def test_herd_view_shows_both_statuses(self, mock_send):
+        make_cow(tenant=self.tenant, tag_number='C-1', status='Lactating', pregnancy_status='Pregnant')
+        make_cow(tenant=self.tenant, tag_number='C-2', status='Pregnant', pregnancy_status='Open')
+        db.session.commit()
+        self._send('view_herd', 'm-32')
+        reply = self._reply_text(mock_send)
+        self.assertIn('- C-1: milking Lactating, breeding Pregnant', reply)
+        self.assertIn('- C-2: milking not confirmed, breeding Open', reply)
+
+    @mock.patch(SEND)
     def test_writes_work_again_without_a_launch_date(self, mock_send):
         self.app.config['SUBSCRIPTION_LAUNCH_DATE'] = None
         self._send('log_milk', 'm-40')

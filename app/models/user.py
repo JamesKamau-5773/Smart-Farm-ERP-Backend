@@ -50,6 +50,8 @@ class User(db.Model):
     password_hash = db.Column(db.String(128), nullable=False)
     role = db.Column(db.String(20), default=Role.FARMER)
     page_access = db.Column(db.JSON, nullable=True)
+    # Given by the farm owner (app/services/calving_undo_access.py); the owner needs no grant.
+    can_undo_calvings = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     is_active = db.Column(db.Boolean, default=True)
     requires_password_reset = db.Column(db.Boolean, nullable=False, default=False)
     phone_verified = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())

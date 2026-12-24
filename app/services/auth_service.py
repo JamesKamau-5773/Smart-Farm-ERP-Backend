@@ -21,6 +21,7 @@ from app.services.workspace_provisioning_service import WorkspaceProvisioningSer
 from app.utils.auth_errors import AuthError
 from app.utils.password_policy import PasswordPolicy
 from app.utils.person_name import name_field, require_person_name
+from app.utils.text import looks_like_email
 from app.utils.user_display import name_for_user
 from app.services.session_payload import session_fields
 from app.utils.phone import InvalidPhoneNumber, phone_identifier, phone_username, to_e164, try_to_e164
@@ -39,8 +40,7 @@ def _normalize_email(value):
     email = (value or '').strip().lower()
     if not email:
         return None
-    local, _, domain = email.partition('@')
-    if not local or '.' not in domain or len(email) > 120:
+    if not looks_like_email(email) or len(email) > 120:
         raise AuthError('VALIDATION_ERROR', 'email must be a valid email address.', fields={'email': 'invalid'})
     return email
 

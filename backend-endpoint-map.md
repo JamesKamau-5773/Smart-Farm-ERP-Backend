@@ -271,6 +271,9 @@ Frontend should treat `409` as a duplicate-item conflict, not a transport failur
 - `PATCH /api/finance/customers/<customer_id>` (`{"is_active": false}` archives)
 - `DELETE /api/finance/customers/<customer_id>` (BR-007): `409 CUSTOMER_HAS_HISTORY` (with `can_archive: true`) while deliveries or payments exist, `409 CUSTOMER_HAS_BALANCE` while a balance is owed; history is never deleted
 - `POST /api/finance/customers/<customer_id>/payments`
+- `POST /api/finance/customers/<customer_id>/adjustments`: corrects a balance or enters an opening one (`docs/contracts/deliveries.md`)
+- `POST /api/finance/transactions/<transaction_id>/convert-to-payment`: income that names a buyer becomes that buyer's payment
+- `GET /api/finance/deliveries/preview`: amount and new balance before saving (`docs/contracts/deliveries.md`)
 - `GET /api/finance/ledger` (filters: `type`, `category`, `search`, `date_from`, `date_to`; each item carries `bucket`)
 - `GET /api/ledger/summary` (also `/api/finance/ledger/summary`)
 - `GET /api/ledger/group-totals` (also `/api/finance/ledger/group-totals`)

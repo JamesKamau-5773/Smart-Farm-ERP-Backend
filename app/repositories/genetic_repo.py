@@ -10,6 +10,7 @@ from typing import Optional
 from app import db
 from app.models.genetics import GeneticProfile, GeneticTraitDefinition, GeneticTraitScore
 from app.models.livestock import LactationCycle
+from app.repositories.lactation_cycle_repo import LactationCycleRepository
 
 
 class GeneticRepository:
@@ -95,8 +96,8 @@ class GeneticRepository:
         This count drives the reliability tier calculation.
         """
         return (
-            LactationCycle.query
-            .filter_by(cow_id=cow_id, is_active=False)
+            LactationCycleRepository.counted(cow_id)
+            .filter_by(is_active=False)
             .filter(LactationCycle.actual_calving_date.isnot(None))
             .count()
         )

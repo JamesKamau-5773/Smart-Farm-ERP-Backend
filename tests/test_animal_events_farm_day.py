@@ -59,12 +59,12 @@ class AnimalEventFarmDayTestCase(BaseTestCase):
 
     # A calving with no date is today's farm day; one with a picked day is stored on that day.
     def _assert_calving_days(self, now):
-        self._post(now, f'/api/animals/{self.cow.id}/calving', {'calf_sex': 'Female', 'calf_tag': 'CALF-NOW'})
+        self._post(now, f'/api/animals/{self.cow.id}/calving', {'delivery_outcome': 'Live Birth', 'calf_sex': 'Female', 'calf_tag': 'CALF-NOW'})
         db.session.refresh(self.cow)
         self.assertEqual(self.cow.last_calving_date, FARM_DAY)
 
         self._post(now, f'/api/animals/{self.cow.id}/calving',
-                   {'calving_date': PICKED_DAY.isoformat(), 'calf_sex': 'Male', 'calf_tag': 'CALF-PICKED'})
+                   {'calving_date': PICKED_DAY.isoformat(), 'delivery_outcome': 'Live Birth', 'calf_sex': 'Male', 'calf_tag': 'CALF-PICKED'})
         db.session.refresh(self.cow)
         self.assertEqual(self.cow.last_calving_date, PICKED_DAY)
         picked = [event for event in AnimalTimelineEvent.query.filter_by(cow_id=self.cow.id, event_type='calving')

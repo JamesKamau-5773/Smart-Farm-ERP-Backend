@@ -28,7 +28,6 @@ from app.models.finance import (
     Buyer,
     CostClass,
     Customer,
-    Delivery,
     PaymentStatus,
     SalesLedger,
     Transaction,
@@ -41,14 +40,9 @@ from app.models.hr import Employee, Payroll, PayrollRun, PayrollRunStatus, Payro
 from app.models.livestock import (
     AnimalTimelineEvent,
     AnimalYieldTarget,
-    BreedStatus,
-    BreedingLog,
     Cow,
-    CowStatus,
     DailyTaskLog,
-    HeatObservation,
     HerdsmanRoutineTemplate,
-    LactationCycle,
     MedicalRecord,
     MilkTest,
     MilkTestResult,
@@ -75,7 +69,10 @@ from app.models.supply import (
 )
 from app.models.tenant import Tenant
 from app.models.user import Role, User
+from app.services.delivery_service import DeliveryPrice, DeliveryService
 from app.services.demo_account import DemoAccount
+from app.services.demo_herd_diary import SERVICE_FEE_KES, DemoHerdDiary
+from app.services.demo_herd_plan import HERD, CowPlan
 from app.services.feed_mixer_policy_service import FeedMixerPolicyService
 from app.services.page_access import PAGE_ACCESS
 from app.services.payroll_run_builder import PayrollRunBuilder
@@ -83,6 +80,7 @@ from app.services.buyer_service import BuyerService
 from app.services.payment_service import PaymentService
 from app.services.receipt_service import ReceiptService
 from app.utils.farm_time import farm_timezone, farm_today
+from app.utils.one_transaction import one_transaction
 
 HISTORY_DAYS = 75
 # Postgres advisory-lock key so concurrent refreshes never seed at the same time.
@@ -213,42 +211,6 @@ class DemoDataPurger:
 # Data
 # ---------------------------------------------------------------------------
 
-@dataclass(frozen=True)
-class _CowSpec:
-    tag: str
-    name: str
-    breed: str
-    age_days: int
-    stage: str                       # lactating | dry | heifer | calf
-    calved_days_ago: Optional[int] = None
-    peak_litres: float = 0.0         # daily yield at peak of lactation
-    lactation_number: int = 0
-    breeding: Optional[str] = None   # pregnant | pending | failed | heat
-    bred_days_ago: Optional[int] = None
-    dam_tag: Optional[str] = None
-
-
-_HERD: List[_CowSpec] = [
-    _CowSpec('SF-001', 'Malkia', BreedStatus.PEDIGREE, 2350, 'lactating', 80, 7.6, 4, 'pending', 14),
-    _CowSpec('SF-002', 'Neema', BreedStatus.APPENDIX, 1900, 'lactating', 118, 7.0, 3, 'pregnant', 52),
-    _CowSpec('SF-003', 'Baraka', BreedStatus.INTERMEDIATE, 1650, 'lactating', 35, 6.4, 2, 'heat', dam_tag='SF-004'),
-    _CowSpec('SF-004', 'Zawadi', BreedStatus.PEDIGREE, 2700, 'lactating', 190, 6.8, 5, 'pregnant', 105),
-    _CowSpec('SF-005', 'Faraja', BreedStatus.APPENDIX, 1500, 'lactating', 88, 5.9, 2, 'failed', 40, dam_tag='SF-010'),
-    _CowSpec('SF-006', 'Imani', BreedStatus.INTERMEDIATE, 2100, 'lactating', 150, 6.2, 3, 'pregnant', 70),
-    _CowSpec('SF-007', 'Rehema', BreedStatus.FOUNDATION, 1800, 'lactating', 230, 5.4, 3, 'pregnant', 140),
-    _CowSpec('SF-008', 'Tumaini', BreedStatus.APPENDIX, 1010, 'lactating', 20, 6.0, 1, dam_tag='SF-001'),
-    _CowSpec('SF-009', 'Upendo', BreedStatus.INTERMEDIATE, 2500, 'lactating', 260, 5.0, 4, 'pregnant', 180),
-    _CowSpec('SF-010', 'Amani', BreedStatus.PEDIGREE, 2900, 'dry', 330, 7.0, 5, 'pregnant', 245),
-    _CowSpec('SF-011', 'Furaha', BreedStatus.APPENDIX, 2000, 'dry', 345, 6.5, 3, 'pregnant', 255),
-    _CowSpec('SF-012', 'Nuru', BreedStatus.INTERMEDIATE, 610, 'heifer', breeding='pending', bred_days_ago=9, dam_tag='SF-002'),
-    _CowSpec('SF-013', 'Pendo', BreedStatus.APPENDIX, 560, 'heifer', breeding='heat', dam_tag='SF-006'),
-    _CowSpec('SF-014', 'Tamu', BreedStatus.PEDIGREE, 80, 'calf', dam_tag='SF-001'),
-    _CowSpec('SF-015', 'Shiru', BreedStatus.INTERMEDIATE, 150, 'calf', dam_tag='SF-006'),
-]
-
-# Dry cows were milked until this many days after calving.
-_DRY_OFF_AFTER_DAYS = 290
-
 # Cow on a mastitis treatment whose milk is withheld (shows on the safety board).
 _TREATED_TAG = 'SF-005'
 _TREATED_DAYS_AGO = 2
@@ -259,7 +221,7 @@ _WITHDRAWAL_DAYS = 4
 _MILK_VOLUME_PTA = {
     'SF-001': 1.10, 'SF-002': 0.80, 'SF-003': 1.30, 'SF-004': 0.90, 'SF-005': 1.00, 'SF-006': 0.70,
     'SF-007': 0.40, 'SF-008': 1.60, 'SF-009': 0.50, 'SF-010': 0.60, 'SF-011': 0.70, 'SF-012': 1.50,
-    'SF-013': 1.40, 'SF-014': 1.90, 'SF-015': 1.60,
+    'SF-013': 1.40, 'SF-014': 1.90, 'SF-015': 1.60, 'SF-017': 0.60, 'SF-018': 1.50,
 }
 
 # Yield drops the farm was alerted to: (tag, days ago) -> share of the usual morning yield, status,
@@ -269,9 +231,10 @@ _MILK_DROPS = {
     ('SF-009', 0): (0.78, 'OPEN', None),
 }
 
+# name, code, breed, straws bought (the herd has used all but a few)
 _SIRES = [
-    ('Ridgeview Titan', 'RVT-2291', 'Friesian'),
-    ('Highland Sable', 'HLS-0874', 'Ayrshire'),
+    ('Ridgeview Titan', 'RVT-2291', 'Friesian', 22),
+    ('Highland Sable', 'HLS-0874', 'Ayrshire', 6),
 ]
 
 
@@ -319,7 +282,6 @@ class DemoFarmGenerator:
     def generate(self) -> Dict[str, int]:
         self._herd()
         self._genetics()
-        self._breeding()
         self._health()
         self._milk()
         self._milk_usage_and_sales()
@@ -332,56 +294,20 @@ class DemoFarmGenerator:
 
     # -- herd ----------------------------------------------------------------
     def _herd(self) -> None:
-        for spec in _HERD:
-            status = {
-                'lactating': CowStatus.LACTATING, 'dry': CowStatus.DRY,
-                'heifer': CowStatus.HEIFER, 'calf': CowStatus.CALF,
-            }[spec.stage]
-            cow = Cow(
-                tenant_id=self.t,
-                tag_number=spec.tag,
-                name=spec.name,
-                breed_status=spec.breed,
-                date_of_birth=self._day(spec.age_days),
-                status=status,
-                last_calving_date=self._day(spec.calved_days_ago) if spec.calved_days_ago is not None else None,
-                pregnancy_status='Open',
-                birth_weight_kg=_money(self.rng.uniform(32, 42)),
-                genetic_score=self.rng.randint(55, 88),
-                sire_name=self.rng.choice(_SIRES)[0],
-                is_active=True,
-            )
-            self._add(cow)
-            self.cows[spec.tag] = cow
+        """The cows, with every calving, drying, heat and insemination as the app records them."""
+        straws = []
+        for bull, code, breed, bought in _SIRES:
+            straws.append(SemenInventory(tenant_id=self.t, bull_name=bull, straw_code=code, breed=breed,
+                                         provider='Rift Valley Genetics', cost=_money(1800 if breed == 'Friesian' else 1500),
+                                         stock_level=bought))
+        self._add(*straws)
         db.session.flush()
-
-        for spec in _HERD:
-            cow = self.cows[spec.tag]
-            if spec.dam_tag:
-                dam = self.cows[spec.dam_tag]
-                cow.dam_id = dam.id
-                self._event(cow, 'birth', 'Born / Registered', self._at(cow.date_of_birth, 5, 40),
-                            description=f'Born to dam {dam.tag_number} ({dam.name}). Delivery: Live birth.',
-                            data={'dam_id': dam.id, 'dam_tag': dam.tag_number, 'dam_name': dam.name},
-                            by=self.a.herdsman.id)
-            if spec.calved_days_ago is None:
-                continue
-            calved = self._day(spec.calved_days_ago)
-            calf = next((self.cows[c.tag] for c in _HERD
-                         if c.dam_tag == spec.tag and c.age_days == spec.calved_days_ago), None)
-            self._event(cow, 'calving', f'Calved - {"Female" if calf else "Calf"} (lactation {spec.lactation_number})',
-                        self._at(calved, 5, 40), description='Delivery outcome: Live birth. Calving ease: Unassisted.',
-                        data={'calf_id': calf.id if calf else None, 'calf_tag': calf.tag_number if calf else None,
-                              'calf_name': calf.name if calf else None, 'lactation_number': spec.lactation_number},
-                        by=self.a.herdsman.id)
-            dry = spec.stage == 'dry'
-            self._add(LactationCycle(
-                cow_id=cow.id,
-                cycle_number=spec.lactation_number,
-                actual_calving_date=calved,
-                drying_date=self._day(spec.calved_days_ago - _DRY_OFF_AFTER_DAYS) if dry else None,
-                is_active=not dry,
-            ))
+        self.cows = DemoHerdDiary(tenant_id=self.t, today=self.today, herdsman_id=self.a.herdsman.id,
+                                  vet_id=self.a.vet.id, straws=straws, rng=self.rng).write()
+        self.counts['cows'] = len(self.cows)
+        for cow in self.cows.values():
+            cow.genetic_score = self.rng.randint(55, 88)
+        db.session.flush()
 
     # -- genetics --------------------------------------------------------------
     def _genetics(self) -> None:
@@ -392,92 +318,15 @@ class DemoFarmGenerator:
                                            unit='liters/day')
             db.session.add(trait)
             db.session.flush()
-        for spec in _HERD:
-            profile = GeneticProfile(cow_id=self.cows[spec.tag].id, tenant_id=self.t,
+        for plan in HERD:
+            profile = GeneticProfile(cow_id=self.cows[plan.tag].id, tenant_id=self.t,
                                      source=GeneticProfile.SOURCE_PROJECTED)
             self._add(profile)
             db.session.flush()
             self._add(GeneticTraitScore(profile_id=profile.id, trait_definition_id=trait.id,
-                                        value=Decimal(str(_MILK_VOLUME_PTA[spec.tag])),
-                                        reliability=70 if spec.stage in ('lactating', 'dry') else 45,
+                                        value=Decimal(str(_MILK_VOLUME_PTA[plan.tag])),
+                                        reliability=70 if plan.has_calved else 45,
                                         scored_source=GeneticTraitScore.SCORED_SOURCE_SYSTEM))
-
-    # -- breeding --------------------------------------------------------------
-    def _breeding(self) -> None:
-        semen = []
-        for bull, code, breed in _SIRES:
-            straw = SemenInventory(tenant_id=self.t, bull_name=bull, straw_code=code, breed=breed,
-                                   provider='Rift Valley Genetics', cost=_money(1800 if breed == 'Friesian' else 1500),
-                                   stock_level=self.rng.randint(4, 9))
-            self._add(straw)
-            semen.append(straw)
-        db.session.flush()
-
-        for spec in _HERD:
-            cow = self.cows[spec.tag]
-            if spec.breeding in ('pregnant', 'pending', 'failed'):
-                served = self._day(spec.bred_days_ago)
-                straw = semen[0] if spec.breed != BreedStatus.FOUNDATION else semen[1]
-                status = {'pregnant': 'Pregnant', 'pending': 'Pending', 'failed': 'Failed'}[spec.breeding]
-                log = BreedingLog(
-                    tenant_id=self.t, cow_id=cow.id, inventory_semen_id=straw.id, provided_by='FARM',
-                    insemination_date=served, insemination_time=time(9, 30),
-                    technician_name='County AI Service', service_fee=_money(1500),
-                    expected_calving_date=served + timedelta(days=283), status=status,
-                    farm_location=DemoAccount.FARM_LOCATION,
-                )
-                self._add(log)
-                db.session.flush()
-                observed = self._at(served - timedelta(days=1), 17, 15)
-                self._heat(cow, HeatObservation(
-                    tenant_id=self.t, cow_id=cow.id, observed_at=observed, intensity='HIGH',
-                    signs=['standing to be mounted', 'clear mucus', 'restless'],
-                    next_window_start=served + timedelta(days=18), next_window_end=served + timedelta(days=24),
-                    breeding_log_id=log.id, created_by=self.a.herdsman.id,
-                ))
-                calving_due = served + timedelta(days=283)
-                self._event(cow, 'breeding', f'Inseminated with {straw.bull_name}', self._at(served, 9, 30),
-                            description=f'Status: {status} | Expected calving: {calving_due.isoformat()}',
-                            data={'breeding_log_id': log.id, 'provided_by': 'FARM', 'status': status,
-                                  'expected_calving_date': calving_due.isoformat(),
-                                  'pregnancy_check_date': (served + timedelta(days=35)).isoformat()})
-                if spec.breeding == 'pregnant':
-                    cow.pregnancy_status = 'Pregnant'
-                    cow.due_date = calving_due
-                    if spec.bred_days_ago >= 35:
-                        self._event(cow, 'breeding_status_update', 'Breeding status changed to Pregnant',
-                                    self._at(served + timedelta(days=35), 10, 0),
-                                    data={'breeding_log_id': log.id, 'status': 'Pregnant'}, by=self.a.vet.id)
-                elif spec.breeding == 'failed':
-                    self._event(cow, 'breeding_status_update', 'Insemination unsuccessful',
-                                self._at(self._day(2), 6, 45), description='Returned to heat after the service.',
-                                data={'breeding_log_id': log.id, 'status': 'Failed'}, by=self.a.herdsman.id)
-                    # Returned to heat after the failed service; due for a repeat.
-                    self._heat(cow, HeatObservation(
-                        tenant_id=self.t, cow_id=cow.id, observed_at=self._at(self._day(2), 6, 40),
-                        intensity='MEDIUM', signs=['mounting others', 'bellowing'],
-                        next_window_start=self._day(2 - 18), next_window_end=self._day(2 - 24),
-                        created_by=self.a.herdsman.id,
-                    ))
-            elif spec.breeding == 'heat':
-                seen = self.rng.randint(0, 1)
-                self._heat(cow, HeatObservation(
-                    tenant_id=self.t, cow_id=cow.id, observed_at=self._at(self._day(seen), 6, 15),
-                    intensity=self.rng.choice(['MEDIUM', 'HIGH']), signs=['standing heat', 'swollen vulva'],
-                    notes='Serve within 12 hours.',
-                    next_window_start=self._day(seen - 18), next_window_end=self._day(seen - 24),
-                    created_by=self.a.herdsman.id,
-                ))
-
-    def _heat(self, cow: Cow, observation: HeatObservation) -> None:
-        self._add(observation)
-        db.session.flush()
-        self._event(cow, 'heat_observation', f'Heat observed ({observation.intensity.lower()})',
-                    observation.observed_at, description=observation.notes,
-                    data={'heat_observation_id': observation.id, 'signs': observation.signs,
-                          'next_window_start': observation.next_window_start.isoformat(),
-                          'next_window_end': observation.next_window_end.isoformat()},
-                    by=observation.created_by)
 
     # -- health --------------------------------------------------------------
     def _health(self) -> None:
@@ -485,12 +334,12 @@ class DemoFarmGenerator:
         visits = [
             ('SF-004', 40, 'Routine pregnancy diagnosis', 'Confirmed pregnant, about 9 weeks.', 'Low', []),
             ('SF-009', 26, 'Lameness, right hind', 'Sole ulcer. Hoof trimmed and blocked.', 'Medium',
-             [{'name': 'Oxytetracycline spray', 'dose': 'topical'}]),
+             ['Oxytetracycline spray (topical)']),
             ('SF-014', 12, 'Calf scours', 'Mild diarrhoea, responded to oral rehydration.', 'Low',
-             [{'name': 'Oral rehydration salts', 'dose': '2 L twice daily'}]),
+             ['Oral rehydration salts (2 L twice daily)']),
             (_TREATED_TAG, _TREATED_DAYS_AGO, 'Clinical mastitis, front left quarter',
-             'Hard, warm quarter with clots in milk.', 'High',
-             [{'name': 'Intramammary cloxacillin', 'dose': '1 tube per milking for 3 milkings'}]),
+             'Hard, warm quarter with clots in milk.', None,  # severity is the vet's to choose
+             ['Intramammary cloxacillin (1 tube per milking for 3 milkings)']),
         ]
         for tag, days_ago, reason, diagnosis, severity, meds in visits:
             follow_up = tag == _TREATED_TAG
@@ -518,7 +367,7 @@ class DemoFarmGenerator:
                           medication='Albendazole 10%', withdrawal_days_recommended=3),
         )
         self._event(self.cows['SF-002'], 'medical', 'Routine deworming', self._at(self._day(60), 9, 0),
-                    data={'medication': 'Albendazole 10%', 'withdrawal_days_recommended': 3}, by=vet)
+                    data={'medications': ['Albendazole 10%'], 'withdrawal_days_recommended': 3}, by=vet)
         for days_ago, tag, result in [(1, _TREATED_TAG, MilkTestResult.FAIL), (9, 'SF-003', MilkTestResult.PASS),
                                       (9, 'SF-008', MilkTestResult.PASS), (16, 'SF-001', MilkTestResult.PASS)]:
             self._add(MilkTest(tenant_id=self.t, cow_id=self.cows[tag].id, tested_at=self._at(self._day(days_ago), 7, 0),
@@ -532,40 +381,38 @@ class DemoFarmGenerator:
         treated.hold_set_by = vet
 
     # -- milk ------------------------------------------------------------------
-    def _litres_on(self, spec: _CowSpec, day: date) -> float:
+    def _litres_on(self, plan: CowPlan, day: date) -> float:
         """A simple lactation curve: rises to peak around day 50, then declines."""
-        dim = (day - self._day(spec.calved_days_ago)).days
-        if dim < 0 or (spec.stage == 'dry' and dim >= _DRY_OFF_AFTER_DAYS):
+        dim = plan.days_in_milk((self.today - day).days)
+        if dim is None:
             return 0.0
         if dim <= 50:
             factor = 0.75 + 0.25 * dim / 50
         else:
             factor = max(0.45, 1 - 0.0022 * (dim - 50))
-        return spec.peak_litres * factor * self.rng.uniform(0.92, 1.08)
+        return plan.peak_litres * factor * self.rng.uniform(0.92, 1.08)
 
     def _milk(self) -> None:
         treated_from = self._day(_TREATED_DAYS_AGO)
         treated_until = self._day(_TREATED_DAYS_AGO - _WITHDRAWAL_DAYS)
         for day in self._history():
             saleable = Decimal('0')
-            for spec in _HERD:
-                if spec.stage not in ('lactating', 'dry'):
-                    continue
-                total = self._litres_on(spec, day)
+            for plan in HERD:
+                total = self._litres_on(plan, day)
                 if total <= 0:
                     continue
-                withheld = spec.tag == _TREATED_TAG and treated_from <= day <= treated_until
+                withheld = plan.tag == _TREATED_TAG and treated_from <= day <= treated_until
                 sessions = [(MilkSession.MORNING, 0.56, 6, 10), (MilkSession.EVENING, 0.44, 17, 20)]
                 if day == self.today:
                     sessions = sessions[:1]  # today's evening milking hasn't happened yet
                 for session, share, hour, minute in sessions:
                     usual = _money(total * share)
-                    drop = _MILK_DROPS.get((spec.tag, (self.today - day).days)) if session == MilkSession.MORNING else None
+                    drop = _MILK_DROPS.get((plan.tag, (self.today - day).days)) if session == MilkSession.MORNING else None
                     litres = _money(usual * Decimal(str(drop[0]))) if drop else usual
                     status = MilkLog.STATUS_ISOLATED if withheld else (
                         MilkLog.STATUS_FLAGGED if drop else MilkLog.STATUS_VERIFIED)
                     self._add(MilkLog(
-                        tenant_id=self.t, cow_id=self.cows[spec.tag].id, amount_liters=litres, session=session,
+                        tenant_id=self.t, cow_id=self.cows[plan.tag].id, amount_liters=litres, session=session,
                         timestamp=self._at(day, hour, minute), recorded_by=self.a.herdsman.id,
                         butterfat_pct=_money(self.rng.uniform(3.4, 4.2)),
                         status=status, anomaly_flag=bool(drop),
@@ -576,7 +423,7 @@ class DemoFarmGenerator:
                     if drop:
                         _share, alert_status, notes = drop
                         self._add(MilkDropAlert(
-                            tenant_id=self.t, cow_id=self.cows[spec.tag].id, alert_date=day,
+                            tenant_id=self.t, cow_id=self.cows[plan.tag].id, alert_date=day,
                             missing_milk_liters=usual - litres, status=alert_status,
                             reason=(f'Warning: Yield of {litres}L is >15% below her {usual:.1f}L average. '
                                     'Health check recommended.'),
@@ -605,37 +452,32 @@ class DemoFarmGenerator:
         ]
         self._add(*households)
         db.session.flush()
+        kiosk, _neighbour, school = households
 
         calf = self.cows['SF-014']
-        calf_born = self._day(80)
-        customer_owed = {c.id: Decimal('0') for c in households}
+        calf_born_on = calf.date_of_birth
         for day in self._history():
             # Today only has the morning milking, which is what goes out this morning.
             available = self.daily_saleable.get(day, Decimal('0'))
-            if day >= calf_born:
-                calf_litres = _money(4 if (day - calf_born).days < 56 else 3)
+            if day >= calf_born_on:
+                calf_litres = _money(4 if (day - calf_born_on).days < 56 else 3)
                 self._add(MilkDisposition(tenant_id=self.t, disposition_type=MilkDispositionType.CALF_FEED,
                                           disposition_date=day, liters=calf_litres, calf_id=calf.id,
                                           recorded_by=self.a.herdsman.id, notes='Bucket feeding'))
                 available -= calf_litres
 
             for customer in households:
-                if day.weekday() == 6 and customer.name.startswith('St.'):
+                still_to_record = customer is school and day == self.today
+                if customer is school and day.weekday() == 6 and not still_to_record:
                     continue  # school closed on Sundays
                 litres = _money(customer.daily_contract_liters)
-                total = litres * customer.agreed_rate_per_liter
-                self._add(Delivery(tenant_id=self.t, customer_id=customer.id, date=day, liters_delivered=litres,
-                                   personal_consumption_liters=Decimal('0'), billable_liters=litres,
-                                   price_per_liter=customer.agreed_rate_per_liter, total_price=total))
-                self._add(Transaction(
-                    tenant_id=self.t, farm_id=self.a.farm.id, customer_id=customer.id,
-                    transaction_type=TransactionType.DEBIT, category=TransactionCategory.MILK_SALE, amount=total,
-                    description=f'Milk delivery on {day.isoformat()} ({litres}L delivered, {litres}L billed)',
-                    timestamp=self._at(day, 7, 30), recorded_by=self.a.owner.id,
-                    status=TransactionStatus.POSTED.value, posted_at=self._at(day, 7, 30), posted_by=self.a.owner.id,
-                ))
-                customer_owed[customer.id] += total
+                # Today's milk for the school is kept on every day of the week, Sundays too: the delivery form
+                # always lists it as the buyer still to be served.
                 available -= litres
+                if still_to_record:
+                    continue
+                self._add(DeliveryService.record(customer, DeliveryPrice.of(customer, litres, Decimal('0')), day=day,
+                                                 notes='', user_id=self.a.owner.id, recorded_at=self._at(day, 7, 30)))
 
             if day.weekday() in (2, 5):  # the hotel buys twice a week
                 hotel_litres = _money(5)
@@ -648,20 +490,13 @@ class DemoFarmGenerator:
             # Households settle on Saturdays (everything up to that day).
             if day.weekday() == 5:
                 for customer in households:
-                    owed = customer_owed[customer.id]
-                    if owed > 0 and day < self._day(5):
-                        self._payment(customer=customer, day=day, amount=owed, method='M-Pesa')
-                        customer_owed[customer.id] = Decimal('0')
+                    if customer.account_balance > 0 and day < self._day(5):
+                        self._payment(customer=customer, day=day, amount=customer.account_balance, method='M-Pesa')
 
         # The kiosk settles this morning, so today's takings aren't empty on the dashboard.
-        kiosk = households[0]
-        if customer_owed[kiosk.id] > 0:
-            self._payment(customer=kiosk, day=self.today, amount=customer_owed[kiosk.id], method='M-Pesa',
+        if kiosk.account_balance > 0:
+            self._payment(customer=kiosk, day=self.today, amount=kiosk.account_balance, method='M-Pesa',
                           hour=7, minute=45)
-            customer_owed[kiosk.id] = Decimal('0')
-
-        for customer in households:
-            customer.account_balance = customer_owed[customer.id]
 
         self._buyer_payments(coop, hotel)
 
@@ -725,6 +560,8 @@ class DemoFarmGenerator:
             payment_method=method, timestamp=stamp, posted_at=stamp, recorded_by=self.a.owner.id,
         )
         self.counts['transactions'] = self.counts.get('transactions', 0) + 1
+        if customer is not None:
+            customer.account_balance -= tx.amount
         if buyer is not None:
             db.session.flush()
             applied = BuyerService.apply_payment_to_sales(self.t, buyer.id, tx, tx.amount, performed_by=self.a.owner.id)
@@ -839,11 +676,11 @@ class DemoFarmGenerator:
                 self._add(RecipeIngredient(tenant_id=self.t, recipe_id=recipe.id, inventory_item_id=items[name].id,
                                            inclusion_percentage=_money(share)))
 
-        for spec in _HERD:
-            if spec.stage != 'lactating':
+        for plan in HERD:
+            if not plan.in_milk:
                 continue
-            target = round(spec.peak_litres * 1.15 * 2) / 2
-            self._add(AnimalYieldTarget(tenant_id=self.t, animal_id=self.cows[spec.tag].id,
+            target = round(plan.peak_litres * 1.15 * 2) / 2
+            self._add(AnimalYieldTarget(tenant_id=self.t, animal_id=self.cows[plan.tag].id,
                                         target_liters=_money(target), times_to_feed_daily=2,
                                         base_herd_feed_kg=_money(2.0), milking_topup_kg=_money(target * 0.4)))
 
@@ -1037,11 +874,11 @@ class DemoFarmGenerator:
             if day.day == 20:
                 self._expense(day, TransactionCategory.TRANSPORT, 1500, 'Fuel for farm motorbike')
 
-        for spec in _HERD:
-            if spec.breeding in ('pregnant', 'pending', 'failed') and spec.bred_days_ago < HISTORY_DAYS:
-                self._expense(self._day(spec.bred_days_ago), TransactionCategory.AI_SERVICE, 1500 + 1800,
-                              f'AI service and straw: {spec.tag} {spec.name}', counterparty='County AI Service',
-                              method='M-Pesa', cow=self.cows[spec.tag], cost_type=AnimalCostType.BREEDING)
+        for plan in HERD:
+            if plan.served is not None and plan.served < HISTORY_DAYS:
+                self._expense(self._day(plan.served), TransactionCategory.AI_SERVICE, SERVICE_FEE_KES + 1800,
+                              f'AI service and straw: {plan.tag} {plan.name}', counterparty='County AI Service',
+                              method='M-Pesa', cow=self.cows[plan.tag], cost_type=AnimalCostType.BREEDING)
         for days_ago, amount, what, tag in [(40, 1500, 'Pregnancy diagnosis', 'SF-004'), (26, 3500, 'Hoof treatment', 'SF-009'),
                                             (12, 1200, 'Calf scours treatment', 'SF-014'),
                                             (_TREATED_DAYS_AGO, 4800, 'Mastitis treatment', _TREATED_TAG)]:
@@ -1094,7 +931,9 @@ class DemoSeedService:
     def seed(today: Optional[date] = None) -> DemoSeedSummary:
         """Create or rebuild the demo workspace. Commits on success, rolls back on failure."""
         try:
-            summary = DemoSeedService._seed_in_transaction(today or farm_today())
+            # The services commit each of their own steps; visitors must see all of the new farm or none.
+            with one_transaction():
+                summary = DemoSeedService._seed_in_transaction(today or farm_today())
             db.session.commit()
             return summary
         except Exception:

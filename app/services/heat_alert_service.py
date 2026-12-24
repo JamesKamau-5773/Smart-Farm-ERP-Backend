@@ -20,7 +20,7 @@ from sqlalchemy import func, or_, select
 from app import db
 from app.models.livestock import BreedingLog, Cow, HeatObservation
 from app.models.notification import NotificationKind
-from app.models.tenant import Tenant
+from app.repositories.tenant_repo import TenantRepository
 from app.services.notification_service import NotificationService
 from app.services.reproduction_service import ReproductionService
 from app.utils.clock import farm_today, local_date_sql
@@ -151,8 +151,7 @@ class HeatAlertService:
     def notify_all_farms(cls, today: Optional[date] = None) -> dict:
         """The daily run: every farm except the demo and the platform."""
         today = today or farm_today()
-        tenant_ids = [row.id for row in Tenant.query.filter(
-            Tenant.is_demo.is_(False), Tenant.is_platform.is_(False)).with_entities(Tenant.id).all()]
+        tenant_ids = TenantRepository.farm_ids()
         totals = {'farms': len(tenant_ids), 'created': 0}
         for tenant_id in tenant_ids:
             totals['created'] += sum(cls.notify(tenant_id, today).values())

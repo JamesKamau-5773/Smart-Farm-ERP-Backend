@@ -20,12 +20,12 @@ class CustomerListSummaryTestCase(BaseTestCase):
         db.session.commit()
         body = self.client.get('/api/finance/customers', headers=self.get_auth_headers(Role.FARMER)).get_json()
         self.assertEqual(body['summary'], {'customer_count': 3, 'total_outstanding_kes': '100.50', 'settled_count': 2,
-                                           'unknown_balance_count': 0})
+                                           'unknown_balance_count': 0, 'archived_outstanding_kes': '0.00'})
 
     def test_an_empty_list_sums_to_zero(self):
         body = self.client.get('/api/finance/customers', headers=self.get_auth_headers(Role.FARMER)).get_json()
         self.assertEqual(body['summary'], {'customer_count': 0, 'total_outstanding_kes': '0.00', 'settled_count': 0,
-                                           'unknown_balance_count': 0})
+                                           'unknown_balance_count': 0, 'archived_outstanding_kes': '0.00'})
 
 
 class BuyerPerformanceTestCase(BaseTestCase):

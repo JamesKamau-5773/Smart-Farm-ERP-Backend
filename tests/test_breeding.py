@@ -7,6 +7,7 @@ from app.models.finance import Transaction, TransactionCategory, TransactionStat
 from app.models.livestock import AnimalTimelineEvent, BreedingLog, Cow, HeatObservation, SemenInventory
 from app.models.supply import MilkLog, MilkSession
 from app.models.user import Role
+from app.utils.clock import to_farm_date
 from tests.base import BaseTestCase
 
 
@@ -289,7 +290,7 @@ class BreedingTestCase(BaseTestCase):
             event_type='breeding',
         ).first()
         self.assertEqual(timeline_event.event_data['breeding_log_id'], log_id)
-        self.assertEqual(timeline_event.event_date.date().isoformat(), '2026-05-22')
+        self.assertEqual(to_farm_date(timeline_event.event_date).isoformat(), '2026-05-22')
 
     def test_service_fee_creates_atomic_expense_and_replays_idempotently(self):
         self._login()

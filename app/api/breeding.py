@@ -50,7 +50,7 @@ def update_insemination_outcome(log_id):
     tenant_id = require_tenant_id()
 
     data = request.get_json() or {}
-    return jsonify(BreedingService.update_insemination_outcome(tenant_id, log_id, data)), 200
+    return jsonify(BreedingService.update_insemination_outcome(tenant_id, log_id, data, get_jwt_identity())), 200
 
 
 @breeding_bp.route('/calving', methods=['POST'])

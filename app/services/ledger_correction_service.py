@@ -4,18 +4,13 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from app import db
-from app.models.finance import (
-    Customer,
-    Transaction,
-    TransactionAuditLog,
-    TransactionCategory,
-    TransactionStatus,
-    TransactionType,
-)
-from app.repositories.ledger_repo import TransactionAuditLogRepository, TransactionRepository
+from app.models.finance import Transaction, TransactionCategory, TransactionStatus, TransactionType
+from app.repositories.customer_repo import CustomerRepository
+from app.repositories.ledger_repo import TransactionRepository
+from app.services import ledger_correction_record as correction_record
 from app.services.ledger_correction_policy import Correction, LedgerCorrectionPolicy
 from app.services.transaction_attachment_service import TransactionAttachmentService
+from app.services.payment_correction_service import PaymentCorrectionService
 from app.services.payment_service import PaymentService
 from app.services.receipt_service import ReceiptService
 from app.utils.clock import utc_now
@@ -41,22 +36,30 @@ class LedgerCorrectionService:
         cost_class: str | None = None,
         amount=None,
         ip_address: str | None = None,
+        day=None,
+        reference_code=None,
     ) -> tuple[Transaction, Transaction]:
-        """Voids one posted income or expense entry and posts its corrected replacement. The caller commits."""
+        """Voids one posted entry and posts its corrected replacement. The caller commits.
+
+        A buyer's payment is corrected by PaymentCorrectionService (its balance and receipt follow); ``day`` and
+        ``reference_code`` are only for payments."""
         original = TransactionRepository.get_for_tenant(transaction_id, tenant_id, for_update=True)
+        if original is not None and original.transaction_type == TransactionType.PAYMENT:
+            return PaymentCorrectionService.replace(
+                original, void_reason=void_reason, corrected_by=corrected_by, amount=amount, day=day,
+                reference_code=reference_code, category=category, cost_class=cost_class, ip_address=ip_address)
+        if day not in (None, '') or reference_code not in (None, ''):
+            raise ValueError('Only a payment can be corrected to another date or reference.')
         correction = LedgerCorrectionPolicy.decide(
             original, void_reason=void_reason, category=category, cost_class=cost_class, amount=amount,
         )
         now = utc_now()
-        original.status = TransactionStatus.VOIDED.value
-        original.voided_at = now
-        original.voided_by = corrected_by
-        original.void_reason = correction.reason
+        correction_record.void(original, reason=correction.reason, voided_by=corrected_by, now=now)
         replacement = TransactionRepository.stage(cls._replacement(original, correction, corrected_by=corrected_by, now=now))
         TransactionAttachmentService.stage_copies(original, replacement)
         if original.transaction_type == TransactionType.REVENUE:
             cls._reissue_receipt(original, replacement, corrected_by=corrected_by, ip_address=ip_address)
-        cls._stage_audit(original, replacement, corrected_by=corrected_by, ip_address=ip_address)
+        correction_record.stage_replacement_audit(original, replacement, corrected_by=corrected_by, ip_address=ip_address)
         return original, replacement
 
     @staticmethod
@@ -92,95 +95,48 @@ class LedgerCorrectionService:
                                 voided_by=corrected_by, ip_address=ip_address)
         ReceiptService.issue(replacement, issued_by=corrected_by, farm_id=original.farm_id, ip_address=ip_address)
 
-    @staticmethod
-    def _stage_audit(original: Transaction, replacement: Transaction, *, corrected_by, ip_address) -> None:
-        TransactionAuditLogRepository.stage(TransactionAuditLog(
-            tenant_id=original.tenant_id,
-            transaction_id=original.id,
-            action='VOIDED_AND_REPLACED',
-            performed_by=corrected_by,
-            ip_address=ip_address,
-            details={
-                'reason': original.void_reason,
-                'replacement_transaction_id': replacement.id,
-                'previous_category': original.category.value,
-                'replacement_category': replacement.category.value,
-                'previous_cost_class': original.cost_class.value if original.cost_class else None,
-                'replacement_cost_class': replacement.cost_class.value if replacement.cost_class else None,
-                'previous_amount': str(original.amount),
-                'replacement_amount': str(replacement.amount),
-            },
-        ))
-        TransactionAuditLogRepository.stage(TransactionAuditLog(
-            tenant_id=original.tenant_id,
-            transaction_id=replacement.id,
-            action='CREATED_AS_CORRECTION',
-            performed_by=corrected_by,
-            ip_address=ip_address,
-            details={'corrected_from_transaction_id': original.id},
-        ))
-
-    @staticmethod
+    @classmethod
     def reclassify_customer_revenue_as_payment(
+        cls,
         *,
         tenant_id: int,
         transaction_id: int,
-        payment_reference: str,
+        payment_reference: str | None,
         corrected_by: int | None = None,
-    ) -> Transaction:
-        original = Transaction.query.filter_by(
-            id=transaction_id,
-            tenant_id=tenant_id,
-        ).with_for_update().first()
-        if original is None:
-            raise ValueError('Transaction not found.')
-        if original.transaction_type != TransactionType.REVENUE or original.customer_id is None or original.buyer_id is not None:
-            raise ValueError('Only customer-linked revenue transactions can be reclassified as customer payments.')
-        if original.status != TransactionStatus.POSTED.value:
-            raise ValueError('Only posted transactions can be reclassified.')
-
-        customer = Customer.query.filter_by(
-            id=original.customer_id,
-            tenant_id=tenant_id,
-        ).with_for_update().first()
+        ip_address: str | None = None,
+    ) -> tuple[Transaction, Transaction]:
+        """Voids income that names a buyer and posts it as that buyer's payment, which lowers the balance. The caller commits."""
+        original = TransactionRepository.get_for_tenant(transaction_id, tenant_id, for_update=True)
+        LedgerCorrectionPolicy.check_convertible_to_payment(original)
+        # As in a payment correction: a reference sent wins, else the entry's own M-Pesa code moves to the payment
+        # (voiding the entry, staged first, releases it: a reference is used once among entries not voided).
+        reference = PaymentService.checked_reference(payment_reference or original.reference_code, original.payment_method)
+        customer = CustomerRepository.lock_many([original.customer_id], tenant_id).get(original.customer_id)
         if customer is None:
             raise ValueError('Customer not found for this transaction.')
 
-        reference = str(payment_reference or '').strip()
-        if not reference:
-            raise ValueError('payment_reference is required.')
-
-        try:
-            original.status = TransactionStatus.VOIDED.value
-            if original.receipt:
-                ReceiptService.void(
-                    original.receipt,
-                    reason=f'Reclassified as customer payment transaction for correction.',
-                    voided_by=corrected_by,
-                )
-
-            replacement = PaymentService.create_payment_transaction(
-                tenant_id=tenant_id,
-                customer_id=customer.id,
-                amount=original.amount,
-                category=TransactionCategory.PAYMENT,
-                reference_code=reference,
-                recorded_by=corrected_by or original.recorded_by,
-                description=f'Correction of ledger transaction #{original.id}: {original.description or "Customer payment"}',
-                payment_method=original.payment_method,
-                timestamp=original.timestamp,
-            )
-            db.session.flush()
-            customer.account_balance = Decimal(customer.account_balance or 0) - replacement.amount
-            ReceiptService.issue(
-                replacement,
-                issued_by=corrected_by or original.recorded_by,
-                farm_id=original.farm_id,
-                balance_after=customer.account_balance,
-                note=original.description,
-            )
-            db.session.commit()
-            return replacement
-        except Exception:
-            db.session.rollback()
-            raise
+        correction_record.void(original, reason='Recorded again as a payment from the buyer.', voided_by=corrected_by, now=utc_now())
+        if original.receipt is not None:
+            ReceiptService.void(original.receipt, reason='Reclassified as a customer payment.', voided_by=corrected_by,
+                                ip_address=ip_address)
+        recorded_by = corrected_by or original.recorded_by
+        replacement = PaymentService.create_payment_transaction(
+            tenant_id=tenant_id,
+            farm_id=original.farm_id,
+            customer_id=customer.id,
+            amount=original.amount,
+            category=TransactionCategory.PAYMENT,
+            reference_code=reference,
+            recorded_by=recorded_by,
+            description=f'Correction of ledger transaction #{original.id}: {original.description or "Customer payment"}',
+            payment_method=original.payment_method,
+            timestamp=original.timestamp,
+        )
+        replacement.corrected_from_transaction_id = original.id
+        TransactionRepository.stage(replacement)
+        TransactionAttachmentService.stage_copies(original, replacement)
+        customer.account_balance = Decimal(customer.account_balance or 0) - replacement.amount
+        ReceiptService.issue(replacement, issued_by=recorded_by, farm_id=original.farm_id, ip_address=ip_address,
+                             balance_after=customer.account_balance, note=original.description)
+        correction_record.stage_replacement_audit(original, replacement, corrected_by=corrected_by, ip_address=ip_address)
+        return original, replacement

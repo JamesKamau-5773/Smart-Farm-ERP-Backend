@@ -101,7 +101,7 @@ class MilkListStatusTestCase(BaseTestCase):
 
     def test_unknown_session_is_rejected(self):
         response = self.client.post('/api/production/yield', data=json.dumps(
-            {'cow_id': self.cow.id, 'amount': 7, 'session': 'night'}), content_type='application/json')
+            {'cow_id': self.cow.id, 'amount': 7, 'session': 'night', 'milking_date': '2026-10-01'}), content_type='application/json')
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()['fields'], {'session': 'invalid'})
 

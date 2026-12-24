@@ -52,6 +52,12 @@ class UserRepository:
         ).first()
 
     @staticmethod
+    def by_ids(user_ids, tenant_id: int) -> dict:
+        if not user_ids:
+            return {}
+        return {user.id: user for user in User.query.filter(User.id.in_(user_ids), User.tenant_id == tenant_id)}
+
+    @staticmethod
     def get_by_id(user_id: int) -> User:
         """Fetches a user by their primary key."""
         return db.session.get(User, user_id)

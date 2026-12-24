@@ -8,10 +8,15 @@ from typing import Any, Dict, Optional, Tuple
 from flask import jsonify
 
 from app import db
+from app.models.calving import CalvingRecord
 from app.models.enums import CowStatus
-from app.models.livestock import AnimalTimelineEvent, BreedingLog, Cow, LactationCycle
+from app.models.livestock import AnimalTimelineEvent, BreedingLog, Cow
 from app.repositories.breeding_repo import BreedingLogRepository
 from app.repositories.cow_repo import CowRepository
+from app.services import calving_choices
+from app.services.breeding_status_service import BreedingStatusService
+from app.services.cow_status_service import CowStatusService
+from app.services.milking_status_service import MilkingStatusService
 from app.services.genetic_projection_service import GeneticProjectionService
 from app.utils.api_errors import INTERNAL_ERROR_MESSAGE, ErrorCode, error_body
 from app.utils.clock import farm_timestamp_for, farm_today, to_farm_date, utc_now
@@ -111,21 +116,16 @@ class CalvingService:
             if is_live_flag is None:
                 is_live_flag = payload.get("isLiveBirth")
             if is_stillborn_flag is not None:
-                delivery_outcome = "Stillborn" if bool(is_stillborn_flag) else "Live Birth"
+                delivery_outcome = calving_choices.STILLBORN if bool(is_stillborn_flag) else calving_choices.LIVE_BIRTH
             elif is_live_flag is not None:
-                delivery_outcome = "Live Birth" if bool(is_live_flag) else "Stillborn"
-        delivery_outcome = delivery_outcome or "Live Birth"
-        if delivery_outcome:
-            delivery_outcome = str(delivery_outcome).strip()
+                delivery_outcome = calving_choices.LIVE_BIRTH if bool(is_live_flag) else calving_choices.STILLBORN
+        delivery_outcome = calving_choices.require_outcome(delivery_outcome)
 
-        calving_ease = (
+        calving_ease = calving_choices.parse_ease(
             payload.get("calving_ease")
             or payload.get("calvingEase")
             or payload.get("ease")
-            or "Normal"
         )
-        if calving_ease:
-            calving_ease = str(calving_ease).strip()
 
         notes = (
             payload.get("notes")
@@ -247,26 +247,16 @@ class CalvingService:
                 return error_body(ErrorCode.CONFLICT, f"An active animal with tag number '{calf_tag}' already exists for this tenant."), 409
 
         try:
+            # Held first, so the state kept for an undo is the one this calving changes.
+            cow = CowRepository.lock(cow.id, tenant_id)
+            state_before = {**MilkingStatusService.state_before_calving(cow),
+                            **BreedingStatusService.state_before_calving(cow)}
+
             # 1. Update mother cow master record
-            cow.last_calving_date = calving_d
-            cow.status = CowStatus.LACTATING
-            cow.pregnancy_status = "Open"
-            cow.due_date = None
-            db.session.add(cow)
+            BreedingStatusService.end_pregnancy(cow)
 
-            # 2. Lactation Cycle management
-            existing_cycles = LactationCycle.query.filter_by(cow_id=cow.id).all()
-            for cycle in existing_cycles:
-                cycle.is_active = False
-                db.session.add(cycle)
-
-            new_cycle = LactationCycle(
-                cow_id=cow.id,
-                cycle_number=len(existing_cycles) + 1,
-                actual_calving_date=calving_d,
-                is_active=True,
-            )
-            db.session.add(new_cycle)
+            # 2. In milk again, with a new lactation cycle
+            new_cycle = MilkingStatusService.start_lactation(cow, calving_d)
 
             # 3. Update Breeding Log outcome to 'Calved'
             breeding_log = (
@@ -283,6 +273,7 @@ class CalvingService:
             sire_pta_scores = norm.get("sire_pta_scores")
 
             if breeding_log:
+                state_before["insemination_outcome"] = breeding_log.status
                 breeding_log.status = "Calved"
                 db.session.add(breeding_log)
 
@@ -307,7 +298,7 @@ class CalvingService:
             # 4. Register Calf in Herd if requested
             calf = None
             if norm["create_calf"] and calf_tag:
-                calf_breed_status = norm["breed_status"] or cow.breed_status or "Foundation"
+                calf_breed_status = norm["breed_status"] or cow.breed_status
                 calf = Cow(
                     tenant_id=tenant_id,
                     tag_number=calf_tag,
@@ -343,7 +334,8 @@ class CalvingService:
                     cow_id=calf.id,
                     event_type="birth",
                     title="Born / Registered",
-                    description=f"Born to dam {cow.tag_number} ({cow.name or 'Unnamed'}). Delivery: {norm['delivery_outcome']}.",
+                    description=f"Born to dam {cow.tag_number}{f' ({cow.name})' if cow.name else ''}. "
+                                f"Delivery: {norm['delivery_outcome']}.",
                     event_date=calving_dt,
                     event_data={
                         "dam_id": cow.id,
@@ -369,7 +361,7 @@ class CalvingService:
                 cow_id=cow.id,
                 event_type="calving",
                 title=event_title,
-                description=norm["notes"] or f"Delivery outcome: {norm['delivery_outcome']}. Calving ease: {norm['calving_ease']}.",
+                description=norm["notes"] or calving_choices.describe(norm["delivery_outcome"], norm["calving_ease"]),
                 event_date=calving_dt,
                 event_data={
                     "calf_id": calf.id if calf else None,
@@ -387,6 +379,9 @@ class CalvingService:
                 created_by=user_id,
             )
             db.session.add(dam_timeline_event)
+            db.session.flush()
+            db.session.add(CalvingRecord(tenant_id=tenant_id, event_id=dam_timeline_event.id,
+                                         lactation_cycle_id=new_cycle.id, state_saved=True, **state_before))
 
             db.session.commit()
 
@@ -407,10 +402,8 @@ class CalvingService:
                     "tag_number": cow.tag_number,
                     "name": cow.name,
                     "status": cow.status,
-                    "current_status": CowStatus.LACTATING,
-                    "pregnancy_status": cow.pregnancy_status,
-                    "last_calving_date": cow.last_calving_date.isoformat() if cow.last_calving_date else None,
-                    "last_calved": cow.last_calving_date.isoformat() if cow.last_calving_date else None,
+                    **CowStatusService.compute_status_fields(cow, tenant_id),
+                    "sire_name": cow.sire_name,
                     "due_date": None,
                 },
                 "calf": (
@@ -421,8 +414,9 @@ class CalvingService:
                         "date_of_birth": calf.date_of_birth.isoformat(),
                         "breed_status": calf.breed_status,
                         "dam_id": cow.id,
+                        "sire_name": calf.sire_name,
                         "status": calf.status,
-                        "current_status": CowStatus.CALF,
+                        **CowStatusService.compute_status_fields(calf, tenant_id),
                         "birth_weight_kg": float(calf.birth_weight_kg) if calf.birth_weight_kg is not None else None,
                     }
                     if calf

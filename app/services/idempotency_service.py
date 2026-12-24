@@ -1,6 +1,7 @@
 import hashlib
 
 from flask import Response
+from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 
 from app import db
@@ -79,19 +80,32 @@ class IdempotencyService:
         return record, response
 
     @staticmethod
-    def complete(record_id, response):
-        record = db.session.get(IdempotencyRecord, record_id)
-        if not record:
-            return
+    def is_held(record):
+        """Whether the request still holds its key. A route that rolled back by itself gave it up:
+        its answer is not stored, and the key can be used again."""
+        return inspect(record).persistent
+
+    @staticmethod
+    def complete(record, response):
+        """Stores the answer for the key of a request that held it; a server error (500 or above)
+        frees the key instead. Commits the session, so a refusal's changes must be rolled back
+        first. That takes the uncommitted record out of the database too: it is added again here."""
         if response.status_code >= 500:
-            db.session.delete(record)
+            if inspect(record).persistent:
+                db.session.delete(record)
         else:
             record.status = 'COMPLETED'
             record.response_status = response.status_code
             record.response_body = response.get_data(as_text=True)
             record.response_mimetype = response.mimetype
             record.completed_at = utc_now()
-        db.session.commit()
+            db.session.add(record)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            if response.status_code < 400:
+                raise
+            db.session.rollback()  # A retry that was waiting took the key first, and stores its own answer.
 
     @staticmethod
     def purge_created_before(cutoff, *, batch_size: int = 1000) -> int:

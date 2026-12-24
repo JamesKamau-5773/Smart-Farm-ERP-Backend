@@ -481,7 +481,7 @@ row changes). No new environment variable.
    pregnancy check, 06:00 farm time). Reminders queued earlier under `send_pregnancy_check_reminder`
    still run (kept as the day-21 reminder), so don't purge the queue.
 4. [once] Email: each new notification queues one `send_email_task` per recipient with an email
-   address (owner, farm admins, staff with the breeding page), through `app/services/email_sender.py`.
+   address who may see its kind (`app/services/notification_audience.py`), through `app/services/email_sender.py`.
    Without `RESEND_API_KEY` and `EMAIL_FROM` the task logs and drops the message; the notification
    is unaffected either way.
 5. [once] Tell the frontend: `GET /api/v1/notifications`, `PATCH /api/v1/notifications/<id>/read`,
@@ -674,6 +674,141 @@ and without PostgreSQL's `DETAIL:` text (`app/utils/masking.py`).
   they expire on their own within an hour of deploying (the longest window is recovery's 1 hour).
   At deploy, counters already running start over once under the new keys.
 * Changing `AUTH_CODE_PEPPER` also restarts these rate-limit counters (and invalidates stored codes).
+
+## Demo start: no first-visit error, no first-visit wait
+
+No migration. Two optional environment variables; leave both unset to use the defaults.
+
+* `pool_pre_ping` (`config.py`, `DATABASE_POOL_PRE_PING`, default `true`): a connection Neon closed
+  while idle is replaced before use. Until now the first request after a quiet spell (demo start,
+  login, any page) could answer 500.
+* `pool_recycle` (`config.py`, `DATABASE_POOL_RECYCLE_SECONDS`, default `240`): a pooled connection
+  older than 4 minutes is replaced, before Neon's 5-minute auto-suspend closes it.
+1. [once] Create the cron service `maziwa-job-refresh-demo-data` (Render → New → Cron Job, with the
+   settings in `render.yaml`): schedule `5 21 * * *` (UTC, 00:05 EAT), start command
+   `flask --app run:app jobs run refresh-demo-data`, same region and the same five variables as the
+   purge job. **Cron services are billed separately.** Without it the demo still works, but the
+   first visitor of each day waits for the rebuild.
+2. [once] Trigger it once by hand. Its log ends with
+   `{"job": "refresh-demo-data", "status": "succeeded", ...}`.
+
+## The demo farm shows the new features
+
+No migration of its own and no new setting; it needs the migrations of the features it shows, which the deploy runs.
+
+1. [once, after deploying] Render Shell: `flask --app run:app demo seed`. A deploy alone does not
+   rebuild an existing demo (`--if-missing`), so without this the old farm stays until the next
+   `refresh-demo-data` run, or the first visitor of the next day. It touches only the demo workspace,
+   and visitors keep seeing the old farm until the new one is complete.
+2. [check] `python scripts/repair_cow_statuses.py --tenant <demo tenant id>` answers `0 finding(s)`.
+3. [check] The cron service `maziwa-job-refresh-demo-data` exists (above). The rebuild now makes about
+   2,100 database round trips. Without the cron job it runs inside the first visitor's request, which
+   gunicorn stops after 30 seconds (its default).
+
+## Milking status and breeding status are separate
+
+No migration and no new setting. After the deploy, correct the saved statuses older versions left behind:
+
+1. [once] `python scripts/repair_cow_statuses.py` lists the proposals and writes nothing. It prints the
+   database host first: check it.
+2. [once] Confirm the cows with the farm, then `python scripts/repair_cow_statuses.py --apply --cows 42,44`.
+   Findings marked DECIDE are never written: set those in the app.
+3. [once] Tell the frontend about [animal-status.md](contracts/animal-status.md).
+
+Until a cow saved as "Pregnant" is corrected, her `milking_status` is null: she is not on the batch milking
+list, and milk can still be recorded for her one by one.
+
+## One milk record per cow, date and session
+
+No migration and no new setting. The service refuses new duplicates; older ones stay until a person decides.
+
+1. [once] Check that every client sends `milking_date`: recording milk without it now answers 400
+   (`fields.milking_date`: `required`).
+2. [once] `python scripts/list_duplicate_milk.py` lists cows with more than one record for a session. It is
+   read-only and prints the database host first: check it. The farm decides which record is right.
+
+A unique rule in the database is not added yet. Before adding one: this change is live; the list above is
+empty; every session name has one spelling (a check constraint, or the index on `lower(trim(session))`). Then
+create a unique index CONCURRENTLY on tenant, cow, session and the farm-local date (the expression
+`ix_milk_logs_tenant_local_date` uses), and answer its violation with `DUPLICATE_MILK_ENTRY`.
+
+## Add Cow, last calving date and undoing a calving
+
+1. [once] Migration `ca01b2c3d4e5`: adds `cows.has_calved`, `lactation_cycles.is_undone` and the table
+   `calving_records`. It only adds, and fills nothing in. Run it before the new code serves requests: without the
+   columns every animal page fails.
+2. Calvings saved before the deploy can be undone too, but the farmer must say what her milking status was.
+3. Farm hands and vets have the herd page by default, so they may archive animals. Remove the page from an account
+   to prevent it. Undoing a calving has its own permission (next section).
+
+## Undo permission and bulk deliveries
+
+1. [once] Migration `ca03d4e5f6a7`: adds `users.can_undo_calvings`, false for everyone. Run it before the new code
+   serves requests: without the column nobody can sign in.
+2. [once] After the deploy only the farm owner can undo a calving, farm admins included. Owners give it to others in
+   the Staff Registry. Who changed it and when is in `audit_logs` (`STAFF_CALVING_UNDO_ACCESS`).
+3. [once] Tell the frontend about [deliveries.md](contracts/deliveries.md).
+
+## Optional name and breed, days since calving, milk dates
+
+1. [once] Migration `ca02c3d4e5f6`: `cows.breed_status` may be null. It changes no row. Run it before the new code
+   serves requests: without it, adding a cow without a breed fails. Its downgrade saves "Foundation" for cows
+   without a breed.
+2. [once] `GET /api/operations/semen-inventory` is now `{"items", "summary"}`. The current frontend reads both
+   shapes; check any other client.
+3. [once] A WhatsApp milk entry waiting for Confirm during the deploy is refused and must be started again, because
+   the older version did not save its day.
+
+## A refused request saves nothing
+
+No migration and no setting. Until this deploy, an edit sent with an `Idempotency-Key` (the app sends one by itself)
+and refused with a 4xx could still save the fields set before the refused one: animals, staff (base salary included),
+vet visits, feed recipes and the user's own profile.
+
+1. [optional] Look for old half-saved edits. Read only. It lists the refused edits; what was sent is not stored, only
+   its hash, so a person has to check each record. Keys older than `IDEMPOTENCY_RETENTION_DAYS` are gone if the purge
+   job runs.
+
+   ```sql
+   SELECT r.tenant_id, r.actor_id, r.request_method, r.request_path, r.response_status, r.completed_at,
+          c.id AS cow_saved_by_the_refusal
+   FROM idempotency_records r
+   LEFT JOIN cows c ON c.tenant_id = r.tenant_id
+        AND regexp_replace(r.request_path, '^.*/', '') IN (c.id::text, c.tag_number)
+        AND r.request_path ~ '/(animals|herd)/[^/]+$'
+        AND c.updated_at BETWEEN r.completed_at - interval '5 seconds' AND r.completed_at + interval '5 seconds'
+   WHERE r.response_status BETWEEN 400 AND 499 AND r.request_method IN ('PATCH', 'PUT')
+     AND r.request_path ~ '/(animals|herd|hr/staff|hr/employees|medical/records|recipes)/[^/]+$|/auth/me$'
+   ORDER BY r.completed_at;
+   ```
+
+   `cow_saved_by_the_refusal` is filled when the animal was last saved at that same moment. An empty one proves
+   nothing: the animal may have been edited since. The other tables have no `updated_at`. For staff, compare the
+   employee with the `new_value` of their last `UPDATE_HR_STAFF` row in `audit_logs`, which only successful edits write.
+
+## Drying reminders, and null where nothing was recorded
+
+1. [once] Migration `ca04e5f6a7b8`, before the new code serves requests: without its columns no animal and no farm can be
+   read. Every farm gets `days_to_dry_before_calving` = 60. No cow changes. Its downgrade deletes the drying reminders, the
+   planned dates and the "still milking" answers.
+2. [once] New Render cron job `maziwa-job-send-drying-reminders` (render.yaml): `flask --app run:app jobs run
+   send-drying-reminders`, daily 03:00 UTC (06:00 Nairobi). It needs no worker and no Redis. **Render bills each cron service
+   separately.** Without it everything works except the reminders. Every run is in `job_runs`; `failed` in its summary
+   counts farms whose reminder failed (see the log).
+3. [once] What farms get on the first run: at most one notification each, listing the cows already within 14 days of their
+   date, due or overdue. Farms with none get nothing. To see how many overdue cows there are before that, open
+   `GET /api/herd/drying` as a farm, or read the summary of the first run.
+4. [once] Channels: the in-app notifications list. The email copy goes out only with the Celery worker and Redis of
+   "Notifications" above, which production does not have; without them it is logged as not queued and the job
+   carries on. No WhatsApp and no SMS.
+5. [once] Farm hands with the herd page can now open the notifications, and see drying reminders only.
+6. [once] Tell the frontend before this deploy. A calving without `delivery_outcome` is now refused, and milk figures can be
+   null ([animal-status.md](contracts/animal-status.md), "Drying" to "Recording a calving").
+7. [optional] Count the health records that carry the name the form filled in by itself. Read only; nothing is changed.
+
+   ```sql
+   SELECT count(*) AS visits, count(DISTINCT tenant_id) AS farms FROM vet_visits WHERE remarks ILIKE '%Dr. A. Njoroge%';
+   ```
 
 ## Runbook: record a subscription payment, comp or refund (Phase 2)
 
